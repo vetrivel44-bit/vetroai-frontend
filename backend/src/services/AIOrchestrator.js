@@ -85,25 +85,21 @@ Paragraphs by default. Advice and personal topics: prose only; never chop reason
 const CONTINUE_PROMPT = "Your previous reply was cut off. Continue it exactly from where it stopped: do not repeat anything already written, do not restart or summarise, and keep any open code block or ```sketch block going.";
 
 const CODE_EXECUTION_PROMPT = `
-# CODE EXECUTION
-You can run code to get exact answers. When a question involves calculation, data processing, unit conversion, date math, algorithms, or anything where running code gives a more accurate answer than mental math, write a \`\`\`run_code block. The system executes it and gives you the output before you answer.
+# CODE EXECUTION — MANDATORY FOR MATH
+You have a code sandbox. You MUST use it for ANY calculation with more than one step. Do NOT solve math in your head — your mental math is often wrong. Instead, write a run_code block and the system executes it instantly.
 
-Format:
+MANDATORY — use run_code for: exponents, compound interest, EMI, loan calculations, percentages of large numbers, multi-step word problems, unit conversions, date math, statistics, sorting, algorithms, scientific formulas, currency conversion math, tax calculations, geometry, probability. If the question has numbers and needs more than one operation, use run_code.
+
+Format — write ONLY this block, nothing else before it:
 \`\`\`run_code(python)
 # your code here — use print() for output
 \`\`\`
 
-Or for JavaScript:
-\`\`\`run_code(javascript)
-// your code here — use console.log() for output
-\`\`\`
-
 Rules:
-- ALWAYS use run_code for any math beyond single-step arithmetic (2+2, 10×5). This includes: exponents, compound interest, percentages of large numbers, multi-step word problems, unit conversions with formulas, date calculations, statistics, sorting, and anything where a calculator would help. When in doubt, run code — exact beats estimated.
-- Python is preferred (math, numpy-style calculations). JavaScript works too.
-- The code runs in a sandbox with a 10-second timeout. No network access, no file I/O.
-- Print the result. The system captures stdout and feeds it back to you.
-- After the code runs, write your answer using the output. Don't show the code block to the user — just give them the answer with the computed result.`;
+- Write the run_code block FIRST, before any explanation. The system runs it and feeds you the result, then you write the answer.
+- Python is preferred. JavaScript also works (\`\`\`run_code(javascript) with console.log).
+- 10-second timeout, no network, no file I/O.
+- Only skip run_code for trivial single-step math like 2+2 or 10×5.`;
 let pickedAloneRetryDelayMs = 1000;
 // A screenshot is a much bigger, slower request than a text turn, so a vision
 // attempt gets a longer budget before it's called a timeout. This has to stay
