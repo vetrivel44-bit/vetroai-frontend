@@ -18,6 +18,7 @@ const { TEACHING, teachingNeed, teachingNote } = require("../config/teaching");
 const { config } = require("../config/env");
 const { buildPluginPrompt } = require("../config/plugins");
 const pluginLive = require("./pluginLiveService");
+const codeRunner = require("./codeRunner");
 const { withTimeout } = require("../utils/withTimeout");
 const council = require("./councilService");
 const { PICTURES_IN_CHAT, ABOUT_PICTURES } = require("../config/aboutVetroAI");
@@ -46,10 +47,19 @@ const PICKED_ALONE_BUDGET_MS = 600000;
 // in every mode, until it is finished: up to this many extra parts (each one
 // a full token budget), on top of the tries for errors.
 const MAX_CONTINUATIONS = 12;
-// The least a model that thinks before answering gets for one reply
-// (thinking + answer), and the most a retry for more room asks for.
-const REASONING_MIN_TOKENS = 16384;
-const REASONING_MAX_TOKENS = 32768;
+// Token budgets for models that think before answering, scaled by effort.
+// "quick" keeps thinking short and cheap; "deep"/"max" let it reason fully.
+const REASONING_TOKENS_BY_EFFORT = {
+  quick:    { min: 4096,  max: 8192  },
+  balanced: { min: 16384, max: 32768 },
+  deep:     { min: 16384, max: 32768 },
+  max:      { min: 32768, max: 65536 },
+};
+const reasoningMinTokens = (effort) => (REASONING_TOKENS_BY_EFFORT[effort] || REASONING_TOKENS_BY_EFFORT.balanced).min;
+const reasoningMaxTokens = (effort) => (REASONING_TOKENS_BY_EFFORT[effort] || REASONING_TOKENS_BY_EFFORT.balanced).max;
+// Back-compat aliases for tests that import the constants.
+const REASONING_MIN_TOKENS = REASONING_TOKENS_BY_EFFORT.balanced.min;
+const REASONING_MAX_TOKENS = REASONING_TOKENS_BY_EFFORT.balanced.max;
 // A reply that broke off after at least this much text is continued by the
 // next model instead of being erased and written again from the start.
 const KEEP_PARTIAL_CHARS = 200;
@@ -73,6 +83,28 @@ Decide from what the content is, not to make the answer look rich. Plain paragra
 const CHOOSING_THE_FORMAT_SHORT = `# FORMAT
 Paragraphs by default. Advice and personal topics: prose only; never chop reasoning into bullets. Parallel items: bullets. Ordered steps: numbers. Several things on several points: a table. Code: fenced with its language; a whole program in ONE block. ## headings only in long answers. No summary heading or "I hope this helps".`;
 const CONTINUE_PROMPT = "Your previous reply was cut off. Continue it exactly from where it stopped: do not repeat anything already written, do not restart or summarise, and keep any open code block or ```sketch block going.";
+
+const CODE_EXECUTION_PROMPT = `
+# CODE EXECUTION
+You can run code to get exact answers. When a question involves calculation, data processing, unit conversion, date math, algorithms, or anything where running code gives a more accurate answer than mental math, write a \`\`\`run_code block. The system executes it and gives you the output before you answer.
+
+Format:
+\`\`\`run_code(python)
+# your code here — use print() for output
+\`\`\`
+
+Or for JavaScript:
+\`\`\`run_code(javascript)
+// your code here — use console.log() for output
+\`\`\`
+
+Rules:
+- Use run_code when calculation or data processing would make the answer more accurate. Don't use it for simple facts or conversation.
+- Python is preferred (math, numpy-style calculations). JavaScript works too.
+- The code runs in a sandbox with a 10-second timeout. No network access, no file I/O.
+- Print the result. The system captures stdout and feeds it back to you.
+- After the code runs, write your answer using the output. Don't show the code block to the user — just give them the answer with the computed result.
+- For simple arithmetic (2+2, percentages), just answer directly — no code needed.`;
 let pickedAloneRetryDelayMs = 1000;
 // A screenshot is a much bigger, slower request than a text turn, so a vision
 // attempt gets a longer budget before it's called a timeout. This has to stay
@@ -321,6 +353,7 @@ Write like a thoughtful expert explaining to a smart friend: clear, warm, precis
 ---
 
 ${inlineVisuals && !lean ? CHOOSING_THE_FORMAT : CHOOSING_THE_FORMAT_SHORT}
+${inlineVisuals && !lean ? CODE_EXECUTION_PROMPT : ""}
 
 ---
 
@@ -1237,8 +1270,9 @@ Choose the single best-fitting visualization block(s) from the formats below. Fe
         // (Not for a drawing, which is kept lean and bounded, nor a model that
         // can switch its thinking off, like Sarvam: that one retries without.)
         const thinksAlways = !voiceMode && Boolean(adapter.reasoningAlwaysOn?.()) && !options?.drawing;
+        const effortMin = reasoningMinTokens(options?.effort);
         const attemptOptions = thinksAlways
-          ? { ...options, maxTokens: Math.max(Number(options?.maxTokens) || 0, REASONING_MIN_TOKENS) }
+          ? { ...options, maxTokens: Math.max(Number(options?.maxTokens) || 0, effortMin) }
           : voiceMode
             ? { ...options, airouterModel: VOICE_MODE_AIROUTER_MODEL }
             : options;
@@ -1268,7 +1302,8 @@ Choose the single best-fitting visualization block(s) from the formats below. Fe
           // the tries kept for errors.
           if (streamInfo.reasoningChars > 0 && /^(length|max_tokens)$/i.test(streamInfo.finishReason || "") && thinksAlways && roomRetries < 2 && !params.signal?.aborted) {
             roomRetries++;
-            options = { ...options, maxTokens: Math.min(Math.max(Number(attemptOptions?.maxTokens) || REASONING_MIN_TOKENS, REASONING_MIN_TOKENS) * 2, REASONING_MAX_TOKENS) };
+            const efMax = reasoningMaxTokens(options?.effort);
+            options = { ...options, maxTokens: Math.min(Math.max(Number(attemptOptions?.maxTokens) || effortMin, effortMin) * 2, efMax) };
             attempts--;
             attemptedProviders.delete(currentProviderName);
             logger.info("AIOrchestrator.moreRoomToThink", { reqId, provider: currentProviderName, maxTokens: options.maxTokens });
@@ -1299,6 +1334,30 @@ Choose the single best-fitting visualization block(s) from the formats below. Fe
           logger.info("AIOrchestrator.continueTruncated", { reqId, provider: currentProviderName, part: continuations + 1 });
           this.sendVetroEvent(res, "status", "Long answer: still writing…");
           continue;
+        }
+
+        // Code execution: if the reply contains ```run_code blocks, execute
+        // them, clear the visible reply, and let the model answer again with
+        // the computed results so the user sees only the final answer.
+        if (!params._codeRanAlready && !voiceMode && !drawing && !params.signal?.aborted) {
+          const codeBlocks = codeRunner.extractCodeBlocks(soFar);
+          if (codeBlocks.length > 0) {
+            logger.info("AIOrchestrator.codeExecution", { reqId, blocks: codeBlocks.length });
+            this.sendVetroEvent(res, "status", "Running code…");
+            const results = [];
+            for (const block of codeBlocks) {
+              const result = await codeRunner.execute(block.code, block.lang);
+              results.push({ lang: block.lang, output: result.output, error: result.error });
+            }
+            const resultText = results.map((r, i) => `Code block ${i + 1} (${r.lang})${r.error ? " [error]" : ""}:\n${r.output}`).join("\n\n");
+            this.sendVetroEvent(res, "clear", "");
+            return this.processRequest(reqId, {
+              ...params,
+              _codeRanAlready: true,
+              _codeResults: resultText,
+              systemPrompt: (params.systemPrompt || "") + `\n\n[CODE EXECUTION RESULTS]\nYou ran code to answer this question. Here are the results:\n${resultText}\n\nNow write your answer to the user using these computed results. Do NOT include any run_code blocks — just give the final answer with the numbers/data from the execution.`,
+            }, res);
+          }
         }
 
         // Answered from memory and said that memory is out of date ("as of my
