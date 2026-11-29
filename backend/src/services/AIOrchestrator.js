@@ -99,12 +99,11 @@ Or for JavaScript:
 \`\`\`
 
 Rules:
-- Use run_code when calculation or data processing would make the answer more accurate. Don't use it for simple facts or conversation.
+- ALWAYS use run_code for any math beyond single-step arithmetic (2+2, 10×5). This includes: exponents, compound interest, percentages of large numbers, multi-step word problems, unit conversions with formulas, date calculations, statistics, sorting, and anything where a calculator would help. When in doubt, run code — exact beats estimated.
 - Python is preferred (math, numpy-style calculations). JavaScript works too.
 - The code runs in a sandbox with a 10-second timeout. No network access, no file I/O.
 - Print the result. The system captures stdout and feeds it back to you.
-- After the code runs, write your answer using the output. Don't show the code block to the user — just give them the answer with the computed result.
-- For simple arithmetic (2+2, percentages), just answer directly — no code needed.`;
+- After the code runs, write your answer using the output. Don't show the code block to the user — just give them the answer with the computed result.`;
 let pickedAloneRetryDelayMs = 1000;
 // A screenshot is a much bigger, slower request than a text turn, so a vision
 // attempt gets a longer budget before it's called a timeout. This has to stay
