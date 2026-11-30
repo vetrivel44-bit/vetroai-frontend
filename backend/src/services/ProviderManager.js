@@ -8,6 +8,7 @@ const airouterAdapter = require("../providers/airouterAdapter");
 const cohereAdapter = require("../providers/cohereAdapter");
 const sarvamAdapter = require("../providers/sarvamAdapter");
 const { decideProvider } = require("./deciderService");
+const { classifyComplexity } = require("./queryComplexity");
 
 // The picker's model names (most of which run in the browser) mapped to the
 // backend provider of the same family. Without this, an unknown name such as
@@ -35,6 +36,14 @@ function resolveProviderName(label) {
 // Modes that answer from live search results. AI Router's DeepSeek model thinks at length; that
 // style is a poor fit there, so Auto prefers models that answer directly.
 const SEARCH_MODES = new Set(["web_search", "research", "deep_search"]);
+
+// What a message costs on each provider, cheapest first (0). Easy messages in
+// Auto go to the cheapest healthy one (smartRoute → getBestProvider with
+// preferCheap). Groq: free tier. AI Router (DeepSeek Flash), Gemini, Sarvam:
+// low-cost. Cohere: last resort. ChatGPT and Fable (Claude): premium, kept
+// for the work that needs them. Update this when a provider's price changes.
+const COST_TIER = { groq: 0, airouter: 1, gemini: 1, sarvam: 1, cohere: 2, chatgpt: 3, fable: 3 };
+const costTier = (name) => COST_TIER[name] ?? 2;
 
 class ProviderManager {
   constructor() {
@@ -193,7 +202,9 @@ class ProviderManager {
     return this.providers[name] && this.isConfigured(name) ? name : null;
   }
 
-  getBestProvider(mode, preferredProvider) {
+  // `preferCheap` (Auto, easy message): the cheapest healthy provider wins;
+  // weight only breaks ties between equally cheap ones.
+  getBestProvider(mode, preferredProvider, { preferCheap = false } = {}) {
     // If user explicitly chose a provider, try it first if not suspended
     if (preferredProvider && !["undefined", "auto"].includes(preferredProvider.toLowerCase())) {
       const pref = resolveProviderName(preferredProvider);
@@ -228,6 +239,10 @@ class ProviderManager {
         this.providers[name].consecutiveErrors = 0;
       }
       candidates.push(...configured);
+    }
+
+    if (preferCheap) {
+      return candidates.sort((a, b) => (costTier(a) - costTier(b)) || (this.providers[b].weight - this.providers[a].weight))[0];
     }
 
     // Sort by weighted score
@@ -329,10 +344,25 @@ class ProviderManager {
    * Falls back to the weight-based getBestProvider when the decider is
    * unavailable or picks an unconfigured provider.
    */
-  async smartRoute(mode, preferredProvider, query, fileNames = []) {
+  //
+  // Before that, a free rules check (queryComplexity.js): an easy message
+  // (small talk, a short simple question) goes straight to the cheapest
+  // healthy provider and the decider call is skipped. Hard and unclear
+  // messages are routed exactly as before. `ctx`: { hasImages, priorTurns }.
+  async smartRoute(mode, preferredProvider, query, fileNames = [], ctx = {}) {
     // User explicitly picked a provider → honour it (no decider).
     if (preferredProvider && !["undefined", "auto"].includes(String(preferredProvider).toLowerCase())) {
       return this.getBestProvider(mode, preferredProvider);
+    }
+    if (config.cheapRouting) {
+      const { level, reason } = classifyComplexity(query, { mode, fileNames, ...ctx });
+      if (level === "easy") {
+        const cheap = this.getBestProvider(mode, preferredProvider, { preferCheap: true });
+        if (cheap) {
+          logger.info("ProviderManager.cheapRoute", { provider: cheap, reason });
+          return cheap;
+        }
+      }
     }
     try {
       const suggested = await decideProvider(String(query || "").slice(0, 1500), fileNames);
