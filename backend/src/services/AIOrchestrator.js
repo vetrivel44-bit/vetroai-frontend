@@ -771,7 +771,10 @@ Choose the single best-fitting visualization block(s) from the formats below. Fe
     } else {
       try {
         const fileNames = (params.fileNames || []).slice(0, 5);
-        currentProviderName = await providerManager.smartRoute(mode, preferredProvider, userQuery, fileNames);
+        // Easy messages go to the cheapest healthy model (queryComplexity.js);
+        // a short follow-up deep in a conversation is never counted as easy.
+        const priorTurns = Math.max(0, (Array.isArray(messages) ? messages.length : 1) - 1);
+        currentProviderName = await providerManager.smartRoute(mode, preferredProvider, userQuery, fileNames, { hasImages: Boolean(carriesImages), priorTurns });
         if (currentProviderName) {
           this.sendVetroEvent(res, "decider", { provider: currentProviderName });
         }
