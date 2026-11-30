@@ -91,6 +91,10 @@ module.exports = {
     // ("groq,gemini,cohere") picks who sits on it.
     councilEnabled:      getEnv("LLM_COUNCIL", "on") !== "off",
     councilMembers:      getEnv("LLM_COUNCIL_MEMBERS", ""),
+    // Reuse the answer to a timeless first question asked before with the
+    // same meaning (responseCache.js). RESPONSE_CACHE=off turns it off.
+    responseCache:          getEnv("RESPONSE_CACHE", "on") !== "off",
+    responseCacheTtlHours:  Number(getEnv("RESPONSE_CACHE_TTL_HOURS", "72")),
     // Chess Arena — dedicated keys/models, isolated from the chat providers above.
     chessGroqApiKey:       getEnv("CHESS_GROQ_API_KEY",       ""),
     chessGroqModel:        getEnv("CHESS_GROQ_MODEL",         "llama-3.3-70b-versatile"),
