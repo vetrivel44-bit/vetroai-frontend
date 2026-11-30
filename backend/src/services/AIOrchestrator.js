@@ -18,6 +18,7 @@ const { TEACHING, teachingNeed, teachingNote } = require("../config/teaching");
 const { config } = require("../config/env");
 const { buildPluginPrompt } = require("../config/plugins");
 const pluginLive = require("./pluginLiveService");
+const responseCache = require("./responseCache");
 const codeRunner = require("./codeRunner");
 const { withTimeout } = require("../utils/withTimeout");
 const council = require("./councilService");
@@ -1237,6 +1238,36 @@ How to use them:
     // The council (councilService.js): a question that needs real thought is
     // answered first by a few other models, and the reply is written with
     // their answers in hand. The app shows it only inside the thinking panel.
+    // Response cache (responseCache.js): a timeless first question asked
+    // before with the same meaning gets the answer already written, with no
+    // model call. Only when nothing personal, live or time-bound shaped the
+    // answer: Auto, first message, no search or live data, no files, no
+    // memories, custom instructions, plugins or astrology.
+    const cacheBucket = `${mode || "normal"}|${params.effort || ""}`;
+    const cacheEligible = config.responseCache
+      && messages.length === 1
+      && (!mode || mode === "normal")
+      && !providerManager.pickedAlone(preferredProvider)
+      && !voiceMode && !drawing && !needsVision && !isComputerUse && !isAgentic
+      && !params.hasAttachments && !carriesImages && !(params.fileNames || []).length
+      && !params.browse && !browsed && !params.forceSearch && !params._codeRanAlready
+      && !shouldSearch && !webContext && !noRealtimeData && !shouldFetchImages
+      && !clockQuestion && !clockNote
+      && !(memories || []).length && !String(params.systemPrompt || "").trim()
+      && !(params.activePlugins || []).length && !params.pluginContext
+      && astrology.status === "none";
+    if (cacheEligible && !params.signal?.aborted) {
+      const cached = await responseCache.lookup(userQuery, cacheBucket);
+      if (cached) {
+        logger.info("AIOrchestrator.responseCacheHit", { reqId, how: cached.how, answeredBy: cached.answeredBy });
+        this.sendVetroEvent(res, "content", cached.answer);
+        if (res.locals) res.locals.answeredBy = cached.answeredBy;
+        this.sendVetroEvent(res, "model", cached.answeredBy);
+        res.end();
+        return true;
+      }
+    }
+
     let councilBrief = "";
     if (!voiceMode && council.needsCouncil({
       query: userQuery, effort: params.effort, mode, isGreeting, light, drawing, needsVision,
@@ -1422,6 +1453,8 @@ How to use them:
         providerManager.updateMetrics(currentProviderName, true, Date.now() - startTime);
         finishResearch("done");
         success = true;
+        // Kept for the same question later only when it came out whole in one
+        // go: no resumed break, no gallery (responseCache decides the rest).
         // Which model actually answered (it may be a fallback, not the one
         // picked): the app labels the reply with it, and usage counts it.
         // AI Router serves several models: name the one that answered, so the
@@ -1431,6 +1464,9 @@ How to use them:
           : this.providerLabel(currentProviderName);
         if (res.locals) res.locals.answeredBy = answeredBy;
         this.sendVetroEvent(res, "model", answeredBy);
+        if (cacheEligible && !resumeText && images.length === 0 && !params.signal?.aborted) {
+          responseCache.store(userQuery, cacheBucket, soFar, answeredBy);
+        }
       } catch (err) {
         logger.error(`AIOrchestrator.error [${currentProviderName}]`, { reqId, error: err.message });
         providerManager.updateMetrics(currentProviderName, false, Date.now() - startTime);
