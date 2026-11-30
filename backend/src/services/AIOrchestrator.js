@@ -136,6 +136,32 @@ const RESEARCH_DEADLINE_MS = 150000;
 // Computer's browsing: its own 30 s page deadline plus the search before it;
 // this only guards a hung socket.
 const BROWSE_TIMEOUT_MS = 50000;
+
+// Token counts from a provider's stream chunk, or null when it carries none.
+// OpenAI-style (AI Router, Sarvam, ChatGPT): `usage` with
+// `prompt_tokens_details.cached_tokens`; Groq also puts it in `x_groq.usage`;
+// Gemini: `usageMetadata` with `cachedContentTokenCount`. `cached` is the
+// part of the prompt billed at the cheaper cached rate.
+function usageFromChunk(json) {
+  if (!json || typeof json !== "object") return null;
+  const u = json.usage || json.x_groq?.usage;
+  if (u && (u.prompt_tokens != null || u.completion_tokens != null)) {
+    return {
+      input: u.prompt_tokens || 0,
+      cached: u.prompt_tokens_details?.cached_tokens || u.prompt_cache_hit_tokens || 0,
+      output: u.completion_tokens || 0,
+    };
+  }
+  const g = json.usageMetadata;
+  if (g && (g.promptTokenCount != null || g.candidatesTokenCount != null)) {
+    return {
+      input: g.promptTokenCount || 0,
+      cached: g.cachedContentTokenCount || 0,
+      output: g.candidatesTokenCount || 0,
+    };
+  }
+  return null;
+}
 // Writers whose requests are capped tightly (Groq's free tier: ~12k tokens).
 // The newest messages that fit in about 60k characters (~15k tokens), always
 // including the latest one. Groq trims further to its own budget.
@@ -298,9 +324,15 @@ Before your answer, write your reasoning inside a single <think>...</think> bloc
     const { userQuery, webContext, followUp = false, personaPrompt, customInstructions, memories = [], clock, lean = false, researched = false, inlineVisuals = true } = context;
 
     // ── Core system prompt ──
-    // The date is the user's, in their own timezone (clockService) — the
-    // server's UTC date is a day off for much of the world around midnight.
-    let sys = `You are VetroAI, an adaptive AI assistant. ${clockLine(clock || {})} When the user asks for the date, day or time, answer with exactly these values — never from web results or training data.
+    // PROMPT CACHING: providers bill a repeated prompt *prefix* at a fraction
+    // of the price (OpenAI/Groq/AI Router prefix caching, Gemini implicit
+    // caching), but only up to the first character that differs. So
+    // everything that is the same on every request for a mode comes first,
+    // and everything that changes per user or per message (the clock, the
+    // teaching block, memories, custom instructions, search results) goes in
+    // the tail at the end. Keep it that way: one dynamic value near the top
+    // makes the whole prompt full price again (test/promptCache.test.js).
+    let sys = `You are VetroAI, an adaptive AI assistant.
 
 # IDENTITY
 If the user asks who/what you are, your name, what model or AI powers you, who built you, or asks you to introduce yourself:
@@ -362,7 +394,7 @@ If user says:
 - “detailed” → expanded explanation
 
 ---
-${teachingNeed(userQuery) ? `\n${TEACHING}\n\n---\n` : ""}
+
 # CODE: OPTIMAL TIME COMPLEXITY
 Whenever you write code, in any language, use the approach with the lowest time complexity known for the problem:
 - Pick the asymptotically fastest correct algorithm and data structures (hash maps/sets for lookups, two pointers, sliding windows, prefix sums, binary search, heaps, union-find, DP with memoization, linear-time scans over nested loops, built-in O(n log n) sorts, etc.). Never give a brute-force or nested-loop solution when a faster one exists, unless the user explicitly asks for it — and if they do, also give the optimal version.
@@ -376,22 +408,6 @@ Whenever you write code, in any language, use the approach with the lowest time 
 
 # THE AIM
 Every reply should read like it was written by a careful expert who respects the reader's time: the answer first, in plain language, with exactly as much structure as the content has and no decoration.`;
-
-    if (memories.length) {
-      // A single trailing "User context:" line at the end of this long prompt
-      // was routinely ignored ("I don't know anything about you yet"), so the
-      // remembered facts get their own clearly labelled section.
-      sys += `\n\n---\n\n# MEMORY — WHAT YOU REMEMBER ABOUT THIS USER
-These facts come from the user's earlier conversations. Treat them as true and known to you:
-${memories.slice(-50).map(m => `- ${String(m).slice(0, 300)}`).join("\n")}
-
-How to use them:
-- Use them naturally whenever they are relevant (their studies, goals, preferences, how they like answers).
-- If the user asks what you know or remember about them, answer from this list.
-- Do not list them back unprompted, and never claim you have no memory of the user while this list is non-empty.`;
-    }
-    if (personaPrompt) sys += `\n${personaPrompt}`;
-    if (customInstructions) sys += `\n\nUser instructions: ${customInstructions}`;
 
     // Mode-specific instructions
     if (mode === "debugger" || mode === "code") {
@@ -556,13 +572,6 @@ FINAL MENTAL CHECKLIST before outputting:
   ✓ Minimum one signature moment per design`;
     }
 
-    // Web context
-    if (webContext) {
-      sys += `\n\nLIVE SEARCH RESULTS (use these to give accurate, up-to-date answers):\n${webContext}\nBase your answer on these results when they're actually relevant to the user's question. If a SOURCES list is present, cite it inline by number — [1], [2] — on the specific claims those sources support, and never cite a number that is not in that list. Where the results disagree, give the right one (authoritative, recent, consistent with the record). If the results are irrelevant (e.g. the user asked about your own identity, or the results are about an unrelated topic), ignore them entirely and answer normally per the IDENTITY rules above — never force unrelated search results into your reply. ${GROUNDING_RULE}${followUp ? ` ${FOLLOW_UP_NOTE}` : ""}`;
-      // News and facts from the web read best as prose with citations (DeepSearch writes a report instead).
-      if (!researched) sys += `\n${inlineVisuals && !lean ? SEARCH_ANSWER_STYLE : SEARCH_ANSWER_STYLE_SHORT}`;
-    }
-
     // ─── VISUALIZATION INTENT LAYER ─── (irrelevant noise for design mode — it conflicts with
     // the "ONE html code block only" rule and dilutes the model's attention away from styling;
     // for computer_use it would corrupt the strict single-JSON-action contract entirely)
@@ -709,6 +718,38 @@ Choose the single best-fitting visualization block(s) from the formats below. Fe
     // computer_use (single JSON action).
     if (mode !== "design" && mode !== "computer_use" && !lean && inlineVisuals) {
       sys += VISUALS_PROMPT;
+    }
+
+    // ─── PER-REQUEST TAIL ─── (everything below changes between requests, so
+    // it comes after the cacheable prefix above). The screen-control agent's
+    // prompt never carried the clock, memories or custom instructions.
+    if (mode !== "computer_use") {
+      // The date is the user's, in their own timezone (clockService) — the
+      // server's UTC date is a day off for much of the world around midnight.
+      sys += `\n\n---\n\n# NOW\n${clockLine(clock || {})} When the user asks for the date, day or time, answer with exactly these values — never from web results or training data.`;
+      if (teachingNeed(userQuery)) sys += `\n\n---\n\n${TEACHING}`;
+      if (memories.length) {
+        // A single trailing "User context:" line at the end of this long prompt
+        // was routinely ignored ("I don't know anything about you yet"), so the
+        // remembered facts get their own clearly labelled section.
+        sys += `\n\n---\n\n# MEMORY — WHAT YOU REMEMBER ABOUT THIS USER
+These facts come from the user's earlier conversations. Treat them as true and known to you:
+${memories.slice(-50).map(m => `- ${String(m).slice(0, 300)}`).join("\n")}
+
+How to use them:
+- Use them naturally whenever they are relevant (their studies, goals, preferences, how they like answers).
+- If the user asks what you know or remember about them, answer from this list.
+- Do not list them back unprompted, and never claim you have no memory of the user while this list is non-empty.`;
+      }
+      if (personaPrompt) sys += `\n${personaPrompt}`;
+      if (customInstructions) sys += `\n\nUser instructions: ${customInstructions}`;
+    }
+
+    // Web context
+    if (webContext) {
+      sys += `\n\nLIVE SEARCH RESULTS (use these to give accurate, up-to-date answers):\n${webContext}\nBase your answer on these results when they're actually relevant to the user's question. If a SOURCES list is present, cite it inline by number — [1], [2] — on the specific claims those sources support, and never cite a number that is not in that list. Where the results disagree, give the right one (authoritative, recent, consistent with the record). If the results are irrelevant (e.g. the user asked about your own identity, or the results are about an unrelated topic), ignore them entirely and answer normally per the IDENTITY rules above — never force unrelated search results into your reply. ${GROUNDING_RULE}${followUp ? ` ${FOLLOW_UP_NOTE}` : ""}`;
+      // News and facts from the web read best as prose with citations (DeepSearch writes a report instead).
+      if (!researched) sys += `\n${inlineVisuals && !lean ? SEARCH_ANSWER_STYLE : SEARCH_ANSWER_STYLE_SHORT}`;
     }
 
     return sys;
@@ -1840,6 +1881,9 @@ Choose the single best-fitting visualization block(s) from the formats below. Fe
     const emit = (parts) => {
       if (!parts) return;
       if (parts.finish) info.finishReason = parts.finish;
+      // Providers report token counts once (OpenAI-style final chunk) or on
+      // every chunk with running totals (Gemini): the last one is the total.
+      if (parts.usage) info.usage = parts.usage;
       let { content = "", reasoning = "" } = parts;
       content = scrub(content);
       reasoning = scrub(reasoning);
@@ -1891,6 +1935,7 @@ Choose the single best-fitting visualization block(s) from the formats below. Fe
         merged.content += parts.content;
         merged.reasoning += parts.reasoning;
         if (parts.finish) merged.finish = parts.finish;
+        if (parts.usage) merged.usage = parts.usage;
       }
       return merged;
     };
@@ -1990,6 +2035,13 @@ Choose the single best-fitting visualization block(s) from the formats below. Fe
     }
 
     info.reasoningChars = fullReasoning.length;
+    if (info.usage) {
+      const { input, cached, output } = info.usage;
+      logger.info(`AIOrchestrator.usage [${provider}]`, {
+        input, cached, output,
+        cacheHitPct: input ? Math.round((cached / input) * 100) : 0,
+      });
+    }
     if (fullReasoning) {
       logger.info(`AIOrchestrator.pipeStream.reasoning [${provider}]`, { chars: fullReasoning.length, finish: info.finishReason || null });
     }
@@ -2040,14 +2092,16 @@ Choose the single best-fitting visualization block(s) from the formats below. Fe
       const delta = chunk.choices?.[0]?.delta;
       const reasoning = this.reasoningFromDelta(delta) || this.reasoningFromDelta(chunk);
       const finish = chunk.choices?.[0]?.finish_reason || null;
-      if (finish) return { content: delta?.content || "", reasoning, finish };
-      if (delta?.content) return { content: delta.content, reasoning };
+      const usage = usageFromChunk(chunk);
+      const withUsage = (parts) => (usage ? { ...parts, usage } : parts);
+      if (finish) return withUsage({ content: delta?.content || "", reasoning, finish });
+      if (delta?.content) return withUsage({ content: delta.content, reasoning });
 
       const part = chunk.candidates?.[0]?.content?.parts?.[0];
-      if (part?.text) return { content: part.text, reasoning };
+      if (part?.text) return withUsage({ content: part.text, reasoning });
 
-      if (chunk.text) return { content: chunk.text, reasoning };
-      return reasoning ? { content: "", reasoning } : empty;
+      if (chunk.text) return withUsage({ content: chunk.text, reasoning });
+      return withUsage(reasoning ? { content: "", reasoning } : empty);
     }
 
     // 2. Handle String Chunks (Gemini raw text stream)
@@ -2062,10 +2116,10 @@ Choose the single best-fitting visualization block(s) from the formats below. Fe
            const cleaned = text.replace(/^[,\[\]\s]+|[,\[\]\s]+$/g, "");
            if (!cleaned) return empty;
            const json = JSON.parse(cleaned);
-           return { content: json.candidates?.[0]?.content?.parts?.[0]?.text || "", reasoning: "" };
+           return { content: json.candidates?.[0]?.content?.parts?.[0]?.text || "", reasoning: "", usage: usageFromChunk(json) };
         }
         const json = JSON.parse(text);
-        return { content: json.candidates?.[0]?.content?.parts?.[0]?.text || "", reasoning: "" };
+        return { content: json.candidates?.[0]?.content?.parts?.[0]?.text || "", reasoning: "", usage: usageFromChunk(json) };
       } catch { /* Fall through to raw text if parsing fails */ }
     }
 
@@ -2080,6 +2134,7 @@ Choose the single best-fitting visualization block(s) from the formats below. Fe
       let content = "";
       let reasoning = "";
       let finish = null;
+      let usage = null;
       for (const line of lines) {
         const trimmed = line.trim();
         if (!trimmed) continue;
@@ -2096,11 +2151,12 @@ Choose the single best-fitting visualization block(s) from the formats below. Fe
           content += delta?.content || "";
           reasoning += this.reasoningFromDelta(delta);
           if (json.choices?.[0]?.finish_reason) finish = json.choices[0].finish_reason;
+          usage = usageFromChunk(json) || usage;
         } catch {
           // Partial JSON or garbage
         }
       }
-      return { content, reasoning, finish };
+      return { content, reasoning, finish, usage };
     }
 
     // If using SSE provider, ignore comments or heartbeats that carry no data frame
