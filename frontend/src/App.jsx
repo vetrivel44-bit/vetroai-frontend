@@ -6929,35 +6929,29 @@ export default function App() {
     for (const f of files) {
       const kind = officeKind(f.name);
       if (isPdf(f)) {
-        addToast(`📄 Reading ${f.name}…`, "info", 2000);
         try {
           const { text, pages: pageCount } = await readPdf(f);
           if (text.replace(/\s+/g, "").length >= 40) {
             ready.push(fromSource(asText(f.name, "PDF", text), f, pageCount));
-            addToast(`📄 PDF ready (${text.length} chars from ${f.name})`, "success", 3000);
           } else {
             const pages = await renderPdfPages(f);
             if (!pages.length) throw new Error("no pages");
             ready.push(...pages.map((page) => fromSource(page, f, pageCount)));
-            addToast(`📄 ${f.name} is scanned — attached ${pages.length} page image${pages.length === 1 ? "" : "s"} to read`, "success", 3500);
           }
         } catch {
           // Attached as it is: VetroAI's server reads it (or tells the model
           // why it can't). Dropping it left a message about "the attached PDF"
           // with nothing attached, and the model said it couldn't read it.
           ready.push(f);
-          addToast(`📄 ${f.name} attached — it will be read when you send it`, "info", 3000);
         }
       } else if (kind === "legacy") {
         addToast(`⚠️ ${f.name} is an old Office format — save it as .docx, .pptx or .xlsx (or PDF) and attach it again`, "error", 6000);
       } else if (kind) {
         const label = { word: "Word document", powerpoint: "PowerPoint", excel: "Excel workbook" }[kind];
-        addToast(`📄 Reading ${f.name}…`, "info", 2000);
         try {
           const text = await extractOfficeText(f, kind);
           if (!text.trim()) throw new Error("empty");
           ready.push(fromSource(asText(f.name, label, text), f));
-          addToast(`📄 ${label} ready (${text.length} chars from ${f.name})`, "success", 3000);
         } catch {
           addToast(`⚠️ Could not read ${f.name}`, "error");
         }
