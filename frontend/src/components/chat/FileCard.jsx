@@ -38,9 +38,10 @@ function formatBytes(bytes) {
   return `${(bytes / (1024 * 1024)).toFixed(bytes < 10 * 1024 * 1024 ? 1 : 0)} MB`;
 }
 
-export default function FileCard({ name, size, onRemove, onOpen, compact = false }) {
+export default function FileCard({ name, size, pages, onRemove, onOpen, compact = false }) {
   const kind = fileKind(name);
-  const meta = [kind.ext ? kind.ext.toUpperCase() : "File", formatBytes(size)].filter(Boolean).join(" · ");
+  const pageCount = Number(pages) > 0 ? `${pages} page${Number(pages) === 1 ? "" : "s"}` : "";
+  const meta = [kind.ext ? kind.ext.toUpperCase() : "File", pageCount, formatBytes(size)].filter(Boolean).join(" · ");
   return (
     <div
       className={`vetro-file-card${compact ? " is-compact" : ""}${onOpen ? " is-openable" : ""}`}

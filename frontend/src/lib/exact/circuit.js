@@ -65,22 +65,25 @@ export function parseCircuit(input) {
 // going out at x = +30 -----
 
 const S = `stroke="${INK}" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"`;
+// Outlined and filled white (a meter, a lamp): one fill attribute, or the SVG
+// isn't valid XML and can't be shown as an image (in a PDF or a download).
+const S_WHITE = S.replace('fill="none"', 'fill="#fff"');
 const at = (x, y, body) => `<g transform="translate(${r2(x)} ${r2(y)})">${body}</g>`;
-const meter = (letter) => `<circle r="13" ${S} fill="#fff"/>${text(0, 5, letter, `font-size="15" font-weight="700" text-anchor="middle" fill="${INK}"`)}${line([-30, 0], [-13, 0], S)}${line([13, 0], [30, 0], S)}`;
+const meter = (letter) => `<circle r="13" ${S_WHITE}/>${text(0, 5, letter, `font-size="15" font-weight="700" text-anchor="middle" fill="${INK}"`)}${line([-30, 0], [-13, 0], S)}${line([13, 0], [30, 0], S)}`;
 
 function symbol(node, style) {
   switch (node.kind) {
     case "resistor":
     case "rheostat": {
       let body = style === "iec"
-        ? `<rect x="-18" y="-7" width="36" height="14" ${S} fill="#fff"/>`
+        ? `<rect x="-18" y="-7" width="36" height="14" ${S_WHITE}/>`
         : poly([[-18, 0], [-15, -7], [-9, 7], [-3, -7], [3, 7], [9, -7], [15, 7], [18, 0]], S);
       body += line([-30, 0], [-18, 0], S) + line([18, 0], [30, 0], S);
       if (node.kind === "rheostat") body += line([-14, 12], [14, -12], S) + poly([[14, -12], [7, -10], [12, -5]], `fill="${INK}" stroke="none"`, true);
       return body;
     }
     case "bulb":
-      return `<circle r="13" ${S} fill="#fff"/>${line([-9.2, -9.2], [9.2, 9.2], S)}${line([-9.2, 9.2], [9.2, -9.2], S)}${line([-30, 0], [-13, 0], S)}${line([13, 0], [30, 0], S)}`;
+      return `<circle r="13" ${S_WHITE}/>${line([-9.2, -9.2], [9.2, 9.2], S)}${line([-9.2, 9.2], [9.2, -9.2], S)}${line([-30, 0], [-13, 0], S)}${line([13, 0], [30, 0], S)}`;
     case "cell":
     case "battery": {
       const n = node.kind === "battery" ? node.cells : 1;
@@ -116,11 +119,11 @@ function symbol(node, style) {
     case "capacitor":
       return line([-30, 0], [-4, 0], S) + line([4, 0], [30, 0], S) + line([-4, -12], [-4, 12], S) + line([4, -12], [4, 12], S);
     case "fuse":
-      return `<rect x="-14" y="-6" width="28" height="12" ${S} fill="#fff"/>` + line([-30, 0], [30, 0], `stroke="${INK}" stroke-width="1.4"`);
+      return `<rect x="-14" y="-6" width="28" height="12" ${S_WHITE}/>` + line([-30, 0], [30, 0], `stroke="${INK}" stroke-width="1.4"`);
     case "bell":
-      return line([-30, 0], [-12, 0], S) + line([12, 0], [30, 0], S) + `<path d="M-12 0A12 12 0 0 1 12 0Z" ${S} fill="#fff"/>`;
+      return line([-30, 0], [-12, 0], S) + line([12, 0], [30, 0], S) + `<path d="M-12 0A12 12 0 0 1 12 0Z" ${S_WHITE}/>`;
     case "ac":
-      return `<circle r="13" ${S} fill="#fff"/><path d="M-7 0C-5 -8 -1 -8 0 0S5 8 7 0" ${S}/>${line([-30, 0], [-13, 0], S)}${line([13, 0], [30, 0], S)}`;
+      return `<circle r="13" ${S_WHITE}/><path d="M-7 0C-5 -8 -1 -8 0 0S5 8 7 0" ${S}/>${line([-30, 0], [-13, 0], S)}${line([13, 0], [30, 0], S)}`;
     default:
       return line([-30, 0], [30, 0], S);
   }

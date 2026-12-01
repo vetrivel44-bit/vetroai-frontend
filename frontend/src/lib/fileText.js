@@ -1,4 +1,7 @@
 import { officeKind, extractOfficeText, looksLikeText } from "./officeText";
+import { pageText } from "./pdfText.js";
+
+export { pageText };
 
 // The text of a file the user picked: PDF (text layer), Word/PowerPoint/Excel,
 // or anything that is plain text. Empty for images, scans and binaries.
@@ -22,9 +25,9 @@ export async function extractFileText(file, limit = 20000) {
     let text = "";
     for (let i = 1; i <= Math.min(pdf.numPages, 20) && text.length < limit; i++) {
       const page = await pdf.getPage(i);
-      text += (await page.getTextContent()).items.map((item) => item.str).join(" ") + "\n";
+      text += pageText(await page.getTextContent()) + "\n\n";
     }
-    return text.replace(/[ \t]+/g, " ").trim().slice(0, limit);
+    return text.trim().slice(0, limit);
   }
   const kind = officeKind(name);
   if (kind && kind !== "legacy") return (await extractOfficeText(file, kind)).slice(0, limit);

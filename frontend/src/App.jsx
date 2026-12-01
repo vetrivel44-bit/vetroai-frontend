@@ -12,7 +12,7 @@ import { setActiveAccountKey, looksLikeJwt } from "./lib/storageGuard.js";
 import { createPortal } from "react-dom";
 import ReactMarkdown from "react-markdown";
 import ErrorBoundary from "./components/ErrorBoundary";
-import { requestedFileFormats, fileRequestInstruction, exportDocument } from "./lib/documentExport";
+import { requestedFileFormats, fileRequestInstruction, exportDocument, DOCUMENT_MAX_TOKENS } from "./lib/documentExport";
 import { normalizeMathDelimiters } from "./lib/math";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
@@ -46,7 +46,9 @@ import { detectImagePrompt, imageBlockPrompt, personCandidate, withoutImageBlock
 import { fetchPhotos, photosReply } from "./lib/photos";
 import { GeneratedImage, ImageGenLoader } from "./components/chat/GeneratedImage";
 import { isImageFollowUpEdit } from "./utils/imageEditing";
-import { drawingInstruction, drawingKind, isDrawingRequest } from "./lib/drawingRequest";
+import { drawingInstruction, drawingKind, isDrawingRequest, documentDrawingRules } from "./lib/drawingRequest";
+import { lengthWish, lengthInstruction } from "./lib/answerLength";
+import { providerForTurn } from "./lib/turnRouting";
 const AttachmentViewer = React.lazy(() => import("./components/chat/AttachmentViewer"));
 import { VISUALS_PROMPT } from "./lib/visualsPrompt";
 import { renderVisualBlock } from "./lib/visualBlocks";
@@ -113,7 +115,7 @@ import LocationPermissionSheet from "./components/LocationPermissionSheet";
 import NearbyMapCard from "./components/chat/NearbyMapCard";
 import { isHumanizeRequest, humanizeSource, buildHumanizePrompt } from "./lib/humanizer";
 import { pickVetroChoice, pickLifeChoice } from "./lib/vetroChoice";
-import { READABLE_DOC, extractFileText } from "./lib/fileText";
+import { READABLE_DOC, extractFileText, pageText } from "./lib/fileText";
 import { detectClockQuestion, clockAnswer, clockPromptLine, userTimeZone } from "./utils/clock";
 import {
   LOCAL_OLLAMA_PROVIDER, ollamaStatus, pickModel, rememberModel, imageForModel, latestSharedImage,
@@ -283,22 +285,37 @@ const loadPdfjs = async () => {
   return pdfjsLib;
 };
 
-const extractPdfText = async (file) => {
+// A PDF's text (pages kept apart, lines kept) and its page count.
+const readPdf = async (file) => {
   const pdfjsLib = await loadPdfjs();
   const buf = await file.arrayBuffer();
   const pdf = await pdfjsLib.getDocument({ data: buf }).promise;
   let text = "";
   for (let i = 1; i <= Math.min(pdf.numPages, 40); i++) {
     const page = await pdf.getPage(i);
-    const content = await page.getTextContent();
-    text += content.items.map(item => item.str).join(" ") + "\n";
+    text += pageText(await page.getTextContent()) + "\n\n";
   }
-  return text.trim().slice(0, 20000);
+  return { text: text.trim().slice(0, 20000), pages: pdf.numPages };
 };
+const extractPdfText = async (file) => (await readPdf(file)).text;
+
+// A file the model is sent in another form (a PDF as its text, a scanned PDF
+// as page pictures) remembers the file the user picked, so the chat shows
+// that file — "paper.pdf · PDF · 3 pages" — as Claude does, and opening it
+// shows its real pages.
+const fromSource = (file, source, pages) => {
+  file.source = source;
+  if (pages) file.sourcePages = pages;
+  return file;
+};
+const sourceMeta = (file) => (file?.source
+  ? { name: file.source.name, size: file.source.size, type: file.source.type || "", ...(file.sourcePages ? { pages: file.sourcePages } : {}) }
+  : null);
 
 // A scanned PDF has no text layer, so its pages are rendered to images the
 // vision model can read instead.
-const renderPdfPages = async (file, maxPages = 4) => {
+// A question paper can run to several pages: up to 10 are read.
+const renderPdfPages = async (file, maxPages = 10) => {
   const pdfjsLib = await loadPdfjs();
   const pdf = await pdfjsLib.getDocument({ data: await file.arrayBuffer() }).promise;
   const pages = [];
@@ -1328,6 +1345,9 @@ const RichMarkdown = React.memo(function RichMarkdown({ content, autoOpen, onSav
       const isBlock = inline === false || Boolean(fenced) || String(children).includes("\n");
       if (!isBlock) return <code className={className}>{children}</code>;
       const langMatch = fenced || [null, "text"];
+      // The code tool's call (the server runs it and the model answers again
+      // with the result): never shown as part of the answer.
+      if (/^run_code/i.test(langMatch[1])) return null;
       // Diagrams, charts, widgets and maps are drawn instead of shown as code.
       const visual = renderVisualBlock({ lang: langMatch[1], meta: node?.data?.meta, code: codeString, fallback: <CodeBlock match={langMatch} codeString={codeString} /> });
       if (visual) return visual;
@@ -3243,8 +3263,10 @@ const DOWNLOAD_FORMATS = [
 // Only a plugin picked as a chip, or a command that makes a file (/sheet),
 // gives a file; one that switched on by itself from a word ("pivot"), or a
 // question command (/formula), answers in the chat.
+// With a file attached, "the pdf" usually means that file ("answer the
+// questions in this pdf"), so only a plain ask for a file counts.
 const filesAskedBy = (userMsg) => [...new Set([
-  ...requestedFileFormats(userMsg?.content || ""),
+  ...requestedFileFormats(userMsg?.content || "", { attached: Array.isArray(userMsg?.files) && userMsg.files.length > 0 }),
   ...pluginFileFormats(Array.isArray(userMsg?.filePlugins) ? userMsg.filePlugins : []),
 ])];
 
@@ -6878,11 +6900,14 @@ export default function App() {
     });
   };
 
+  // Removing a file removes everything made from it (a scanned PDF's pages).
   const removeFile = (idx) => {
     setSelFiles(prev => {
       const removed = prev[idx];
-      if (removed) setFilePreviews(p => p.filter(fp => !(fp.name === removed.name && fp.size === removed.size)));
-      return prev.filter((_, i) => i !== idx);
+      if (!removed) return prev;
+      const goes = prev.filter((f, i) => i === idx || (removed.source && f.source === removed.source));
+      setFilePreviews(p => p.filter(fp => !goes.some(g => fp.name === g.name && fp.size === g.size)));
+      return prev.filter(f => !goes.includes(f));
     });
   };
 
@@ -6906,14 +6931,14 @@ export default function App() {
       if (isPdf(f)) {
         addToast(`📄 Reading ${f.name}…`, "info", 2000);
         try {
-          const text = await extractPdfText(f);
+          const { text, pages: pageCount } = await readPdf(f);
           if (text.replace(/\s+/g, "").length >= 40) {
-            ready.push(asText(f.name, "PDF", text));
+            ready.push(fromSource(asText(f.name, "PDF", text), f, pageCount));
             addToast(`📄 PDF ready (${text.length} chars from ${f.name})`, "success", 3000);
           } else {
             const pages = await renderPdfPages(f);
             if (!pages.length) throw new Error("no pages");
-            ready.push(...pages);
+            ready.push(...pages.map((page) => fromSource(page, f, pageCount)));
             addToast(`📄 ${f.name} is scanned — attached ${pages.length} page image${pages.length === 1 ? "" : "s"} to read`, "success", 3500);
           }
         } catch {
@@ -6931,7 +6956,7 @@ export default function App() {
         try {
           const text = await extractOfficeText(f, kind);
           if (!text.trim()) throw new Error("empty");
-          ready.push(asText(f.name, label, text));
+          ready.push(fromSource(asText(f.name, label, text), f));
           addToast(`📄 ${label} ready (${text.length} chars from ${f.name})`, "success", 3000);
         } catch {
           addToast(`⚠️ Could not read ${f.name}`, "error");
@@ -7302,7 +7327,11 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
     // Drawings the app works out exactly (an engineering drawing, a ray
     // diagram, a circuit, a figure, a graph, a structure) need careful
     // reasoning, not a sketch: they stay with Auto's usual (strongest) model.
-    const requestProvider = drawingKind(userQuery) === "sketch" && selectedProvider === "Auto" ? SARVAM_105B_PROVIDER : selectedProvider;
+    // On Auto, a whole document goes to Claude and a sketch to Sarvam
+    // (lib/turnRouting.js says why).
+    const documentTurn = filesAskedBy(lastUserMessage).some((f) => f === "pdf" || f === "docx");
+    const turnHasImages = (Array.isArray(filesData) ? filesData : filesData ? [filesData] : []).some((file) => /^image\//.test(file?.type || ""));
+    const requestProvider = providerForTurn({ selected: selectedProvider, documentTurn, hasImages: turnHasImages, sketch: drawingKind(userQuery) === "sketch" });
     const requestPlugins = humanizing ? [] : pluginsForPrompt(pluginState, userQuery, Array.isArray(lastUserMessage?.plugins) ? lastUserMessage.plugins : []);
     const isFirstMsg = hist.filter(m => m.role === "user").length === 1;
 
@@ -7324,7 +7353,9 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
     // The model as the user knows it, for usage limits (Settings → Usage).
     fd.append("modelLabel", requestProvider);
     const effortConfig = EFFORT_LEVELS.find((item) => item.id === turnEffort) || EFFORT_LEVELS[1];
-    const effectiveMaxTokens = Math.max(maxTokens, effortConfig.maxTokens, wantsSlides(userQuery) ? SLIDES_MAX_TOKENS : 0);
+    // A whole document (a question paper's answers) needs room at any effort:
+    // Medium's 4k tokens made a long paper run through many short parts.
+    const effectiveMaxTokens = Math.max(maxTokens, effortConfig.maxTokens, wantsSlides(userQuery) ? SLIDES_MAX_TOKENS : 0, documentTurn ? DOCUMENT_MAX_TOKENS : 0);
     fd.append("temperature", String(temperature));
     fd.append("maxTokens", String(effectiveMaxTokens));
     fd.append("effort", turnEffort);
@@ -7362,12 +7393,37 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
     // is a file (Sheets → Excel, Docs → Word).
     // The same rule as the download card under the reply (filesAskedBy).
     const requestedFiles = filesAskedBy(lastUserMessage);
-    if (requestedFiles.length) {
-      finalSystemPrompt = `${fileRequestInstruction(requestedFiles)}\n\n${finalSystemPrompt}`;
+    // A PDF or Word document (answers to a question paper, a report): every
+    // question in it, typed or attached, is checked for the figures it needs,
+    // and the exact drawing rules for each kind go with the request — an
+    // engineering drawing, a circuit, a graph, a labelled sketch.
+    const makingDocument = requestedFiles.some((f) => f === "pdf" || f === "docx");
+    let documentRules = "";
+    if (makingDocument) {
+      const attached = (Array.isArray(filesData) ? filesData : filesData ? [filesData] : []).filter((file) => file instanceof Blob);
+      let attachedText = "";
+      for (const file of attached) {
+        if (!/^text\//.test(file.type || "")) continue;
+        try { attachedText += `\n\n${(await file.text()).slice(0, 30000)}`; } catch (err) { swallowError(err); }
+      }
+      // A scanned paper arrives as page images: its questions can't be read
+      // here, so the labelled-sketch rules go with it.
+      const scanned = !attachedText && attached.some((file) => /^image\//.test(file.type || ""));
+      documentRules = documentDrawingRules(`${userQuery}\n\n${attachedText}${scanned ? "\n\nDraw a labelled diagram." : ""}`);
+      if (!isActive()) return;
     }
+    if (requestedFiles.length) {
+      finalSystemPrompt = `${fileRequestInstruction(requestedFiles)}\n\n${documentRules ? `${documentRules}\n\n` : ""}${finalSystemPrompt}`;
+    }
+    // "Keep it short", "medium length", "in detail", "in 200 words": the
+    // length asked for, first, so it wins over every default.
+    const lengthNote = lengthInstruction(lengthWish(userQuery), { document: makingDocument });
+    if (lengthNote) finalSystemPrompt = `${lengthNote}\n\n${finalSystemPrompt}`;
     // "Draw the brain": a picture of the brain, never a flowchart of its parts.
+    // In a document the rules above already cover it (and "reply with one
+    // sketch block" would cut the document short).
     const drawingAsked = isDrawingRequest(userQuery);
-    if (drawingAsked) {
+    if (drawingAsked && !makingDocument) {
       finalSystemPrompt = `${drawingInstruction(userQuery)}\n\n${finalSystemPrompt}`;
     }
     if (finalSystemPrompt.trim()) {
@@ -8844,7 +8900,9 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
       // A document's text, so later turns (and Retry after a reload) still
       // have it: lib/documentHistory.js.
       const text = await documentText(f);
-      return { name: f.name, size: f.size, preview: preview || null, ...(thumb && thumb !== preview ? { thumb } : {}), ...(text ? { text } : {}) };
+      // The file the user picked, when this one was made from it (a PDF's text).
+      const source = sourceMeta(f);
+      return { name: f.name, size: f.size, preview: source ? null : (preview || null), ...(thumb && thumb !== preview && !source ? { thumb } : {}), ...(text ? { text } : {}), ...(source ? { source } : {}) };
     })) : null;
     const userMsg = { role: "user", content: text, files: fileAttachments, timestamp: ts, sentAt: Date.now(), ...(draftPlugins.length ? { plugins: draftPlugins } : {}), ...(filePlugins.length ? { filePlugins } : {}) };
     rememberTurnFiles(userMsg, filesToSend);
@@ -8976,8 +9034,18 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
         {selFiles.length > 0 && (
           <div className="multi-file-previews">
             {selFiles.map((f, idx) => {
-              const preview = filePreviews.find(fp => fp.name === f.name && fp.size === f.size);
-              const openSelected = () => setViewer({ items: selFiles.map(sf => ({ name: sf.name, size: sf.size, file: sf, src: filePreviews.find(fp => fp.name === sf.name && fp.size === sf.size)?.src || null })), index: idx });
+              // A file sent in another form shows as the file the user picked,
+              // once (a scanned PDF's page pictures are one PDF card).
+              if (f.source && selFiles.findIndex(sf => sf.source === f.source) !== idx) return null;
+              const shown = selFiles.filter((sf, i) => !sf.source || selFiles.findIndex(x => x.source === sf.source) === i);
+              const preview = f.source ? null : filePreviews.find(fp => fp.name === f.name && fp.size === f.size);
+              const openSelected = () => setViewer({
+                items: shown.map(sf => (sf.source
+                  ? { name: sf.source.name, size: sf.source.size, file: sf.source, src: null }
+                  : { name: sf.name, size: sf.size, file: sf, src: filePreviews.find(fp => fp.name === sf.name && fp.size === sf.size)?.src || null })),
+                index: shown.indexOf(f),
+              });
+              if (f.source) return <FileCard key={idx} name={f.source.name} size={f.source.size} pages={f.sourcePages} onRemove={() => removeFile(idx)} onOpen={openSelected} />;
               return preview ? (
                 <div key={idx} className="file-prev">
                   <img src={preview.src} alt={f.name} onClick={openSelected} />
@@ -10186,11 +10254,21 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
                                    {(() => {
                                      // The sent File objects, while this page is open, so PDFs and documents can be shown too.
                                      const sent = filesOfTurn(m) || [];
-                                     const items = m.files.map(f => ({ name: f.name, size: f.size, src: f.preview || null, file: sent.find(x => x.name === f.name && (!f.size || x.size === f.size)) || null }));
+                                     // One card per file the user picked: a PDF sent as its text
+                                     // (or a scanned one as page pictures) shows as that PDF.
+                                     const shown = m.files.filter((f, fi) => !f.source || m.files.findIndex(x => x.source?.name === f.source.name && x.source?.size === f.source.size) === fi);
+                                     const items = shown.map(f => {
+                                       const file = sent.find(x => x.name === f.name && (!f.size || x.size === f.size)) || null;
+                                       return f.source
+                                         ? { name: f.source.name, size: f.source.size, src: null, file: file?.source || null }
+                                         : { name: f.name, size: f.size, src: f.preview || null, file };
+                                     });
                                      const open = (index) => setViewer({ items, index });
-                                     return m.files.map((f, fi) => f.preview
-                                       ? <img key={fi} src={f.preview} alt={f.name} className="user-att-img" role="button" tabIndex={0} onClick={() => open(fi)} onKeyDown={e => { if (e.key === "Enter") open(fi); }} />
-                                       : <FileCard key={fi} name={f.name} size={f.size} compact onOpen={() => open(fi)} />
+                                     return shown.map((f, fi) => f.source
+                                       ? <FileCard key={fi} name={f.source.name} size={f.source.size} pages={f.source.pages} compact onOpen={() => open(fi)} />
+                                       : f.preview
+                                         ? <img key={fi} src={f.preview} alt={f.name} className="user-att-img" role="button" tabIndex={0} onClick={() => open(fi)} onKeyDown={e => { if (e.key === "Enter") open(fi); }} />
+                                         : <FileCard key={fi} name={f.name} size={f.size} compact onOpen={() => open(fi)} />
                                      );
                                    })()}
                                  </div>
