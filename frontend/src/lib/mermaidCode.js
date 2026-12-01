@@ -6,10 +6,17 @@
 // theme's white text and could not be read. They are dropped, along with
 // %%{init}%% theme overrides, so every diagram uses the palette in
 // MermaidDiagram.jsx, which is tuned for contrast in both themes.
+//
+// In a UML class diagram, "class User {" is a class, not styling: dropping
+// it left "<<abstract>>" and the members on their own, Mermaid rejected the
+// diagram, and the chat showed every class diagram as raw code. There, only
+// style / classDef / cssClass / linkStyle lines are styling.
 export function stripModelStyling(code) {
+  const classDiagram = /^\s*classDiagram(?:-v2)?\b/m.test(String(code));
+  const styling = classDiagram ? /^\s*(style|classDef|cssClass|linkStyle)\s/ : /^\s*(style|classDef|class|linkStyle)\s/;
   return String(code)
     .split("\n")
-    .filter((line) => !/^\s*(style|classDef|class|linkStyle)\s/.test(line) && !/^\s*%%\{.*\}%%\s*$/.test(line))
+    .filter((line) => !styling.test(line) && !/^\s*%%\{.*\}%%\s*$/.test(line))
     .join("\n")
     .replace(/(\S):::[A-Za-z_][\w-]*/g, "$1");
 }

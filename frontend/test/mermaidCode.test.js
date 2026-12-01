@@ -86,3 +86,33 @@ test("leaves other kinds of diagram alone", async () => {
   const seq = "sequenceDiagram\n  Alice->>Bob: Hi\n  Bob-->>Alice: Hello";
   assert.equal(repairMermaid(seq), seq);
 });
+
+// "class User {" was dropped as styling, which broke every UML class diagram:
+// Mermaid rejected what was left and the chat showed the raw code.
+test("a class diagram keeps its classes; only its styling goes", () => {
+  const code = [
+    "classDiagram",
+    "    class User {",
+    "        <<abstract>>",
+    "        -userId : int",
+    "        +login() void",
+    "    }",
+    "    class Student",
+    "    User <|-- Student",
+    "    Book \"1\" *-- \"1..*\" BookCopy : composed of",
+    "    style User fill:#ff0",
+    "    classDef hot fill:#f00",
+    "    cssClass \"Student\" hot",
+    "    class Book:::hot",
+  ].join("\n");
+  const out = stripModelStyling(code);
+  assert.match(out, /^ {4}class User \{$/m);
+  assert.match(out, /^ {4}class Student$/m);
+  assert.match(out, /<<abstract>>/);
+  assert.match(out, /class Book$/m, ":::hot goes, the class stays");
+  assert.doesNotMatch(out, /style User|classDef|cssClass/);
+});
+
+test("in a flowchart, class lines are still styling", () => {
+  assert.equal(stripModelStyling("flowchart TD\n  A --> B\n  class A,B hot"), "flowchart TD\n  A --> B");
+});
