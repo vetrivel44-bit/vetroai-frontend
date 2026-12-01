@@ -48,6 +48,7 @@ import { GeneratedImage, ImageGenLoader } from "./components/chat/GeneratedImage
 import { isImageFollowUpEdit } from "./utils/imageEditing";
 import { drawingInstruction, drawingKind, isDrawingRequest, documentDrawingRules } from "./lib/drawingRequest";
 import { lengthWish, lengthInstruction } from "./lib/answerLength";
+import { isChunkLoadError, friendlyError, showUpdateBanner } from "./lib/staleDeploy";
 import { providerForTurn, effortForTurn } from "./lib/turnRouting";
 const AttachmentViewer = React.lazy(() => import("./components/chat/AttachmentViewer"));
 import { VISUALS_PROMPT } from "./lib/visualsPrompt";
@@ -3281,7 +3282,8 @@ function DocumentDownloads({ content, requested = [], variant = "menu" }) {
       await exportDocument(format, content);
       setOpen(false);
     } catch (err) {
-      setError(err?.message || "Download failed.");
+      if (isChunkLoadError(err)) showUpdateBanner("VetroAI was updated and this download needs the new version. Reload, then download again.");
+      setError(friendlyError(err, "Download failed."));
     } finally {
       setBusy(null);
     }
