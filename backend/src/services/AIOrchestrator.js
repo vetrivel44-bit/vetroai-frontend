@@ -1381,9 +1381,14 @@ How to use them:
           // Still all thinking at its limit: the same model again with twice
           // the room, before any other model or giving up. Doesn't use up
           // the tries kept for errors.
-          if (streamInfo.reasoningChars > 0 && /^(length|max_tokens)$/i.test(streamInfo.finishReason || "") && thinksAlways && roomRetries < 2 && !params.signal?.aborted) {
+          // An empty reply that hit its limit spent every token on thinking,
+          // whether or not that thinking could be read (a model can send it in
+          // a form that isn't recognised): more room is the fix either way.
+          // The cap is never below 16k, so a Low-effort reply that thinks a
+          // lot can still be given room to write its answer.
+          if (/^(length|max_tokens)$/i.test(streamInfo.finishReason || "") && thinksAlways && roomRetries < 2 && !params.signal?.aborted) {
             roomRetries++;
-            const efMax = reasoningMaxTokens(options?.effort);
+            const efMax = Math.max(reasoningMaxTokens(options?.effort), 16384);
             options = { ...options, maxTokens: Math.min(Math.max(Number(attemptOptions?.maxTokens) || effortMin, effortMin) * 2, efMax) };
             attempts--;
             attemptedProviders.delete(currentProviderName);
@@ -1395,7 +1400,8 @@ How to use them:
             logger.info("AIOrchestrator.retryWithoutReasoning", { reqId, provider: currentProviderName, finish: streamInfo.finishReason || null });
             options = { ...options, light: true };
           }
-          throw new Error("Provider returned an empty response");
+          // What the stream did, so the log says why it was empty.
+          throw new Error(`Provider returned an empty response (finish: ${streamInfo.finishReason || "none"}, thinking: ${streamInfo.reasoningChars || 0} chars, max tokens: ${attemptOptions?.maxTokens ?? "default"})`);
         }
 
         // Stopped at its token limit mid-way (an unclosed ```sketch or code
@@ -1889,7 +1895,25 @@ How to use them:
   reasoningFromDelta(delta) {
     if (!delta || typeof delta !== "object") return "";
     const value = delta.reasoning_content ?? delta.reasoning ?? delta.thinking ?? "";
-    return typeof value === "string" ? value : "";
+    if (typeof value === "string" && value) return value;
+    // Claude models through an OpenAI-compatible router send their thinking as
+    // a list: reasoning_details: [{ type: "reasoning.text", text: "…" }, …].
+    // Not read, the thinking looked like nothing at all, and a reply that ran
+    // out of room while thinking looked like an empty answer.
+    const details = delta.reasoning_details;
+    if (Array.isArray(details)) {
+      return details.map((d) => (typeof d === "string" ? d : (typeof d?.text === "string" ? d.text : typeof d?.summary === "string" ? d.summary : ""))).join("");
+    }
+    return "";
+  }
+
+  // The message of an error object a provider sent inside a stream (some send
+  // `data: {"error": {…}}` with a 200 status), or "".
+  streamErrorMessage(json) {
+    const error = json?.error;
+    if (!error) return "";
+    const message = typeof error === "string" ? error : error.message || error.code || error.type || JSON.stringify(error);
+    return String(message).slice(0, 300);
   }
 
   // `info` gets the stream's finish reason ("stop", "length"…) when the
@@ -1931,6 +1955,7 @@ How to use them:
     const emit = (parts) => {
       if (!parts) return;
       if (parts.finish) info.finishReason = parts.finish;
+      if (parts.error && !info.streamError) info.streamError = parts.error;
       // Providers report token counts once (OpenAI-style final chunk) or on
       // every chunk with running totals (Gemini): the last one is the total.
       if (parts.usage) info.usage = parts.usage;
@@ -1985,6 +2010,7 @@ How to use them:
         merged.content += parts.content;
         merged.reasoning += parts.reasoning;
         if (parts.finish) merged.finish = parts.finish;
+        if (parts.error && !merged.error) merged.error = parts.error;
         if (parts.usage) merged.usage = parts.usage;
       }
       return merged;
@@ -2074,6 +2100,10 @@ How to use them:
       }
       emit(this.flushThinkingTags(think));
       emit({ flushCitations: true });
+      // The provider ended the stream with an error instead of a finish
+      // ("rate limit", "overloaded", an upstream failure): a real error the
+      // retry logic can read, not an empty answer.
+      if (info.streamError && !info.finishReason) throw new Error(`Provider stream error: ${info.streamError}`);
     } catch (err) {
       logger.error(`AIOrchestrator.pipeStream.error [${provider}]`, { error: err.message });
       // What already reached the user, so a retry can continue from there.
@@ -2184,6 +2214,7 @@ How to use them:
       let content = "";
       let reasoning = "";
       let finish = null;
+      let error = "";
       let usage = null;
       for (const line of lines) {
         const trimmed = line.trim();
@@ -2201,12 +2232,13 @@ How to use them:
           content += delta?.content || "";
           reasoning += this.reasoningFromDelta(delta);
           if (json.choices?.[0]?.finish_reason) finish = json.choices[0].finish_reason;
+          error = error || this.streamErrorMessage(json);
           usage = usageFromChunk(json) || usage;
         } catch {
           // Partial JSON or garbage
         }
       }
-      return { content, reasoning, finish, usage };
+      return { content, reasoning, finish, error, usage };
     }
 
     // If using SSE provider, ignore comments or heartbeats that carry no data frame
