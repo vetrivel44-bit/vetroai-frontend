@@ -85,6 +85,15 @@ const CHOOSING_THE_FORMAT_SHORT = `# FORMAT
 Paragraphs by default. Advice and personal topics: prose only; never chop reasoning into bullets. Parallel items: bullets. Ordered steps: numbers. Several things on several points: a table. Code: fenced with its language; a whole program in ONE block. ## headings only in long answers. No summary heading or "I hope this helps".`;
 const CONTINUE_PROMPT = "Your previous reply was cut off. Continue it exactly from where it stopped: do not repeat anything already written, do not restart or summarise, and keep any open code block or ```sketch block going.";
 
+// A whole document for download (the app's [FILE REQUEST], a question
+// paper's answers as a PDF): the reply is the document itself, so no
+// ```run_code first pass. A model told both "run_code first" and "write the
+// document" wrote the code block as text, then its working-out, and never
+// the document (a 22,000-character reply of "Let me… Hmm…").
+function isDocumentRequest(systemPrompt) {
+  return /\[FILE REQUEST\][^\n]*\b(PDF|Word)\b/.test(String(systemPrompt || ""));
+}
+
 const CODE_EXECUTION_PROMPT = `
 # CODE EXECUTION — MANDATORY FOR MATH
 You have a code sandbox. You MUST use it for ANY calculation with more than one step. Do NOT solve math in your head — your mental math is often wrong. Instead, write a run_code block and the system executes it instantly.
@@ -381,7 +390,7 @@ Write like a thoughtful expert explaining to a smart friend: clear, warm, precis
 ---
 
 ${inlineVisuals && !lean ? CHOOSING_THE_FORMAT : CHOOSING_THE_FORMAT_SHORT}
-${inlineVisuals && !lean ? CODE_EXECUTION_PROMPT : ""}
+${inlineVisuals && !lean && !isDocumentRequest(customInstructions) ? CODE_EXECUTION_PROMPT : ""}
 
 ---
 
@@ -1409,7 +1418,7 @@ How to use them:
         // Code execution: if the reply contains ```run_code blocks, execute
         // them, clear the visible reply, and let the model answer again with
         // the computed results so the user sees only the final answer.
-        if (!params._codeRanAlready && !voiceMode && !drawing && !params.signal?.aborted) {
+        if (!params._codeRanAlready && !voiceMode && !drawing && !isDocumentRequest(params.systemPrompt) && !params.signal?.aborted) {
           const codeBlocks = codeRunner.extractCodeBlocks(soFar);
           if (codeBlocks.length > 0) {
             logger.info("AIOrchestrator.codeExecution", { reqId, blocks: codeBlocks.length });

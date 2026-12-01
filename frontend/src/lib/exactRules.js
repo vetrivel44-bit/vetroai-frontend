@@ -27,7 +27,8 @@ const KINDS = [
     what: "graph",
     test: (t) => /\b(plot|graph|curve|sketch|draw)\b/i.test(t)
       && /(\by\s*=|\bf\s*\(\s*x\s*\)|\bx\s*\^|x²|x³|\b(?:sin|cos|tan|log|ln|sqrt|exp)\s*\(?\s*x\b|\bparabola\b|\bhyperbola\b|\bquadratic (?:function|equation|polynomial)\b|\bpolynomial\b|\bexponential function\b)/i.test(t)
-      && !/\b(bar|pie|histogram|data|table|sales|population|marks)\b/i.test(t),
+      // "marks" as data (a chart of students' marks), not an exam's "(5 marks)".
+      && !/\b(bar|pie|histogram|data|table|sales|population)\b|(?<!\d\s{0,2})\bmarks\b/i.test(t),
   },
   {
     kind: "geometry",
