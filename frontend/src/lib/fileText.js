@@ -21,7 +21,7 @@ export async function extractFileText(file, limit = 20000) {
   const name = file.name || "";
   if (/\.pdf$/i.test(name) || file.type === "application/pdf") {
     const lib = await loadPdfjs();
-    const pdf = await lib.getDocument({ data: await file.arrayBuffer() }).promise;
+    const pdf = await lib.getDocument({ data: await file.arrayBuffer(), verbosity: 0 }).promise;
     let text = "";
     for (let i = 1; i <= Math.min(pdf.numPages, 20) && text.length < limit; i++) {
       const page = await pdf.getPage(i);
