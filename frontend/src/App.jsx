@@ -7332,7 +7332,9 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
     const documentTurn = filesAskedBy(lastUserMessage).some((f) => f === "pdf" || f === "docx");
     const turnHasImages = (Array.isArray(filesData) ? filesData : filesData ? [filesData] : []).some((file) => /^image\//.test(file?.type || ""));
     const requestProvider = providerForTurn({ selected: selectedProvider, documentTurn, hasImages: turnHasImages, sketch: drawingKind(userQuery) === "sketch" });
-    const requestPlugins = humanizing ? [] : pluginsForPrompt(pluginState, userQuery, Array.isArray(lastUserMessage?.plugins) ? lastUserMessage.plugins : []);
+    // A document for download brings its own instructions: no plugin comes in
+    // on a word alone ("pdf" turned on PDF Tools for "answer these as a PDF").
+    const requestPlugins = humanizing ? [] : pluginsForPrompt(pluginState, userQuery, Array.isArray(lastUserMessage?.plugins) ? lastUserMessage.plugins : [], { triggers: !documentTurn });
     const isFirstMsg = hist.filter(m => m.role === "user").length === 1;
 
     const fd = new FormData();

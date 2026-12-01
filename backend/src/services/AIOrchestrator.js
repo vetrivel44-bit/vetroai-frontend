@@ -905,7 +905,9 @@ Choose the single best-fitting visualization block(s) from the formats below. Fe
       logger.info("AIOrchestrator.searchDecision", { reqId, search: decision.search, by: decision.by, ...(decision.reason ? { reason: decision.reason } : {}) });
     }
     let webContext = null;
-    const shouldFetchImages = galleryEligibleModeFor(mode) && !isGreeting && !isIdentityQuestion && !isRedo && this.needsImageSearch(userQuery);
+    // A document for download (PDF/Word) is its own figures and text: a gallery
+    // of web photos appended to it only landed as stray data in the file.
+    const shouldFetchImages = galleryEligibleModeFor(mode) && !isGreeting && !isIdentityQuestion && !isRedo && !isDocumentRequest(params.systemPrompt) && this.needsImageSearch(userQuery);
     // A follow-up ("then in 2025?", "is the reviews good for this movie") is
     // searched as a query that names its subject, rewritten from the
     // conversation (searchIntentService); searched on its own words it found
@@ -1205,7 +1207,7 @@ Choose the single best-fitting visualization block(s) from the formats below. Fe
     let councilBrief = "";
     if (!voiceMode && council.needsCouncil({
       query: userQuery, effort: params.effort, mode, isGreeting, light, drawing, needsVision,
-      hasAttachments: params.hasAttachments, enabled: config.councilEnabled,
+      hasAttachments: params.hasAttachments, document: isDocumentRequest(params.systemPrompt), enabled: config.councilEnabled,
     }) && !params.signal?.aborted) {
       // AI Router serves several models: a seat names one (pickSeats).
       const airouterModelOf = (seat) => (seat.provider === "airouter" ? airouterAdapter.modelFor(seat.variant || "AI Router") || airouterAdapter.modelFor("AI Router") : "");
