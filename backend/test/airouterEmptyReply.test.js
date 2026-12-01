@@ -3,6 +3,7 @@ const assert = require("node:assert/strict");
 
 const orchestrator = require("../src/services/AIOrchestrator");
 const providerManager = require("../src/services/ProviderManager");
+const { config } = require("../src/config/env");
 
 // "AI Router didn't answer. Trying AI Router again (2 of 5)", over and over:
 // a model that thinks first (Claude Haiku on AI Router) spent every token of a
@@ -20,7 +21,11 @@ async function ask(t, framesFor, options, effort = "quick") {
   };
   const saved = { getAdapter: providerManager.getAdapter, getAvailableProviders: providerManager.getAvailableProviders, getBestProvider: providerManager.getBestProvider, isConfigured: providerManager.isConfigured };
   Object.assign(providerManager, { getAdapter: () => adapter, getAvailableProviders: () => ["airouter"], getBestProvider: () => "airouter", isConfigured: () => true });
-  t.after(() => Object.assign(providerManager, saved));
+  // The response cache would answer a repeated question without calling the
+  // model; these tests are about the model's reply.
+  const cacheWas = config.responseCache;
+  config.responseCache = false;
+  t.after(() => { Object.assign(providerManager, saved); config.responseCache = cacheWas; });
   const written = [];
   const res = { write: (c) => written.push(c), end() {}, writableEnded: false, locals: {} };
   const answered = await orchestrator.processRequest("empty_reply_test", {
