@@ -507,13 +507,14 @@ export default function MermaidDiagram({ code, fallback = null, sketch: sketchBy
     );
   }
 
-  // Not valid Mermaid: show the code as a normal code block instead.
+  // Not valid Mermaid even after repairs: a short note, with the code folded
+  // away behind it (as charts and maps do), never the raw code as the answer.
   if (state.status === "error") {
     return (
-      <div className="vetro-diagram-fallback not-prose">
-        <div className="vetro-diagram-error">Couldn’t draw this diagram ({state.error}). Showing the code instead.</div>
+      <details className="vetro-diagram-fallback not-prose">
+        <summary className="vetro-diagram-error" title={state.error || undefined}>Couldn’t draw this diagram. Show code</summary>
         {fallback}
-      </div>
+      </details>
     );
   }
 
