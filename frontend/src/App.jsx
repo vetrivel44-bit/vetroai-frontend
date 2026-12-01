@@ -289,7 +289,7 @@ const loadPdfjs = async () => {
 const readPdf = async (file) => {
   const pdfjsLib = await loadPdfjs();
   const buf = await file.arrayBuffer();
-  const pdf = await pdfjsLib.getDocument({ data: buf }).promise;
+  const pdf = await pdfjsLib.getDocument({ data: buf, verbosity: 0 }).promise;
   let text = "";
   for (let i = 1; i <= Math.min(pdf.numPages, 40); i++) {
     const page = await pdf.getPage(i);
@@ -317,7 +317,7 @@ const sourceMeta = (file) => (file?.source
 // A question paper can run to several pages: up to 10 are read.
 const renderPdfPages = async (file, maxPages = 10) => {
   const pdfjsLib = await loadPdfjs();
-  const pdf = await pdfjsLib.getDocument({ data: await file.arrayBuffer() }).promise;
+  const pdf = await pdfjsLib.getDocument({ data: await file.arrayBuffer(), verbosity: 0 }).promise;
   const pages = [];
   for (let i = 1; i <= Math.min(pdf.numPages, maxPages); i++) {
     const page = await pdf.getPage(i);
