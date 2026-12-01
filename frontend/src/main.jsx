@@ -7,6 +7,7 @@ import ErrorBoundary from './components/ErrorBoundary.jsx'
 import PublishedSite from './components/PublishedSite.jsx'
 import { siteIdFromPath } from './lib/sitePublish.js'
 import { installPuterOverlayGuard } from './lib/puterOverlayGuard.js'
+import { installUpdateGuard } from './lib/staleDeploy.js'
 import VoiceCoverLauncher from './components/screens/VoiceCoverLauncher.jsx'
 import CallAssistantLauncher from './components/screens/CallAssistantLauncher.jsx'
 import ModerationGate from './components/ModerationGate.jsx'
@@ -32,6 +33,9 @@ import './mobileActiveModelBadges.js'
 import './universalDownloads.js'
 
 installPuterOverlayGuard()
+// A tab left open across a deploy asks for files that no longer exist: say so
+// with a Reload button instead of a browser error (lib/staleDeploy.js).
+installUpdateGuard()
 
 // /s/{id}: a website published from VetroAI Computer, shown on its own.
 const publishedSiteId = siteIdFromPath(window.location.pathname)
