@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from "react";
+import { isChunkLoadError, friendlyError, showUpdateBanner } from "../../lib/staleDeploy";
 import { BookOpen, Check, Download, FileText, Loader2, X } from "lucide-react";
 import { courseMarkdown } from "../../lib/course";
 import { exportDocx } from "../../lib/documentExport";
@@ -24,7 +25,8 @@ export default function CourseCard({ course }) {
       if (kind === "pdf") await exportBookPdf(book);
       else await exportDocx(book);
     } catch (err) {
-      setFailed(`Couldn't make the ${kind === "pdf" ? "PDF" : "Word file"}: ${err.message}`);
+      if (isChunkLoadError(err)) showUpdateBanner("VetroAI was updated and this download needs the new version. Reload, then download again.");
+      setFailed(`Couldn't make the ${kind === "pdf" ? "PDF" : "Word file"}: ${friendlyError(err)}`);
     } finally {
       setBusy("");
     }

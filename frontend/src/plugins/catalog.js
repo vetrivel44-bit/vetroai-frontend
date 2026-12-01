@@ -970,13 +970,29 @@ function triggerPattern(trigger) {
 
 const textMentions = (plugin, low) => [plugin.name, ...(plugin.aliases || [])].some((alias) => low.includes(`@${alias.toLowerCase()}`));
 
+// The part of a message whose words can switch a plugin on: the request,
+// not the material it is about. A typed-out question paper ("1. … 2. Plot
+// the graph … 3. Compare …") switched on PDF Tools, Charts, Docs and Study
+// from words inside the questions, each adding its own instructions.
+const QUESTION_ITEM = /^\s*(?:q(?:uestion)?\.?\s*)?(?:\d{1,2}|\(?[a-h]\)|\(?(?:i|ii|iii|iv|v|vi)\))\s*[.):\]]?\s+\S/gim;
+export function triggerScope(prompt = "") {
+  const text = String(prompt || "");
+  const items = [...text.matchAll(QUESTION_ITEM)];
+  if (items.length >= 3) return text.slice(0, items[0].index);
+  // Long pasted material: only its first lines say what is wanted.
+  return text.length > 600 ? text.slice(0, 300) : text;
+}
+
 /**
  * Ids of the installed, enabled plugins a message uses: the ones mentioned
  * (as a chip, `mentioned`, or typed as "@name"), then those whose trigger
- * words appear in it. At most three come in by trigger alone.
+ * words appear in the request part of it (triggerScope). At most three come
+ * in by trigger alone, and none when `triggers` is off (a document for
+ * download, which has its own instructions).
  */
-export function pluginsForPrompt(state, prompt = "", mentioned = []) {
+export function pluginsForPrompt(state, prompt = "", mentioned = [], { triggers = true } = {}) {
   const low = String(prompt || "").toLowerCase();
+  const scope = triggers ? triggerScope(prompt).toLowerCase() : "";
   const picked = [];
   for (const plugin of PLUGIN_CATALOG) {
     if (!isEnabled(state, plugin.id)) continue;
@@ -984,9 +1000,9 @@ export function pluginsForPrompt(state, prompt = "", mentioned = []) {
   }
   const triggered = [];
   for (const plugin of PLUGIN_CATALOG) {
-    if (triggered.length >= 3 || picked.includes(plugin.id) || !isEnabled(state, plugin.id)) continue;
-    const skillHit = (plugin.skills || []).some((s) => (s.triggers || []).some((t) => triggerPattern(t).test(low)));
-    if (skillHit || (plugin.triggers || []).some((t) => triggerPattern(t).test(low))) triggered.push(plugin.id);
+    if (!scope || triggered.length >= 3 || picked.includes(plugin.id) || !isEnabled(state, plugin.id)) continue;
+    const skillHit = (plugin.skills || []).some((s) => (s.triggers || []).some((t) => triggerPattern(t).test(scope)));
+    if (skillHit || (plugin.triggers || []).some((t) => triggerPattern(t).test(scope))) triggered.push(plugin.id);
   }
   // A plugin that brings its own data (Markets, Weather, a linked page…)
   // answers from it; a search plugin that only came in on a word ("price")

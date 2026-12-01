@@ -112,7 +112,7 @@ function PdfPages({ file }) {
     (async () => {
       try {
         const lib = await loadPdfjs();
-        const pdf = await lib.getDocument({ data: await file.arrayBuffer() }).promise;
+        const pdf = await lib.getDocument({ data: await file.arrayBuffer(), verbosity: 0 }).promise;
         if (!alive) return;
         const total = Math.min(pdf.numPages, 50);
         setState({ status: "ready", pages: pdf.numPages });

@@ -18,6 +18,7 @@ const { TEACHING, teachingNeed, teachingNote } = require("../config/teaching");
 const { config } = require("../config/env");
 const { buildPluginPrompt } = require("../config/plugins");
 const pluginLive = require("./pluginLiveService");
+const responseCache = require("./responseCache");
 const codeRunner = require("./codeRunner");
 const { withTimeout } = require("../utils/withTimeout");
 const council = require("./councilService");
@@ -84,6 +85,15 @@ const CHOOSING_THE_FORMAT_SHORT = `# FORMAT
 Paragraphs by default. Advice and personal topics: prose only; never chop reasoning into bullets. Parallel items: bullets. Ordered steps: numbers. Several things on several points: a table. Code: fenced with its language; a whole program in ONE block. ## headings only in long answers. No summary heading or "I hope this helps".`;
 const CONTINUE_PROMPT = "Your previous reply was cut off. Continue it exactly from where it stopped: do not repeat anything already written, do not restart or summarise, and keep any open code block or ```sketch block going.";
 
+// A whole document for download (the app's [FILE REQUEST], a question
+// paper's answers as a PDF): the reply is the document itself, so no
+// ```run_code first pass. A model told both "run_code first" and "write the
+// document" wrote the code block as text, then its working-out, and never
+// the document (a 22,000-character reply of "Let me… Hmm…").
+function isDocumentRequest(systemPrompt) {
+  return /\[FILE REQUEST\][^\n]*\b(PDF|Word)\b/.test(String(systemPrompt || ""));
+}
+
 const CODE_EXECUTION_PROMPT = `
 # CODE EXECUTION — MANDATORY FOR MATH
 You have a code sandbox. You MUST use it for ANY calculation with more than one step. Do NOT solve math in your head — your mental math is often wrong. Instead, write a run_code block and the system executes it instantly.
@@ -136,6 +146,32 @@ const RESEARCH_DEADLINE_MS = 150000;
 // Computer's browsing: its own 30 s page deadline plus the search before it;
 // this only guards a hung socket.
 const BROWSE_TIMEOUT_MS = 50000;
+
+// Token counts from a provider's stream chunk, or null when it carries none.
+// OpenAI-style (AI Router, Sarvam, ChatGPT): `usage` with
+// `prompt_tokens_details.cached_tokens`; Groq also puts it in `x_groq.usage`;
+// Gemini: `usageMetadata` with `cachedContentTokenCount`. `cached` is the
+// part of the prompt billed at the cheaper cached rate.
+function usageFromChunk(json) {
+  if (!json || typeof json !== "object") return null;
+  const u = json.usage || json.x_groq?.usage;
+  if (u && (u.prompt_tokens != null || u.completion_tokens != null)) {
+    return {
+      input: u.prompt_tokens || 0,
+      cached: u.prompt_tokens_details?.cached_tokens || u.prompt_cache_hit_tokens || 0,
+      output: u.completion_tokens || 0,
+    };
+  }
+  const g = json.usageMetadata;
+  if (g && (g.promptTokenCount != null || g.candidatesTokenCount != null)) {
+    return {
+      input: g.promptTokenCount || 0,
+      cached: g.cachedContentTokenCount || 0,
+      output: g.candidatesTokenCount || 0,
+    };
+  }
+  return null;
+}
 // Writers whose requests are capped tightly (Groq's free tier: ~12k tokens).
 // The newest messages that fit in about 60k characters (~15k tokens), always
 // including the latest one. Groq trims further to its own budget.
@@ -298,9 +334,15 @@ Before your answer, write your reasoning inside a single <think>...</think> bloc
     const { userQuery, webContext, followUp = false, personaPrompt, customInstructions, memories = [], clock, lean = false, researched = false, inlineVisuals = true } = context;
 
     // ── Core system prompt ──
-    // The date is the user's, in their own timezone (clockService) — the
-    // server's UTC date is a day off for much of the world around midnight.
-    let sys = `You are VetroAI, an adaptive AI assistant. ${clockLine(clock || {})} When the user asks for the date, day or time, answer with exactly these values — never from web results or training data.
+    // PROMPT CACHING: providers bill a repeated prompt *prefix* at a fraction
+    // of the price (OpenAI/Groq/AI Router prefix caching, Gemini implicit
+    // caching), but only up to the first character that differs. So
+    // everything that is the same on every request for a mode comes first,
+    // and everything that changes per user or per message (the clock, the
+    // teaching block, memories, custom instructions, search results) goes in
+    // the tail at the end. Keep it that way: one dynamic value near the top
+    // makes the whole prompt full price again (test/promptCache.test.js).
+    let sys = `You are VetroAI, an adaptive AI assistant.
 
 # IDENTITY
 If the user asks who/what you are, your name, what model or AI powers you, who built you, or asks you to introduce yourself:
@@ -348,7 +390,7 @@ Write like a thoughtful expert explaining to a smart friend: clear, warm, precis
 ---
 
 ${inlineVisuals && !lean ? CHOOSING_THE_FORMAT : CHOOSING_THE_FORMAT_SHORT}
-${inlineVisuals && !lean ? CODE_EXECUTION_PROMPT : ""}
+${inlineVisuals && !lean && !isDocumentRequest(customInstructions) ? CODE_EXECUTION_PROMPT : ""}
 
 ---
 
@@ -362,7 +404,7 @@ If user says:
 - “detailed” → expanded explanation
 
 ---
-${teachingNeed(userQuery) ? `\n${TEACHING}\n\n---\n` : ""}
+
 # CODE: OPTIMAL TIME COMPLEXITY
 Whenever you write code, in any language, use the approach with the lowest time complexity known for the problem:
 - Pick the asymptotically fastest correct algorithm and data structures (hash maps/sets for lookups, two pointers, sliding windows, prefix sums, binary search, heaps, union-find, DP with memoization, linear-time scans over nested loops, built-in O(n log n) sorts, etc.). Never give a brute-force or nested-loop solution when a faster one exists, unless the user explicitly asks for it — and if they do, also give the optimal version.
@@ -376,22 +418,6 @@ Whenever you write code, in any language, use the approach with the lowest time 
 
 # THE AIM
 Every reply should read like it was written by a careful expert who respects the reader's time: the answer first, in plain language, with exactly as much structure as the content has and no decoration.`;
-
-    if (memories.length) {
-      // A single trailing "User context:" line at the end of this long prompt
-      // was routinely ignored ("I don't know anything about you yet"), so the
-      // remembered facts get their own clearly labelled section.
-      sys += `\n\n---\n\n# MEMORY — WHAT YOU REMEMBER ABOUT THIS USER
-These facts come from the user's earlier conversations. Treat them as true and known to you:
-${memories.slice(-50).map(m => `- ${String(m).slice(0, 300)}`).join("\n")}
-
-How to use them:
-- Use them naturally whenever they are relevant (their studies, goals, preferences, how they like answers).
-- If the user asks what you know or remember about them, answer from this list.
-- Do not list them back unprompted, and never claim you have no memory of the user while this list is non-empty.`;
-    }
-    if (personaPrompt) sys += `\n${personaPrompt}`;
-    if (customInstructions) sys += `\n\nUser instructions: ${customInstructions}`;
 
     // Mode-specific instructions
     if (mode === "debugger" || mode === "code") {
@@ -556,13 +582,6 @@ FINAL MENTAL CHECKLIST before outputting:
   ✓ Minimum one signature moment per design`;
     }
 
-    // Web context
-    if (webContext) {
-      sys += `\n\nLIVE SEARCH RESULTS (use these to give accurate, up-to-date answers):\n${webContext}\nBase your answer on these results when they're actually relevant to the user's question. If a SOURCES list is present, cite it inline by number — [1], [2] — on the specific claims those sources support, and never cite a number that is not in that list. Where the results disagree, give the right one (authoritative, recent, consistent with the record). If the results are irrelevant (e.g. the user asked about your own identity, or the results are about an unrelated topic), ignore them entirely and answer normally per the IDENTITY rules above — never force unrelated search results into your reply. ${GROUNDING_RULE}${followUp ? ` ${FOLLOW_UP_NOTE}` : ""}`;
-      // News and facts from the web read best as prose with citations (DeepSearch writes a report instead).
-      if (!researched) sys += `\n${inlineVisuals && !lean ? SEARCH_ANSWER_STYLE : SEARCH_ANSWER_STYLE_SHORT}`;
-    }
-
     // ─── VISUALIZATION INTENT LAYER ─── (irrelevant noise for design mode — it conflicts with
     // the "ONE html code block only" rule and dilutes the model's attention away from styling;
     // for computer_use it would corrupt the strict single-JSON-action contract entirely)
@@ -711,6 +730,38 @@ Choose the single best-fitting visualization block(s) from the formats below. Fe
       sys += VISUALS_PROMPT;
     }
 
+    // ─── PER-REQUEST TAIL ─── (everything below changes between requests, so
+    // it comes after the cacheable prefix above). The screen-control agent's
+    // prompt never carried the clock, memories or custom instructions.
+    if (mode !== "computer_use") {
+      // The date is the user's, in their own timezone (clockService) — the
+      // server's UTC date is a day off for much of the world around midnight.
+      sys += `\n\n---\n\n# NOW\n${clockLine(clock || {})} When the user asks for the date, day or time, answer with exactly these values — never from web results or training data.`;
+      if (teachingNeed(userQuery)) sys += `\n\n---\n\n${TEACHING}`;
+      if (memories.length) {
+        // A single trailing "User context:" line at the end of this long prompt
+        // was routinely ignored ("I don't know anything about you yet"), so the
+        // remembered facts get their own clearly labelled section.
+        sys += `\n\n---\n\n# MEMORY — WHAT YOU REMEMBER ABOUT THIS USER
+These facts come from the user's earlier conversations. Treat them as true and known to you:
+${memories.slice(-50).map(m => `- ${String(m).slice(0, 300)}`).join("\n")}
+
+How to use them:
+- Use them naturally whenever they are relevant (their studies, goals, preferences, how they like answers).
+- If the user asks what you know or remember about them, answer from this list.
+- Do not list them back unprompted, and never claim you have no memory of the user while this list is non-empty.`;
+      }
+      if (personaPrompt) sys += `\n${personaPrompt}`;
+      if (customInstructions) sys += `\n\nUser instructions: ${customInstructions}`;
+    }
+
+    // Web context
+    if (webContext) {
+      sys += `\n\nLIVE SEARCH RESULTS (use these to give accurate, up-to-date answers):\n${webContext}\nBase your answer on these results when they're actually relevant to the user's question. If a SOURCES list is present, cite it inline by number — [1], [2] — on the specific claims those sources support, and never cite a number that is not in that list. Where the results disagree, give the right one (authoritative, recent, consistent with the record). If the results are irrelevant (e.g. the user asked about your own identity, or the results are about an unrelated topic), ignore them entirely and answer normally per the IDENTITY rules above — never force unrelated search results into your reply. ${GROUNDING_RULE}${followUp ? ` ${FOLLOW_UP_NOTE}` : ""}`;
+      // News and facts from the web read best as prose with citations (DeepSearch writes a report instead).
+      if (!researched) sys += `\n${inlineVisuals && !lean ? SEARCH_ANSWER_STYLE : SEARCH_ANSWER_STYLE_SHORT}`;
+    }
+
     return sys;
   }
 
@@ -771,7 +822,10 @@ Choose the single best-fitting visualization block(s) from the formats below. Fe
     } else {
       try {
         const fileNames = (params.fileNames || []).slice(0, 5);
-        currentProviderName = await providerManager.smartRoute(mode, preferredProvider, userQuery, fileNames);
+        // Easy messages go to the cheapest healthy model (queryComplexity.js);
+        // a short follow-up deep in a conversation is never counted as easy.
+        const priorTurns = Math.max(0, (Array.isArray(messages) ? messages.length : 1) - 1);
+        currentProviderName = await providerManager.smartRoute(mode, preferredProvider, userQuery, fileNames, { hasImages: Boolean(carriesImages), priorTurns });
         if (currentProviderName) {
           this.sendVetroEvent(res, "decider", { provider: currentProviderName });
         }
@@ -896,7 +950,9 @@ Choose the single best-fitting visualization block(s) from the formats below. Fe
       logger.info("AIOrchestrator.searchDecision", { reqId, search: decision.search, by: decision.by, ...(decision.reason ? { reason: decision.reason } : {}) });
     }
     let webContext = null;
-    const shouldFetchImages = galleryEligibleModeFor(mode) && !isGreeting && !isIdentityQuestion && !isRedo && this.needsImageSearch(userQuery);
+    // A document for download (PDF/Word) is its own figures and text: a gallery
+    // of web photos appended to it only landed as stray data in the file.
+    const shouldFetchImages = galleryEligibleModeFor(mode) && !isGreeting && !isIdentityQuestion && !isRedo && !isDocumentRequest(params.systemPrompt) && this.needsImageSearch(userQuery);
     // A follow-up ("then in 2025?", "is the reviews good for this movie") is
     // searched as a query that names its subject, rewritten from the
     // conversation (searchIntentService); searched on its own words it found
@@ -1193,10 +1249,40 @@ Choose the single best-fitting visualization block(s) from the formats below. Fe
     // The council (councilService.js): a question that needs real thought is
     // answered first by a few other models, and the reply is written with
     // their answers in hand. The app shows it only inside the thinking panel.
+    // Response cache (responseCache.js): a timeless first question asked
+    // before with the same meaning gets the answer already written, with no
+    // model call. Only when nothing personal, live or time-bound shaped the
+    // answer: Auto, first message, no search or live data, no files, no
+    // memories, custom instructions, plugins or astrology.
+    const cacheBucket = `${mode || "normal"}|${params.effort || ""}`;
+    const cacheEligible = config.responseCache
+      && messages.length === 1
+      && (!mode || mode === "normal")
+      && !providerManager.pickedAlone(preferredProvider)
+      && !voiceMode && !drawing && !needsVision && !isComputerUse && !isAgentic
+      && !params.hasAttachments && !carriesImages && !(params.fileNames || []).length
+      && !params.browse && !browsed && !params.forceSearch && !params._codeRanAlready
+      && !shouldSearch && !webContext && !noRealtimeData && !shouldFetchImages
+      && !clockQuestion && !clockNote
+      && !(memories || []).length && !String(params.systemPrompt || "").trim()
+      && !(params.activePlugins || []).length && !params.pluginContext
+      && astrology.status === "none";
+    if (cacheEligible && !params.signal?.aborted) {
+      const cached = await responseCache.lookup(userQuery, cacheBucket);
+      if (cached) {
+        logger.info("AIOrchestrator.responseCacheHit", { reqId, how: cached.how, answeredBy: cached.answeredBy });
+        this.sendVetroEvent(res, "content", cached.answer);
+        if (res.locals) res.locals.answeredBy = cached.answeredBy;
+        this.sendVetroEvent(res, "model", cached.answeredBy);
+        res.end();
+        return true;
+      }
+    }
+
     let councilBrief = "";
     if (!voiceMode && council.needsCouncil({
       query: userQuery, effort: params.effort, mode, isGreeting, light, drawing, needsVision,
-      hasAttachments: params.hasAttachments, enabled: config.councilEnabled,
+      hasAttachments: params.hasAttachments, document: isDocumentRequest(params.systemPrompt), enabled: config.councilEnabled,
     }) && !params.signal?.aborted) {
       // AI Router serves several models: a seat names one (pickSeats).
       const airouterModelOf = (seat) => (seat.provider === "airouter" ? airouterAdapter.modelFor(seat.variant || "AI Router") || airouterAdapter.modelFor("AI Router") : "");
@@ -1295,9 +1381,15 @@ Choose the single best-fitting visualization block(s) from the formats below. Fe
           // Still all thinking at its limit: the same model again with twice
           // the room, before any other model or giving up. Doesn't use up
           // the tries kept for errors.
-          if (streamInfo.reasoningChars > 0 && /^(length|max_tokens)$/i.test(streamInfo.finishReason || "") && thinksAlways && roomRetries < 2 && !params.signal?.aborted) {
+          // An empty reply that hit its limit spent every token on thinking,
+          // whether or not that thinking could be read (a model can send it in
+          // a form that isn't recognised): more room is the fix either way.
+          // The cap is never below 32k, so a reply that thinks a lot (a whole
+          // document starts at 16k) can still be given room to write its
+          // answer: a cap near the first budget gave "more room" that wasn't.
+          if (/^(length|max_tokens)$/i.test(streamInfo.finishReason || "") && thinksAlways && roomRetries < 2 && !params.signal?.aborted) {
             roomRetries++;
-            const efMax = reasoningMaxTokens(options?.effort);
+            const efMax = Math.max(reasoningMaxTokens(options?.effort), 32768);
             options = { ...options, maxTokens: Math.min(Math.max(Number(attemptOptions?.maxTokens) || effortMin, effortMin) * 2, efMax) };
             attempts--;
             attemptedProviders.delete(currentProviderName);
@@ -1309,7 +1401,8 @@ Choose the single best-fitting visualization block(s) from the formats below. Fe
             logger.info("AIOrchestrator.retryWithoutReasoning", { reqId, provider: currentProviderName, finish: streamInfo.finishReason || null });
             options = { ...options, light: true };
           }
-          throw new Error("Provider returned an empty response");
+          // What the stream did, so the log says why it was empty.
+          throw new Error(`Provider returned an empty response (finish: ${streamInfo.finishReason || "none"}, thinking: ${streamInfo.reasoningChars || 0} chars, max tokens: ${attemptOptions?.maxTokens ?? "default"})`);
         }
 
         // Stopped at its token limit mid-way (an unclosed ```sketch or code
@@ -1334,7 +1427,7 @@ Choose the single best-fitting visualization block(s) from the formats below. Fe
         // Code execution: if the reply contains ```run_code blocks, execute
         // them, clear the visible reply, and let the model answer again with
         // the computed results so the user sees only the final answer.
-        if (!params._codeRanAlready && !voiceMode && !drawing && !params.signal?.aborted) {
+        if (!params._codeRanAlready && !voiceMode && !drawing && !isDocumentRequest(params.systemPrompt) && !params.signal?.aborted) {
           const codeBlocks = codeRunner.extractCodeBlocks(soFar);
           if (codeBlocks.length > 0) {
             logger.info("AIOrchestrator.codeExecution", { reqId, blocks: codeBlocks.length });
@@ -1378,6 +1471,8 @@ Choose the single best-fitting visualization block(s) from the formats below. Fe
         providerManager.updateMetrics(currentProviderName, true, Date.now() - startTime);
         finishResearch("done");
         success = true;
+        // Kept for the same question later only when it came out whole in one
+        // go: no resumed break, no gallery (responseCache decides the rest).
         // Which model actually answered (it may be a fallback, not the one
         // picked): the app labels the reply with it, and usage counts it.
         // AI Router serves several models: name the one that answered, so the
@@ -1387,6 +1482,9 @@ Choose the single best-fitting visualization block(s) from the formats below. Fe
           : this.providerLabel(currentProviderName);
         if (res.locals) res.locals.answeredBy = answeredBy;
         this.sendVetroEvent(res, "model", answeredBy);
+        if (cacheEligible && !resumeText && images.length === 0 && !params.signal?.aborted) {
+          responseCache.store(userQuery, cacheBucket, soFar, answeredBy);
+        }
       } catch (err) {
         logger.error(`AIOrchestrator.error [${currentProviderName}]`, { reqId, error: err.message });
         providerManager.updateMetrics(currentProviderName, false, Date.now() - startTime);
@@ -1798,7 +1896,25 @@ Choose the single best-fitting visualization block(s) from the formats below. Fe
   reasoningFromDelta(delta) {
     if (!delta || typeof delta !== "object") return "";
     const value = delta.reasoning_content ?? delta.reasoning ?? delta.thinking ?? "";
-    return typeof value === "string" ? value : "";
+    if (typeof value === "string" && value) return value;
+    // Claude models through an OpenAI-compatible router send their thinking as
+    // a list: reasoning_details: [{ type: "reasoning.text", text: "…" }, …].
+    // Not read, the thinking looked like nothing at all, and a reply that ran
+    // out of room while thinking looked like an empty answer.
+    const details = delta.reasoning_details;
+    if (Array.isArray(details)) {
+      return details.map((d) => (typeof d === "string" ? d : (typeof d?.text === "string" ? d.text : typeof d?.summary === "string" ? d.summary : ""))).join("");
+    }
+    return "";
+  }
+
+  // The message of an error object a provider sent inside a stream (some send
+  // `data: {"error": {…}}` with a 200 status), or "".
+  streamErrorMessage(json) {
+    const error = json?.error;
+    if (!error) return "";
+    const message = typeof error === "string" ? error : error.message || error.code || error.type || JSON.stringify(error);
+    return String(message).slice(0, 300);
   }
 
   // `info` gets the stream's finish reason ("stop", "length"…) when the
@@ -1840,6 +1956,10 @@ Choose the single best-fitting visualization block(s) from the formats below. Fe
     const emit = (parts) => {
       if (!parts) return;
       if (parts.finish) info.finishReason = parts.finish;
+      if (parts.error && !info.streamError) info.streamError = parts.error;
+      // Providers report token counts once (OpenAI-style final chunk) or on
+      // every chunk with running totals (Gemini): the last one is the total.
+      if (parts.usage) info.usage = parts.usage;
       let { content = "", reasoning = "" } = parts;
       content = scrub(content);
       reasoning = scrub(reasoning);
@@ -1891,6 +2011,8 @@ Choose the single best-fitting visualization block(s) from the formats below. Fe
         merged.content += parts.content;
         merged.reasoning += parts.reasoning;
         if (parts.finish) merged.finish = parts.finish;
+        if (parts.error && !merged.error) merged.error = parts.error;
+        if (parts.usage) merged.usage = parts.usage;
       }
       return merged;
     };
@@ -1979,6 +2101,10 @@ Choose the single best-fitting visualization block(s) from the formats below. Fe
       }
       emit(this.flushThinkingTags(think));
       emit({ flushCitations: true });
+      // The provider ended the stream with an error instead of a finish
+      // ("rate limit", "overloaded", an upstream failure): a real error the
+      // retry logic can read, not an empty answer.
+      if (info.streamError && !info.finishReason) throw new Error(`Provider stream error: ${info.streamError}`);
     } catch (err) {
       logger.error(`AIOrchestrator.pipeStream.error [${provider}]`, { error: err.message });
       // What already reached the user, so a retry can continue from there.
@@ -1990,6 +2116,13 @@ Choose the single best-fitting visualization block(s) from the formats below. Fe
     }
 
     info.reasoningChars = fullReasoning.length;
+    if (info.usage) {
+      const { input, cached, output } = info.usage;
+      logger.info(`AIOrchestrator.usage [${provider}]`, {
+        input, cached, output,
+        cacheHitPct: input ? Math.round((cached / input) * 100) : 0,
+      });
+    }
     if (fullReasoning) {
       logger.info(`AIOrchestrator.pipeStream.reasoning [${provider}]`, { chars: fullReasoning.length, finish: info.finishReason || null });
     }
@@ -2040,14 +2173,16 @@ Choose the single best-fitting visualization block(s) from the formats below. Fe
       const delta = chunk.choices?.[0]?.delta;
       const reasoning = this.reasoningFromDelta(delta) || this.reasoningFromDelta(chunk);
       const finish = chunk.choices?.[0]?.finish_reason || null;
-      if (finish) return { content: delta?.content || "", reasoning, finish };
-      if (delta?.content) return { content: delta.content, reasoning };
+      const usage = usageFromChunk(chunk);
+      const withUsage = (parts) => (usage ? { ...parts, usage } : parts);
+      if (finish) return withUsage({ content: delta?.content || "", reasoning, finish });
+      if (delta?.content) return withUsage({ content: delta.content, reasoning });
 
       const part = chunk.candidates?.[0]?.content?.parts?.[0];
-      if (part?.text) return { content: part.text, reasoning };
+      if (part?.text) return withUsage({ content: part.text, reasoning });
 
-      if (chunk.text) return { content: chunk.text, reasoning };
-      return reasoning ? { content: "", reasoning } : empty;
+      if (chunk.text) return withUsage({ content: chunk.text, reasoning });
+      return withUsage(reasoning ? { content: "", reasoning } : empty);
     }
 
     // 2. Handle String Chunks (Gemini raw text stream)
@@ -2062,10 +2197,10 @@ Choose the single best-fitting visualization block(s) from the formats below. Fe
            const cleaned = text.replace(/^[,\[\]\s]+|[,\[\]\s]+$/g, "");
            if (!cleaned) return empty;
            const json = JSON.parse(cleaned);
-           return { content: json.candidates?.[0]?.content?.parts?.[0]?.text || "", reasoning: "" };
+           return { content: json.candidates?.[0]?.content?.parts?.[0]?.text || "", reasoning: "", usage: usageFromChunk(json) };
         }
         const json = JSON.parse(text);
-        return { content: json.candidates?.[0]?.content?.parts?.[0]?.text || "", reasoning: "" };
+        return { content: json.candidates?.[0]?.content?.parts?.[0]?.text || "", reasoning: "", usage: usageFromChunk(json) };
       } catch { /* Fall through to raw text if parsing fails */ }
     }
 
@@ -2080,6 +2215,8 @@ Choose the single best-fitting visualization block(s) from the formats below. Fe
       let content = "";
       let reasoning = "";
       let finish = null;
+      let error = "";
+      let usage = null;
       for (const line of lines) {
         const trimmed = line.trim();
         if (!trimmed) continue;
@@ -2096,11 +2233,13 @@ Choose the single best-fitting visualization block(s) from the formats below. Fe
           content += delta?.content || "";
           reasoning += this.reasoningFromDelta(delta);
           if (json.choices?.[0]?.finish_reason) finish = json.choices[0].finish_reason;
+          error = error || this.streamErrorMessage(json);
+          usage = usageFromChunk(json) || usage;
         } catch {
           // Partial JSON or garbage
         }
       }
-      return { content, reasoning, finish };
+      return { content, reasoning, finish, error, usage };
     }
 
     // If using SSE provider, ignore comments or heartbeats that carry no data frame

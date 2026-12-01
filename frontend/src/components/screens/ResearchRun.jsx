@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import { isChunkLoadError, friendlyError, showUpdateBanner } from "../../lib/staleDeploy";
 import { Check, ChevronDown, FileSpreadsheet, FileText, Loader2, Presentation, TriangleAlert, Download } from "lucide-react";
 import ResearchActivity from "../ResearchActivity";
 import LiveBrowser from "./LiveBrowser";
@@ -73,7 +74,8 @@ export default function ResearchRun({ message, live, renderReport }) {
         await exportPdf(`# ${title}\n\n${run.report}`);
       }
     } catch (err) {
-      setError(`Couldn't create the file (${err?.message || err}).`);
+      if (isChunkLoadError(err)) showUpdateBanner("VetroAI was updated and this download needs the new version. Reload, then download again.");
+      setError(`Couldn't create the file (${friendlyError(err, String(err))}).`);
     } finally {
       setBusy("");
     }

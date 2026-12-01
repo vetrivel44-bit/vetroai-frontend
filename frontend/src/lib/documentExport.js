@@ -16,10 +16,21 @@ const FORMAT_PATTERNS = [
 const FILE_VERBS = /\b(download|export|save|give|provide|create|make|generate|send|convert|prepare)\b/i;
 const FORMAT_PHRASE = /\b(as|in|into|to)\s+(an?\s+)?(pdf|word|docx?|excel|xlsx|csv|spreadsheet)\b/i;
 
+// With a file attached, "pdf" often names that file ("answer the questions in
+// this pdf"): then only a plain ask for a file counts — "answer them in PDF",
+// "give me a pdf", "as a Word file", "pdf format", "download".
+const FILE_ASK = new RegExp([
+  String.raw`\b(as|in|into|to)\s+(an?\s+)?(pdf|word|docx?|excel|xlsx|csv)\b(?!\s+(file\s+|document\s+)?(i|that|which|attached|above|below|uploaded)\b)`,
+  String.raw`\b(give|send|make|create|generate|prepare|export|want|need)\s+(me\s+)?(it\s+|them\s+|this\s+|the\s+answers?\s+)?(as\s+)?(an?\s+)?(pdf|word|docx|excel|xlsx)\b(?!\s+(i|that|which|attached|above|below|uploaded)\b)`,
+  String.raw`\b(pdf|word|docx|excel)\s+(format|version|copy)\b`,
+  String.raw`\bdownload(able)?\b`,
+].join("|"), "i");
+
 // Formats the user asked for, e.g. "give this as a PDF" -> ["pdf"].
-export function requestedFileFormats(text = "") {
+export function requestedFileFormats(text = "", { attached = false } = {}) {
   const value = String(text);
   if (!FILE_VERBS.test(value) && !FORMAT_PHRASE.test(value)) return [];
+  if (attached && !FILE_ASK.test(value)) return [];
   return FORMAT_PATTERNS.filter(([, rx]) => rx.test(value)).map(([format]) => format);
 }
 
@@ -38,8 +49,31 @@ export function fileRequestInstruction(formats = []) {
       ? "Put all tabular data in Markdown tables (header row + separator row) — each table becomes a sheet with real columns."
       : "Use Markdown tables for any tabular data.",
     "Do not wrap the document in a code block, and keep any chat before it to one short line.",
-  ].join(" ");
+    formats.some((f) => f === "pdf" || f === "docx") ? DOCUMENT_LAYOUT_INSTRUCTION : "",
+  ].filter(Boolean).join(" ");
 }
+
+// How a PDF or Word document is written so it comes out like a finished piece
+// of work (lib/reportPdf.js): a cover, numbered sections, question boxes and
+// figures only where a picture explains something.
+// Tokens per part for a whole document (any effort); a longer one is
+// continued in further parts by the server.
+export const DOCUMENT_MAX_TOKENS = 16000;
+
+const DOCUMENT_LAYOUT_INSTRUCTION = [
+  "Write it as a finished document someone would hand in, not as a chat answer.",
+  "THE REPLY IS ONLY THE DOCUMENT: do all planning, checking and drawing out silently, in your head. Start the reply directly with the # title line. Never write your working-out in the reply: no 'Let me…', 'Now the document', 'Hmm', 'Wait', 'Actually', no drafts, no coordinates being tried and corrected, no notes to yourself. Draw each figure once, in a single pass, and move on; never discuss or revise a figure in the text. Don't write ```run_code blocks in a document: work the numbers out carefully and show the working as part of the answer.",
+  "Figures of intricate things (the heart, the eye, a flower, a machine part, a cell) are clean textbook schematics: the main parts as simple shapes in their correct places, each labelled with a leader line; never attempt a realistic drawing. Simple and correct beats detailed and wrong.",
+  "COVER: for an assignment, report, lab record or anything submitted, open with a title line of the form '# <real subject or course name>: <document title>' (e.g. `# Geotechnical Engineering - 1: Assignment 2`, `# Sustainable Transport: Electric Vehicles Overview`; never the literal word 'Subject'), then one italic line saying what the document contains, then a two-column details table whose header row is already the first detail (`| Course | Geotechnical Engineering - 1 |`, `|---|---|`, then rows such as Course code, Submitted by, USN / Roll no., Institution, Date), then optionally `> **Scope of this document.** ...`. Fill details only from what the user or their saved details say; for anything unknown write a placeholder like [Your name]: never invent names, IDs or institutions. Skip the cover for a short note.",
+  "BODY: an index table when there are several questions or parts; ## for each question or chapter; when answering a question paper, quote each question first as `> **Question 3.** <its full text>` (for a report that is not a question paper, don't make up questions); ### numbered subsections (### 3.1 ...); full explanatory paragraphs, not just bullets; tables for comparisons; worked numbers with units.",
+  "FORMULAS must read like a textbook, never like code: every formula, symbol with a subscript or Greek letter, and equation goes inside $...$ (in a sentence) or $$...$$ (on its own line), written in LaTeX (\\frac, \\sqrt, \\sigma, ^{2}, _{z}) so the app typesets it. Never write bare LaTeX outside those marks, never put a formula in a code block, and never write it as plain-text code (no 'sqrt(x)/2', '*' or '^' outside the marks). Put each important formula on its own $$...$$ line, then a 'where' line explaining every symbol with its unit; in a derivation, one step per $$...$$ line.",
+  "FIGURES: decide like an expert writer. Draw one only where a picture explains something words cannot, or where the question asks for a sketch, diagram, graph or 'neat sketch' (then it is required). Good: the structure or shape of a thing, a geometric construction, a cross-section, a mechanism, a set-up of apparatus, a curve or relation (stress vs depth, settlement vs time), real numbers worth seeing as a graph (market shares, test results, trends), a process with branches. No figure for definitions, lists of assumptions, advantages/limitations, or comparisons (use a table). Never add one for decoration; a document may rightly have none.",
+  "HOW TO DRAW, so every figure is correct and readable: (1) A thing, structure or set-up: a ```sketch block, an <svg viewBox=\"0 0 W H\"> (about 520 x 300) using only rect, circle, ellipse, line, polyline, polygon, path, text and g. Get the real shape and proportions right (a tetrahedron is a triangle, an octahedron a hexagon, a footing sits on the soil line); soft fills (#dbe8f5, #fbe5d6, #e8f3e0) with dark outlines; every part labelled in 12-14 px text placed beside it with a short leader line, never on top of other lines; dimensions as lines with marker-end=\"arrow\" and marker-start=\"arrow\" and their value with units (7.2 Å, 2 m); keep everything inside the viewBox with 20 px margin. (2) A graph of a formula: a ```plot block with functions, x and y ranges, xLabel and yLabel with units and a title. (3) A graph of data: a ```chartjs block (Chart.js JSON: type, data.labels, data.datasets with real numbers only) with options.plugins.title and, for bar/line/scatter, options.scales.x.title and options.scales.y.title with units; pie or doughnut for shares of a whole, bar for categories, line for change over time. Never write a chart as plain ```json. (4) A process or flow: a ```mermaid block, flowchart TD, short node labels. (5) ```geometry, ```circuit, ```optics when they fit.",
+  "QUESTION PAPERS (questions attached as a file, pasted, or listed): answer EVERY question and EVERY sub-part (1(a), 1(b)(ii)…), in the paper's own order and numbering; where the paper offers a choice (Q3 OR Q4), answer both unless the user says which. Put them all in the index table first, with the figure each needs or 'none', so none is missed. Quote each question exactly as written, with its marks. Never skip, merge, shorten or summarise a question because the document is long: write all of it; the app continues long replies by itself. If part of a question can't be read, say so in that answer and answer what can be read.",
+  "LENGTH: if the user said how long (short, brief, medium, detailed, a number of words, lines or pages), that length rules the whole document and the depth guide below gives way to it; otherwise size each answer by the guide below.",
+  "ACCURACY: match the depth to the marks and the verb: 2 marks = a precise definition or statement; 5 marks = a structured answer of about half a page; 10 marks or more = a full answer with sub-headings and the figure, derivation or table it needs. 'Derive' = every step numbered with the reason for it; 'compare' or 'differentiate' = a table; 'neat sketch' or 'draw' = a labelled figure (required). For every numerical: Given (with units), To find, the formula and where it comes from, substitution with units, each step of working, and the final answer in bold with units; check the units, recompute each result a second time, and check that the size of the answer is sensible. Use the standard definitions, values, sign conventions and notation of that subject at that level (follow the paper's own codes and conventions, e.g. IS codes in Indian engineering papers); state any assumption you need; never invent data, references, or a value you are unsure of — say what you assumed instead.",
+  "Put a caption line right under each figure: `*Fig. 3.1 What the figure shows.*`, numbered by section, and refer to it in the text (as shown in Fig. 3.1).",
+].join(" ");
 
 // ── Markdown → blocks ─────────────────────────────────────────────────────────
 
@@ -225,7 +259,7 @@ export function documentTitle(markdown = "", fallback = "VetroAI document") {
 export const safeFileName = (title, ext) =>
   `${String(title).replace(/[^\p{L}\p{M}\p{N}_ -]+/gu, "").trim().replace(/\s+/g, "-").slice(0, 60) || "vetroai-document"}.${ext}`;
 
-function saveBlob(blob, filename) {
+export function saveBlob(blob, filename) {
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement("a");
   anchor.href = url;
@@ -274,11 +308,11 @@ export function isPdfSafe(text = "") {
   return true;
 }
 
-const escapeHtml = (value) => String(value).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
-const renderMath = (katex, latex, displayMode) =>
+export const escapeHtml = (value) => String(value).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+export const renderMath = (katex, latex, displayMode) =>
   katex.renderToString(latex, { displayMode, throwOnError: false, strict: false, output: "html" });
 
-const runsHtml = (runs, katex) => runs.map((run) => {
+export const runsHtml = (runs, katex) => runs.map((run) => {
   if (run.math && katex) return renderMath(katex, run.math, false);
   let html = escapeHtml(run.text);
   if (run.code) html = `<code>${html}</code>`;
@@ -429,11 +463,17 @@ async function mathImage(katex, htmlToImage, latex, displayMode, fontEmbedCSS) {
 // starts on a new page, and pages are numbered.
 export async function exportPdf(markdown, { book = false } = {}) {
   const filename = safeFileName(documentTitle(markdown), "pdf");
+  const needsBrowserLayout = hasMath(parseMarkdownBlocks(markdown)) || !isPdfSafe(toPdfText(stripChatPreamble(markdown)));
+  // A finished document (a cover with its details, figures), or one with
+  // formulas or another script: laid out by the browser as a report, with a
+  // cover, running header and footer, figures and styled tables.
+  if (!book) {
+    const report = await import("./reportPdf.js");
+    if (needsBrowserLayout || report.isReportDocument(report.reportPlan(markdown))) return report.exportReportPdf(markdown);
+  }
   // Formulas need KaTeX's layout, and other scripts need the browser's fonts;
   // both go through the image path.
-  if (hasMath(parseMarkdownBlocks(markdown)) || !isPdfSafe(toPdfText(stripChatPreamble(markdown)))) {
-    return exportPdfAsImages(markdown, filename);
-  }
+  if (needsBrowserLayout) return exportPdfAsImages(markdown, filename);
   const { jsPDF } = await import("jspdf");
   const pdf = new jsPDF({ unit: "pt", format: "a4" });
   const page = { width: pdf.internal.pageSize.getWidth(), height: pdf.internal.pageSize.getHeight() };
@@ -599,7 +639,11 @@ export async function exportPdf(markdown, { book = false } = {}) {
 export async function exportDocx(markdown) {
   const docx = await import("docx");
   const { Document, Packer, Paragraph, TextRun, ImageRun, AlignmentType, HeadingLevel, Table, TableRow, TableCell, WidthType, ExternalHyperlink, BorderStyle, ShadingType } = docx;
-  const blocks = parseMarkdownBlocks(markdown);
+  // Drawings and charts (```sketch, ```mermaid, ```plot, chart JSON...) go in
+  // as pictures, other visual JSON as tables or lists, and formulas written
+  // without their $ marks as formulas: never as raw code.
+  const { resolveVisuals, figurePng, documentBlocks } = await import("./reportPdf.js");
+  const blocks = resolveVisuals(documentBlocks(markdown));
 
   // Word has no LaTeX: each formula is drawn once with KaTeX and inserted as
   // a crisp image, inline at text size or centred on its own line.
@@ -630,6 +674,11 @@ export async function exportDocx(markdown) {
         try { mathImages.set(key, await mathImage(katex, htmlToImage, latex, display, fontEmbedCSS)); } catch { /* falls back to text */ }
       }
     }
+  }
+  const figures = new Map();
+  for (const block of blocks.filter((b) => b.figure)) {
+    const image = await figurePng(block.language, block.text).catch(() => null);
+    if (image) figures.set(block, image);
   }
   const mathRun = (latex, display) => {
     const image = mathImages.get(`${display ? "D" : "I"}:${latex}`);
@@ -681,6 +730,13 @@ export async function exportDocx(markdown) {
         children: toRuns(block.runs, { color: "555555" }),
         indent: { left: 400 },
         border: { left: { style: BorderStyle.SINGLE, size: 12, color: "BBBBBB", space: 8 } },
+      }));
+    } else if (block.type === "code" && figures.has(block)) {
+      const image = figures.get(block);
+      children.push(new Paragraph({
+        alignment: AlignmentType.CENTER,
+        spacing: { before: 120, after: 80 },
+        children: [new ImageRun({ type: "png", data: image.data, transformation: { width: Math.round(image.width * 0.85), height: Math.round(image.height * 0.85) } })],
       }));
     } else if (block.type === "code") {
       for (const line of (block.text || "").split("\n")) {

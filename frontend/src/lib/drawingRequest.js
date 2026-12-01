@@ -1,6 +1,6 @@
 import { VISUALS_PROMPT } from "./visualsPrompt.js";
 import { isOrthoRequest, orthoInstruction } from "./orthoRules.js";
-import { exactInstruction, exactKind } from "./exactRules.js";
+import { exactInstruction, exactKind, EXACT_RULES } from "./exactRules.js";
 
 // "Draw the brain", "hand-drawn diagram of the heart", "labelled diagram of a
 // flower": a picture of the thing itself (a ```sketch), never a flowchart.
@@ -34,6 +34,31 @@ const SKETCH_RULES = (() => {
   const end = VISUALS_PROMPT.indexOf("Chart rules (```chartjs)");
   return start >= 0 && end > start ? VISUALS_PROMPT.slice(start, end).trim() : "";
 })();
+
+/**
+ * The drawing rules a whole document needs: a question paper may want an
+ * engineering drawing in Q2, a circuit in Q5 and a labelled sketch in Q7.
+ * Every question (line or paragraph) is checked, and the rules for each kind
+ * found are sent, so the model writes blocks the app can draw exactly.
+ */
+export function documentDrawingRules(text) {
+  const chunks = String(text || "").split(/\n\s*\n|\n(?=\s*(?:q(?:uestion)?\.?\s*)?\(?\d+[.)\]]|\s*\(?[a-h]\)|\s*\(?(?:i|ii|iii|iv|v|vi)\))/i).map((c) => c.trim()).filter(Boolean);
+  const kinds = new Set();
+  for (const chunk of chunks.slice(0, 400)) {
+    const kind = drawingKind(chunk);
+    if (kind) kinds.add(kind);
+  }
+  if (!kinds.size) return "";
+  const rules = [];
+  if (kinds.has("ortho")) rules.push(orthoInstruction());
+  for (const kind of kinds) if (kind !== "ortho" && kind !== "sketch" && EXACT_RULES[kind]) rules.push(EXACT_RULES[kind]);
+  if (kinds.has("sketch") && SKETCH_RULES) rules.push(SKETCH_RULES);
+  return [
+    "[DRAWING RULES FOR THIS DOCUMENT — FOLLOW EXACTLY]",
+    "Some questions here need figures. Draw each in the block its kind uses, as set out below, so the app draws it exactly and puts it in the document; never as ASCII art, an image link or a description of a picture. Each figure is followed by its caption line.",
+    ...rules,
+  ].join("\n\n");
+}
 
 export function drawingInstruction(text) {
   // Worked out exactly by the app from a description, never freehand.

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { buildMessages, pickModel, isVisionModel, latestSharedImage, readDocuments, documentChars, documentCharBudget, withDocuments } from "../src/lib/localOllama.js";
+import { ollamaStatus, forgetOllamaOffline, buildMessages, pickModel, isVisionModel, latestSharedImage, readDocuments, documentChars, documentCharBudget, withDocuments } from "../src/lib/localOllama.js";
 
 test("vision models are recognised from name or family", () => {
   assert.equal(isVisionModel({ name: "llama3.2-vision:latest", details: { families: ["mllama"] } }), true);
@@ -61,4 +61,46 @@ test("text files are read, binary files are refused, and the question follows th
   const message = withDocuments(docs, "What is the total?");
   assert.match(message, /--- File: notes.txt ---\nInvoice total: \$420/);
   assert.match(message, /Question: What is the total\?$/);
+});
+
+// A visitor without Ollama got a red "connection refused" line in the console
+// for every message with a picture or document: the check ran each time.
+test("a refused Ollama check is remembered, so the browser isn't asked again for every message", async (t) => {
+  const realFetch = globalThis.fetch;
+  let calls = 0;
+  let behaviour = "refuse";
+  globalThis.fetch = async () => {
+    calls++;
+    if (behaviour === "refuse") throw new TypeError("Failed to fetch");
+    if (behaviour === "abort") throw Object.assign(new Error("aborted"), { name: "AbortError" });
+    return new Response(JSON.stringify({ models: [{ name: "llama3.2-vision:latest", digest: "a", details: { families: ["mllama"] } }] }));
+  };
+  t.after(() => { globalThis.fetch = realFetch; forgetOllamaOffline(); });
+  forgetOllamaOffline();
+
+  assert.deepEqual(await ollamaStatus(), { online: false });
+  assert.equal(calls, 1);
+  assert.deepEqual(await ollamaStatus(), { online: false });
+  assert.deepEqual(await ollamaStatus(), { online: false });
+  assert.equal(calls, 1, "later messages don't check again");
+
+  behaviour = "ok";
+  assert.equal((await ollamaStatus()).online, false, "still remembered");
+  assert.equal(calls, 1);
+  const forced = await ollamaStatus({ force: true });
+  assert.equal(forced.online, true, "a forced check finds Ollama once it is running");
+  assert.equal(calls, 2);
+  assert.equal((await ollamaStatus()).online, true, "and the next check isn't skipped");
+  assert.equal(calls, 3);
+});
+
+test("a timeout (the browser's local-network prompt still open) is not remembered as 'not running'", async (t) => {
+  const realFetch = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = async () => { calls++; throw Object.assign(new Error("aborted"), { name: "AbortError" }); };
+  t.after(() => { globalThis.fetch = realFetch; forgetOllamaOffline(); });
+  forgetOllamaOffline();
+  await ollamaStatus();
+  await ollamaStatus();
+  assert.equal(calls, 2, "asked again after a timeout");
 });

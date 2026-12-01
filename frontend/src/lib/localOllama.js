@@ -77,12 +77,38 @@ export function rememberModel(name) {
 // { online: true, models: [{ name, vision }] } or { online: false }.
 // A browser can't tell "not running" from "running but refusing this site"
 // (both are network errors), so the setup help covers both.
-export async function ollamaStatus({ timeoutMs = 2500 } = {}) {
+//
+// A visitor without Ollama got a red "connection refused" line in the browser
+// console for every message with a picture or document, because the check ran
+// each time (a browser always logs a failed request; code can't hide it). A
+// "not running" answer is now remembered for a while, so the check runs once
+// in a while instead of every message. `force` checks anyway.
+const OFFLINE_KEY = "vetroai_ollama_offline_until";
+const OFFLINE_MS = 10 * 60 * 1000;
+let offlineUntilMemory = 0;
+const session = {
+  get(key) { try { return sessionStorage.getItem(key); } catch { return null; } },
+  set(key, value) { try { sessionStorage.setItem(key, value); } catch { /* private mode */ } },
+  remove(key) { try { sessionStorage.removeItem(key); } catch { /* private mode */ } },
+};
+const offlineUntil = () => Math.max(offlineUntilMemory, Number(session.get(OFFLINE_KEY)) || 0);
+function rememberOffline(now = Date.now()) {
+  offlineUntilMemory = now + OFFLINE_MS;
+  session.set(OFFLINE_KEY, String(offlineUntilMemory));
+}
+/** Forgets "not running" (a test, or the visitor just started Ollama). */
+export function forgetOllamaOffline() {
+  offlineUntilMemory = 0;
+  session.remove(OFFLINE_KEY);
+}
+
+export async function ollamaStatus({ timeoutMs = 2500, force = false } = {}) {
+  if (!force && Date.now() < offlineUntil()) return { online: false };
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const response = await fetch(`${ollamaUrl()}/api/tags`, { signal: controller.signal });
-    if (!response.ok) return { online: false };
+    if (!response.ok) { rememberOffline(); return { online: false }; }
     const data = await response.json();
     const seen = new Set();
     const models = [];
@@ -93,8 +119,12 @@ export async function ollamaStatus({ timeoutMs = 2500 } = {}) {
       seen.add(key);
       models.push({ name: m.name, vision: isVisionModel(m) });
     }
+    forgetOllamaOffline();
     return { online: true, models };
-  } catch {
+  } catch (err) {
+    // A timeout may just be the browser's "allow local network access" prompt
+    // still waiting for an answer: only a real refusal is remembered.
+    if (err?.name !== "AbortError") rememberOffline();
     return { online: false };
   } finally {
     clearTimeout(timer);

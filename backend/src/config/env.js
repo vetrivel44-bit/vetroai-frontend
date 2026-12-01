@@ -90,7 +90,15 @@ module.exports = {
     // by a few other models first. "off" turns it off; LLM_COUNCIL_MEMBERS
     // ("groq,gemini,cohere") picks who sits on it.
     councilEnabled:      getEnv("LLM_COUNCIL", "on") !== "off",
+    // Auto mode sends easy messages (small talk, short simple questions) to
+    // the cheapest healthy model and skips the routing decider for them
+    // (queryComplexity.js). CHEAP_ROUTING=off routes every message as before.
+    cheapRouting:        getEnv("CHEAP_ROUTING", "on") !== "off",
     councilMembers:      getEnv("LLM_COUNCIL_MEMBERS", ""),
+    // Reuse the answer to a timeless first question asked before with the
+    // same meaning (responseCache.js). RESPONSE_CACHE=off turns it off.
+    responseCache:          getEnv("RESPONSE_CACHE", "on") !== "off",
+    responseCacheTtlHours:  Number(getEnv("RESPONSE_CACHE_TTL_HOURS", "72")),
     // Chess Arena — dedicated keys/models, isolated from the chat providers above.
     chessGroqApiKey:       getEnv("CHESS_GROQ_API_KEY",       ""),
     chessGroqModel:        getEnv("CHESS_GROQ_MODEL",         "llama-3.3-70b-versatile"),

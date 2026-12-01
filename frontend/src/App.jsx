@@ -12,7 +12,7 @@ import { setActiveAccountKey, looksLikeJwt } from "./lib/storageGuard.js";
 import { createPortal } from "react-dom";
 import ReactMarkdown from "react-markdown";
 import ErrorBoundary from "./components/ErrorBoundary";
-import { requestedFileFormats, fileRequestInstruction, exportDocument } from "./lib/documentExport";
+import { requestedFileFormats, fileRequestInstruction, exportDocument, DOCUMENT_MAX_TOKENS } from "./lib/documentExport";
 import { normalizeMathDelimiters } from "./lib/math";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
@@ -46,13 +46,17 @@ import { detectImagePrompt, imageBlockPrompt, personCandidate, withoutImageBlock
 import { fetchPhotos, photosReply } from "./lib/photos";
 import { GeneratedImage, ImageGenLoader } from "./components/chat/GeneratedImage";
 import { isImageFollowUpEdit } from "./utils/imageEditing";
-import { drawingInstruction, drawingKind, isDrawingRequest } from "./lib/drawingRequest";
+import { drawingInstruction, drawingKind, isDrawingRequest, documentDrawingRules } from "./lib/drawingRequest";
+import { lengthWish, lengthInstruction } from "./lib/answerLength";
+import { isChunkLoadError, friendlyError, showUpdateBanner } from "./lib/staleDeploy";
+import { providerForTurn, effortForTurn } from "./lib/turnRouting";
 const AttachmentViewer = React.lazy(() => import("./components/chat/AttachmentViewer"));
 import { VISUALS_PROMPT } from "./lib/visualsPrompt";
 import { renderVisualBlock } from "./lib/visualBlocks";
 import { ReplyContext, findChoices } from "./lib/choices";
 import ChoicePanel from "./components/chat/visuals/ChoicePanel";
 import { OpenBlockContext, openFenceTail, isStillStreaming } from "./lib/visualStream";
+import { applyToSession, canContinueInBackground } from "./lib/backgroundReplies";
 import { setSyncUid, persistList, persistPref, readLocalList, mergeLists, persistDeletion, rememberTombstones, compactLocalSessions } from "./lib/userStore";
 import { addCards, dueCards, mergeCards, requestFlashcards } from "./lib/flashcards";
 import { doodlePrompt, doodleRequestText, styleOf as doodleStyleOf } from "./lib/doodle";
@@ -112,7 +116,7 @@ import LocationPermissionSheet from "./components/LocationPermissionSheet";
 import NearbyMapCard from "./components/chat/NearbyMapCard";
 import { isHumanizeRequest, humanizeSource, buildHumanizePrompt } from "./lib/humanizer";
 import { pickVetroChoice, pickLifeChoice } from "./lib/vetroChoice";
-import { READABLE_DOC, extractFileText } from "./lib/fileText";
+import { READABLE_DOC, extractFileText, pageText } from "./lib/fileText";
 import { detectClockQuestion, clockAnswer, clockPromptLine, userTimeZone } from "./utils/clock";
 import {
   LOCAL_OLLAMA_PROVIDER, ollamaStatus, pickModel, rememberModel, imageForModel, latestSharedImage,
@@ -282,24 +286,39 @@ const loadPdfjs = async () => {
   return pdfjsLib;
 };
 
-const extractPdfText = async (file) => {
+// A PDF's text (pages kept apart, lines kept) and its page count.
+const readPdf = async (file) => {
   const pdfjsLib = await loadPdfjs();
   const buf = await file.arrayBuffer();
-  const pdf = await pdfjsLib.getDocument({ data: buf }).promise;
+  const pdf = await pdfjsLib.getDocument({ data: buf, verbosity: 0 }).promise;
   let text = "";
   for (let i = 1; i <= Math.min(pdf.numPages, 40); i++) {
     const page = await pdf.getPage(i);
-    const content = await page.getTextContent();
-    text += content.items.map(item => item.str).join(" ") + "\n";
+    text += pageText(await page.getTextContent()) + "\n\n";
   }
-  return text.trim().slice(0, 20000);
+  return { text: text.trim().slice(0, 20000), pages: pdf.numPages };
 };
+const extractPdfText = async (file) => (await readPdf(file)).text;
+
+// A file the model is sent in another form (a PDF as its text, a scanned PDF
+// as page pictures) remembers the file the user picked, so the chat shows
+// that file — "paper.pdf · PDF · 3 pages" — as Claude does, and opening it
+// shows its real pages.
+const fromSource = (file, source, pages) => {
+  file.source = source;
+  if (pages) file.sourcePages = pages;
+  return file;
+};
+const sourceMeta = (file) => (file?.source
+  ? { name: file.source.name, size: file.source.size, type: file.source.type || "", ...(file.sourcePages ? { pages: file.sourcePages } : {}) }
+  : null);
 
 // A scanned PDF has no text layer, so its pages are rendered to images the
 // vision model can read instead.
-const renderPdfPages = async (file, maxPages = 4) => {
+// A question paper can run to several pages: up to 10 are read.
+const renderPdfPages = async (file, maxPages = 10) => {
   const pdfjsLib = await loadPdfjs();
-  const pdf = await pdfjsLib.getDocument({ data: await file.arrayBuffer() }).promise;
+  const pdf = await pdfjsLib.getDocument({ data: await file.arrayBuffer(), verbosity: 0 }).promise;
   const pages = [];
   for (let i = 1; i <= Math.min(pdf.numPages, maxPages); i++) {
     const page = await pdf.getPage(i);
@@ -1327,6 +1346,9 @@ const RichMarkdown = React.memo(function RichMarkdown({ content, autoOpen, onSav
       const isBlock = inline === false || Boolean(fenced) || String(children).includes("\n");
       if (!isBlock) return <code className={className}>{children}</code>;
       const langMatch = fenced || [null, "text"];
+      // The code tool's call (the server runs it and the model answers again
+      // with the result): never shown as part of the answer.
+      if (/^run_code/i.test(langMatch[1])) return null;
       // Diagrams, charts, widgets and maps are drawn instead of shown as code.
       const visual = renderVisualBlock({ lang: langMatch[1], meta: node?.data?.meta, code: codeString, fallback: <CodeBlock match={langMatch} codeString={codeString} /> });
       if (visual) return visual;
@@ -3242,8 +3264,10 @@ const DOWNLOAD_FORMATS = [
 // Only a plugin picked as a chip, or a command that makes a file (/sheet),
 // gives a file; one that switched on by itself from a word ("pivot"), or a
 // question command (/formula), answers in the chat.
+// With a file attached, "the pdf" usually means that file ("answer the
+// questions in this pdf"), so only a plain ask for a file counts.
 const filesAskedBy = (userMsg) => [...new Set([
-  ...requestedFileFormats(userMsg?.content || ""),
+  ...requestedFileFormats(userMsg?.content || "", { attached: Array.isArray(userMsg?.files) && userMsg.files.length > 0 }),
   ...pluginFileFormats(Array.isArray(userMsg?.filePlugins) ? userMsg.filePlugins : []),
 ])];
 
@@ -3258,7 +3282,8 @@ function DocumentDownloads({ content, requested = [], variant = "menu" }) {
       await exportDocument(format, content);
       setOpen(false);
     } catch (err) {
-      setError(err?.message || "Download failed.");
+      if (isChunkLoadError(err)) showUpdateBanner("VetroAI was updated and this download needs the new version. Reload, then download again.");
+      setError(friendlyError(err, "Download failed."));
     } finally {
       setBusy(null);
     }
@@ -5255,6 +5280,13 @@ export default function App() {
   };
   const abortRef     = useRef(null);
   const requestIdRef = useRef(0);
+  // A reply keeps being written when the user leaves its chat (opens another
+  // or starts a new one): it moves to backgroundRepliesRef, keyed by its
+  // chat's id, and writes into that saved chat (lib/backgroundReplies.js).
+  // Opening the chat again brings it back on screen, still streaming.
+  const inFlightReplyRef = useRef(null);
+  const backgroundRepliesRef = useRef(new Map());
+  const currentSessionIdRef = useRef(null);
   const transcriptCacheRef = useRef(new Map());
 
   // ── Web search ────────────────────────────────────────────────────────────────
@@ -5851,16 +5883,63 @@ export default function App() {
     } catch (err) { swallowError(err); }
   }, [currentSessionId, user]);
 
+  useEffect(() => { currentSessionIdRef.current = currentSessionId; }, [currentSessionId]);
+
+  // A reply still being written leaves the screen with its chat: it goes on
+  // in the background and writes into that saved chat, instead of being
+  // stopped (which cut the answer off whenever the user opened another chat
+  // or started a new one). A reply that can't (an incognito or voice chat,
+  // one not yet streaming, or a chat not saved yet) is stopped as before,
+  // so its chunks never land in the chat the user just opened.
+  const detachReply = useCallback(() => {
+    const reply = inFlightReplyRef.current;
+    const sessionId = currentSessionIdRef.current;
+    inFlightReplyRef.current = null;
+    requestIdRef.current += 1;
+    if (canContinueInBackground(reply, sessionId)) {
+      reply.owner.detached = true;
+      reply.owner.sessionId = sessionId;
+      backgroundRepliesRef.current.set(sessionId, reply);
+      if (abortRef.current === reply.ctrl) abortRef.current = null;
+      return;
+    }
+    abortRef.current?.abort();
+  }, []);
+
+  // Opening a chat whose reply is still being written brings it back on screen.
+  const reattachReply = (id) => {
+    const reply = backgroundRepliesRef.current.get(id);
+    if (!reply || reply.finished) return false;
+    backgroundRepliesRef.current.delete(id);
+    reply.owner.detached = false;
+    inFlightReplyRef.current = reply;
+    abortRef.current = reply.ctrl;
+    requestIdRef.current = reply.requestId;
+    return true;
+  };
+
+  // A background reply's update, applied to its own saved chat.
+  const writeToSession = useCallback((sessionId, update) => {
+    setSessions((prev) => {
+      const list = applyToSession(prev, sessionId, update);
+      if (list !== prev) {
+        try { persistList(userKey, "sessions", list); } catch (err) { swallowError(err); }
+      }
+      return list;
+    });
+  }, [userKey]);
+
   const loadSession = id => {
     stopSpeak(); // a reply being read aloud stops when another chat opens
     const s = sessions.find(x => x.id === id);
     if (s) {
-      // Drop any in-flight answer from the chat we're leaving — without this its
-      // remaining chunks land in the session the user just opened.
-      requestIdRef.current += 1;
-      abortRef.current?.abort();
-      setIsLoading(false); setIsTyping(false);
-      setMessages((s.messages || []).map(m => (m.isThinking ? { ...m, isThinking: false } : m)));
+      // The reply in the chat we're leaving goes on in the background (or is
+      // stopped); its remaining chunks never land in the chat being opened.
+      detachReply();
+      const live = reattachReply(id);
+      currentSessionIdRef.current = id;
+      setIsLoading(live); setIsTyping(live);
+      setMessages(live ? (s.messages || []) : (s.messages || []).map(m => (m.isThinking ? { ...m, isThinking: false } : m)));
       setCurrentSessionId(id); stopSpeak(); setIsSidebarOpen(false);
       isScrolling.current = false;
       // These are keyed by message index, so they belong to the chat being left —
@@ -5870,8 +5949,9 @@ export default function App() {
   };
 
   const newChat = useCallback((spaceIdOverride) => {
-    requestIdRef.current += 1;
-    abortRef.current?.abort();
+    // The reply in the chat being left goes on in the background (or is stopped).
+    detachReply();
+    currentSessionIdRef.current = null;
     setMessages([]); setCurrentSessionId(null); setInput(""); setIsIncognito(false); stopSpeak();
     setIsSidebarOpen(false); setReactions({}); setFollowUps([]); setMsgFeedback({});
     setIsLoading(false); setIsTyping(false); setIsWebSearching(false); setIsYtFetching(false);
@@ -5884,7 +5964,7 @@ export default function App() {
         setSystemPrompt(sp.systemPrompt);
       }
     }
-  }, [currentSpaceId, spaces, setStreamingContent]);
+  }, [currentSpaceId, spaces, setStreamingContent, detachReply]);
 
   const handleSwitchSpace = (spaceId) => {
     setCurrentSpaceId(spaceId);
@@ -6822,11 +6902,14 @@ export default function App() {
     });
   };
 
+  // Removing a file removes everything made from it (a scanned PDF's pages).
   const removeFile = (idx) => {
     setSelFiles(prev => {
       const removed = prev[idx];
-      if (removed) setFilePreviews(p => p.filter(fp => !(fp.name === removed.name && fp.size === removed.size)));
-      return prev.filter((_, i) => i !== idx);
+      if (!removed) return prev;
+      const goes = prev.filter((f, i) => i === idx || (removed.source && f.source === removed.source));
+      setFilePreviews(p => p.filter(fp => !goes.some(g => fp.name === g.name && fp.size === g.size)));
+      return prev.filter(f => !goes.includes(f));
     });
   };
 
@@ -6848,35 +6931,29 @@ export default function App() {
     for (const f of files) {
       const kind = officeKind(f.name);
       if (isPdf(f)) {
-        addToast(`📄 Reading ${f.name}…`, "info", 2000);
         try {
-          const text = await extractPdfText(f);
+          const { text, pages: pageCount } = await readPdf(f);
           if (text.replace(/\s+/g, "").length >= 40) {
-            ready.push(asText(f.name, "PDF", text));
-            addToast(`📄 PDF ready (${text.length} chars from ${f.name})`, "success", 3000);
+            ready.push(fromSource(asText(f.name, "PDF", text), f, pageCount));
           } else {
             const pages = await renderPdfPages(f);
             if (!pages.length) throw new Error("no pages");
-            ready.push(...pages);
-            addToast(`📄 ${f.name} is scanned — attached ${pages.length} page image${pages.length === 1 ? "" : "s"} to read`, "success", 3500);
+            ready.push(...pages.map((page) => fromSource(page, f, pageCount)));
           }
         } catch {
           // Attached as it is: VetroAI's server reads it (or tells the model
           // why it can't). Dropping it left a message about "the attached PDF"
           // with nothing attached, and the model said it couldn't read it.
           ready.push(f);
-          addToast(`📄 ${f.name} attached — it will be read when you send it`, "info", 3000);
         }
       } else if (kind === "legacy") {
         addToast(`⚠️ ${f.name} is an old Office format — save it as .docx, .pptx or .xlsx (or PDF) and attach it again`, "error", 6000);
       } else if (kind) {
         const label = { word: "Word document", powerpoint: "PowerPoint", excel: "Excel workbook" }[kind];
-        addToast(`📄 Reading ${f.name}…`, "info", 2000);
         try {
           const text = await extractOfficeText(f, kind);
           if (!text.trim()) throw new Error("empty");
-          ready.push(asText(f.name, label, text));
-          addToast(`📄 ${label} ready (${text.length} chars from ${f.name})`, "success", 3000);
+          ready.push(fromSource(asText(f.name, label, text), f));
         } catch {
           addToast(`⚠️ Could not read ${f.name}`, "error");
         }
@@ -7161,7 +7238,8 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
     const researchPlugin = (Array.isArray(lastUserMessage?.plugins) ? lastUserMessage.plugins : []).some((id) => getPlugin(id)?.research);
     const pickedMode = researchPlugin && !filesData ? "deep_search" : autoModeFor({ query: typeof lastUserMessage?.content === "string" ? lastUserMessage.content : "", files: filesData, forced: selectedModeRef.current });
     const selectedMode = voiceTurn && pickedMode !== "web_search" ? "normal" : pickedMode;
-    const turnEffort = voiceTurn ? "quick" : selectedEffort;
+    // A whole document never runs at Low effort (lib/turnRouting.js).
+    const turnEffort = effortForTurn({ selected: selectedEffort, voice: voiceTurn, documentTurn: filesAskedBy(lastUserMessage).some((f) => f === "pdf" || f === "docx") });
     const autoSearch = autoWebSearchRef.current || voiceTurn;
     const isWebMode = selectedMode === "web_search";
     const isDeepSearch = selectedMode === "deep_search";
@@ -7170,15 +7248,43 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
     abortRef.current?.abort();
     const ctrl      = new AbortController(); abortRef.current = ctrl;
     const requestId = ++requestIdRef.current;
-    const isActive  = () => requestIdRef.current === requestId && !ctrl.signal.aborted;
+    // This reply, as detachReply sees it. When the user leaves this chat while
+    // it streams, owner.detached turns true: the reply goes on, writing into
+    // its own saved chat (owner.sessionId) instead of the one on screen.
+    const owner = { detached: false, sessionId: null };
+    const reply = {
+      requestId, ctrl, owner, started: false, finished: false,
+      // Only a saved chat can be written to later. Multi-AI writes through its
+      // own helper, and a voice turn speaks, so those stop as before.
+      canRunInBackground: Boolean(user) && !isIncognito && !voiceTurn && selectedMode !== "multi_ai",
+    };
+    inFlightReplyRef.current = reply;
+    const isActive  = () => !ctrl.signal.aborted && (owner.detached || requestIdRef.current === requestId);
+    // Messages go to the chat on screen, or to this reply's own saved chat
+    // once the user has left it.
+    const putMessages = (update) => (owner.detached ? writeToSession(owner.sessionId, update) : setMessages(update));
+    // What only makes sense on screen (loading state, scrolling, read-aloud,
+    // follow-ups, toasts, clearing the composer's files) is skipped for a
+    // reply in the background, so it never touches the chat the user is in.
+    const onScreen = (fn) => (...args) => (owner.detached ? undefined : fn(...args));
+    const ui = {
+      setIsLoading: onScreen(setIsLoading), setIsTyping: onScreen(setIsTyping),
+      setStreamStatus: onScreen(setStreamStatus), setStreamingContent: onScreen(setStreamingContent),
+      setIsWebSearching: onScreen(setIsWebSearching), setRequestActivity: onScreen(setRequestActivity),
+      setIsContinuing: onScreen(setIsContinuing), setFollowUps: onScreen(setFollowUps),
+      setInput: onScreen(setInput), setIsSpeaking: onScreen(setIsSpeaking),
+      scrollToBottom: onScreen(scrollToBottom), speak: onScreen(speak),
+      generateFollowUps: onScreen(generateFollowUps), clearFiles: onScreen(clearFiles),
+      addToast: onScreen(addToast),
+    };
 
-    setIsLoading(true); setIsTyping(true); setStreamStatus("Understanding your request"); scrollToBottom(); stopSpeak();
-    setRequestActivity(describeRequest({ query: hist[hist.length - 1]?.content, files: filesData, mode: selectedMode }));
-    setFollowUps([]); setIsContinuing(false);
+    ui.setIsLoading(true); ui.setIsTyping(true); ui.setStreamStatus("Understanding your request"); ui.scrollToBottom(); stopSpeak();
+    ui.setRequestActivity(describeRequest({ query: hist[hist.length - 1]?.content, files: filesData, mode: selectedMode }));
+    ui.setFollowUps([]); ui.setIsContinuing(false);
 
     // Show web searching indicator if web search will be triggered
     const willWebSearch = autoSearch || isWebMode || isDeepSearch || selectedMode === "research";
-    if (willWebSearch) setIsWebSearching(true);
+    if (willWebSearch) ui.setIsWebSearching(true);
 
     let userQuery = hist[hist.length - 1]?.content || "";
     // What the user typed; userQuery becomes the rewriting brief on a humanize turn.
@@ -7207,8 +7313,8 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
         userQuery = buildHumanizePrompt(source);
         sendHist = [...hist.slice(0, -1), { ...hist[hist.length - 1], content: userQuery }];
         if (source.from === "document") filesData = null;
-        setIsWebSearching(false);
-        setRequestActivity("Humanizing your text…");
+        ui.setIsWebSearching(false);
+        ui.setRequestActivity("Humanizing your text…");
       }
     }
 
@@ -7218,8 +7324,14 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
     // Drawings the app works out exactly (an engineering drawing, a ray
     // diagram, a circuit, a figure, a graph, a structure) need careful
     // reasoning, not a sketch: they stay with Auto's usual (strongest) model.
-    const requestProvider = drawingKind(userQuery) === "sketch" && selectedProvider === "Auto" ? SARVAM_105B_PROVIDER : selectedProvider;
-    const requestPlugins = humanizing ? [] : pluginsForPrompt(pluginState, userQuery, Array.isArray(lastUserMessage?.plugins) ? lastUserMessage.plugins : []);
+    // On Auto, a whole document goes to Claude and a sketch to Sarvam
+    // (lib/turnRouting.js says why).
+    const documentTurn = filesAskedBy(lastUserMessage).some((f) => f === "pdf" || f === "docx");
+    const turnHasImages = (Array.isArray(filesData) ? filesData : filesData ? [filesData] : []).some((file) => /^image\//.test(file?.type || ""));
+    const requestProvider = providerForTurn({ selected: selectedProvider, documentTurn, hasImages: turnHasImages, sketch: drawingKind(userQuery) === "sketch" });
+    // A document for download brings its own instructions: no plugin comes in
+    // on a word alone ("pdf" turned on PDF Tools for "answer these as a PDF").
+    const requestPlugins = humanizing ? [] : pluginsForPrompt(pluginState, userQuery, Array.isArray(lastUserMessage?.plugins) ? lastUserMessage.plugins : [], { triggers: !documentTurn });
     const isFirstMsg = hist.filter(m => m.role === "user").length === 1;
 
     const fd = new FormData();
@@ -7240,7 +7352,9 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
     // The model as the user knows it, for usage limits (Settings → Usage).
     fd.append("modelLabel", requestProvider);
     const effortConfig = EFFORT_LEVELS.find((item) => item.id === turnEffort) || EFFORT_LEVELS[1];
-    const effectiveMaxTokens = Math.max(maxTokens, effortConfig.maxTokens, wantsSlides(userQuery) ? SLIDES_MAX_TOKENS : 0);
+    // A whole document (a question paper's answers) needs room at any effort:
+    // Medium's 4k tokens made a long paper run through many short parts.
+    const effectiveMaxTokens = Math.max(maxTokens, effortConfig.maxTokens, wantsSlides(userQuery) ? SLIDES_MAX_TOKENS : 0, documentTurn ? DOCUMENT_MAX_TOKENS : 0);
     fd.append("temperature", String(temperature));
     fd.append("maxTokens", String(effectiveMaxTokens));
     fd.append("effort", turnEffort);
@@ -7278,12 +7392,37 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
     // is a file (Sheets → Excel, Docs → Word).
     // The same rule as the download card under the reply (filesAskedBy).
     const requestedFiles = filesAskedBy(lastUserMessage);
-    if (requestedFiles.length) {
-      finalSystemPrompt = `${fileRequestInstruction(requestedFiles)}\n\n${finalSystemPrompt}`;
+    // A PDF or Word document (answers to a question paper, a report): every
+    // question in it, typed or attached, is checked for the figures it needs,
+    // and the exact drawing rules for each kind go with the request — an
+    // engineering drawing, a circuit, a graph, a labelled sketch.
+    const makingDocument = requestedFiles.some((f) => f === "pdf" || f === "docx");
+    let documentRules = "";
+    if (makingDocument) {
+      const attached = (Array.isArray(filesData) ? filesData : filesData ? [filesData] : []).filter((file) => file instanceof Blob);
+      let attachedText = "";
+      for (const file of attached) {
+        if (!/^text\//.test(file.type || "")) continue;
+        try { attachedText += `\n\n${(await file.text()).slice(0, 30000)}`; } catch (err) { swallowError(err); }
+      }
+      // A scanned paper arrives as page images: its questions can't be read
+      // here, so the labelled-sketch rules go with it.
+      const scanned = !attachedText && attached.some((file) => /^image\//.test(file.type || ""));
+      documentRules = documentDrawingRules(`${userQuery}\n\n${attachedText}${scanned ? "\n\nDraw a labelled diagram." : ""}`);
+      if (!isActive()) return;
     }
+    if (requestedFiles.length) {
+      finalSystemPrompt = `${fileRequestInstruction(requestedFiles)}\n\n${documentRules ? `${documentRules}\n\n` : ""}${finalSystemPrompt}`;
+    }
+    // "Keep it short", "medium length", "in detail", "in 200 words": the
+    // length asked for, first, so it wins over every default.
+    const lengthNote = lengthInstruction(lengthWish(userQuery), { document: makingDocument });
+    if (lengthNote) finalSystemPrompt = `${lengthNote}\n\n${finalSystemPrompt}`;
     // "Draw the brain": a picture of the brain, never a flowchart of its parts.
+    // In a document the rules above already cover it (and "reply with one
+    // sketch block" would cut the document short).
     const drawingAsked = isDrawingRequest(userQuery);
-    if (drawingAsked) {
+    if (drawingAsked && !makingDocument) {
       finalSystemPrompt = `${drawingInstruction(userQuery)}\n\n${finalSystemPrompt}`;
     }
     if (finalSystemPrompt.trim()) {
@@ -7322,13 +7461,13 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
     // happy" isn't searched. Backend models are judged on the server, so the
     // activity line only promises a search for an explicit ask.
     const explicitSearch = !notALookup && (pluginSearches || isWebMode || isDeepSearch || selectedMode === "research" || sportsDetected || medicalDetected);
-    if (!humanizing) setRequestActivity(describeRequest({ query: userQuery, files: filesData, mode: selectedMode, webSearch: explicitSearch }));
+    if (!humanizing) ui.setRequestActivity(describeRequest({ query: userQuery, files: filesData, mode: selectedMode, webSearch: explicitSearch }));
 
     const nearbyMapsRequest = !humanizing && !maybeLocal && isNearbyRequest(userQuery);
     // Shown above the reply: map, place cards and directions (NearbyMapCard).
     let nearbyCard = null;
     if (nearbyMapsRequest) {
-      setRequestActivity("Checking your location…");
+      ui.setRequestActivity("Checking your location…");
       // VetroAI asks first (unless "Always allow" was chosen); the browser's
       // own prompt can still follow the first time.
       const access = locationAlwaysAllowed() ? "always" : await askLocationAccess(ctrl.signal);
@@ -7343,7 +7482,7 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
         const userLocation = locationResult.location;
         if (userLocation) {
           let subject = nearbySubject(removePluginMention(userQuery, "maps"));
-          setRequestActivity(`Finding ${nearbyTitle(subject).toLowerCase()} near you…`);
+          ui.setRequestActivity(`Finding ${nearbyTitle(subject).toLowerCase()} near you…`);
           // The map services are public and sometimes busy, so a failed
           // search is tried once more before telling the user.
           const searchNearby = async () => {
@@ -7399,7 +7538,7 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
           fd.set("systemPrompt", finalSystemPrompt.trim());
         } else {
           const blocked = locationResult.reason === "denied";
-          addToast(
+          ui.addToast(
             blocked
               ? "Location is blocked in your browser. Tap the lock icon by the address bar and allow Location."
               : "Current location is unavailable. Please enter your city or area.",
@@ -7457,18 +7596,18 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
       // "Using Live Sports" above the reply.
       usedPlugins: requestPlugins.map((id) => getPlugin(id)?.name).filter(Boolean),
     };
-    setMessages([...hist, emptyAssistantMsg]);
+    putMessages([...hist, emptyAssistantMsg]);
 
     // A used-up usage limit ends the turn with a notice instead of a reply:
     // which limit, when it resets (live), and a way to Settings → Usage. The
     // text stays as the message content, so saved chats read sensibly.
     const showUsageLimit = (message, limit) => {
-      setIsLoading(false);
-      setIsTyping(false);
-      setIsWebSearching(false);
-      setStreamStatus("idle");
-      setStreamingContent("");
-      setMessages((previous) => {
+      ui.setIsLoading(false);
+      ui.setIsTyping(false);
+      ui.setIsWebSearching(false);
+      ui.setStreamStatus("idle");
+      ui.setStreamingContent("");
+      putMessages((previous) => {
         const next = [...previous];
         next[next.length - 1] = { ...next[next.length - 1], content: message || "You've reached your usage limit.", usageLimit: limit || null, reasoning: undefined, isThinking: false };
         return next;
@@ -7476,6 +7615,7 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
     };
 
     try {
+      reply.started = true;
       const fileCount = [...fd.entries()].filter(([, v]) => v instanceof File).length;
       addDebugLog("Fetch.start", { reqId, provider: requestProvider, mode: selectedMode, fileCount });
 
@@ -7502,7 +7642,7 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
         && (attachedImages.length > 0 || !!newDocs || (answeredLocally && (!!chatImage || !!chatDocs)));
       let localHandled = false;
       if (tryLocal) localHandled = await (async () => {
-        const showAnswer = (content, model) => setMessages((previous) => {
+        const showAnswer = (content, model) => putMessages((previous) => {
           const next = [...previous];
           next[next.length - 1] = { ...next[next.length - 1], content, provider: LOCAL_OLLAMA_PROVIDER, localModel: model, answeredBy: LOCAL_OLLAMA_PROVIDER };
           return next;
@@ -7528,8 +7668,8 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
             imageTurnsAgo: shared ? shared.turnsAgo : 0,
             systemPrompt: [VETROAI_IDENTITY, READING_THE_USER, teachingNeed(userQuery) ? TEACHING : "", finalSystemPrompt, thisMessageNote(userQuery), teachingNote(userQuery)].filter(Boolean).join("\n\n"),
           }));
-        setIsWebSearching(false);
-        setStreamStatus("streaming");
+        ui.setIsWebSearching(false);
+        ui.setStreamStatus("streaming");
         let answer = "";
         let model = null;
         // A model this Ollama version can't load (newer Ollama releases can't
@@ -7550,11 +7690,11 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
                 if (!isActive()) return;
                 // Label the reply with the local logo, even when Auto routed it here.
                 if (!answer) window.dispatchEvent(new CustomEvent("vetroai:model-used", { detail: { label: LOCAL_OLLAMA_PROVIDER } }));
-                setIsTyping(false);
+                ui.setIsTyping(false);
                 answer = text;
                 showAnswer(text, usedModel);
-                setStreamingContent(text);
-                if (!isScrolling.current) scrollToBottom();
+                ui.setStreamingContent(text);
+                if (!isScrolling.current) ui.scrollToBottom();
               },
             });
             rememberModel(model);
@@ -7571,10 +7711,10 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
         if (!answer.trim()) return false;   // nothing useful came back: the usual models answer
         showAnswer(answer, model);
         window.dispatchEvent(new CustomEvent("vetroai:model-used", { detail: { label: LOCAL_OLLAMA_PROVIDER } }));
-        setIsLoading(false);
-        setStreamStatus("idle");
-        setStreamingContent("");
-        if (voiceRef.current || autoSpeakRef.current) speak(answer);
+        ui.setIsLoading(false);
+        ui.setStreamStatus("idle");
+        ui.setStreamingContent("");
+        if (voiceRef.current || autoSpeakRef.current) ui.speak(answer);
         // Titles and follow-up suggestions are normally written by VetroAI's
         // server; for a local chat they'd send the conversation there, so the
         // title comes from the question itself and suggestions are skipped.
@@ -7649,9 +7789,9 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
           puterOptions.reasoning_effort = PUTER_REASONING_EFFORT[turnEffort] || "medium";
         }
 
-        setIsTyping(false);
-        setIsWebSearching(false);
-        setStreamStatus("streaming");
+        ui.setIsTyping(false);
+        ui.setIsWebSearching(false);
+        ui.setStreamStatus("streaming");
         puterAttempted.add(providerName);
 
         const response = await window.puter.ai.chat(puterMessages, puterOptions);
@@ -7661,13 +7801,13 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
           const text = typeof part?.text === "string" ? part.text : "";
           if (!text) continue;
           streamed += text;
-          setMessages((previous) => {
+          putMessages((previous) => {
             const next = [...previous];
             next[next.length - 1] = { ...next[next.length - 1], content: prefix + streamed, provider: providerName, answeredBy: providerName };
             return next;
           });
-          setStreamingContent(streamed);
-          if (!isScrolling.current) scrollToBottom();
+          ui.setStreamingContent(streamed);
+          if (!isScrolling.current) ui.scrollToBottom();
         }
 
         if (!streamed.trim()) throw new Error(`${providerName} returned an empty response. Please try again.`);
@@ -7678,13 +7818,13 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
       // Settles the UI once a text answer has fully arrived, whichever path
       // produced it.
       const finishChat = (answer) => {
-        setIsLoading(false);
-        setStreamStatus("idle");
-        setStreamingContent("");
-        if (voiceRef.current || autoSpeakRef.current) speak(answer);
+        ui.setIsLoading(false);
+        ui.setStreamStatus("idle");
+        ui.setStreamingContent("");
+        if (voiceRef.current || autoSpeakRef.current) ui.speak(answer);
         if (isFirstMsg) updateSessionTitle(typedQuery, answer);
         notifyResponseReady(answer);
-        generateFollowUps(answer, userQuery);
+        ui.generateFollowUps(answer, userQuery);
       };
 
       // Fallback for Web Search when the backend's search + AI answer fails:
@@ -7693,9 +7833,9 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
       // Live web results from the backend's search endpoint, shaped like the
       // `sources` the chat stream sends, so the source cards render the same.
       const fetchWebResults = async () => {
-        setStreamStatus("Searching the web…");
+        ui.setStreamStatus("Searching the web…");
         const sentQuery = searchQueryFor(plainReading(userQuery), sendHist.slice(0, -1));
-        const showQuery = (q) => setMessages((previous) => {
+        const showQuery = (q) => putMessages((previous) => {
           if (!previous.length) return previous;
           const next = [...previous];
           next[next.length - 1] = { ...next[next.length - 1], searchQuery: String(q || "").slice(0, 200) || null };
@@ -7757,9 +7897,9 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
           }
           if (!answer) throw new Error("No web results found for this query.");
 
-          setIsTyping(false);
-          setIsWebSearching(false);
-          setMessages((previous) => {
+          ui.setIsTyping(false);
+          ui.setIsWebSearching(false);
+          putMessages((previous) => {
             const next = [...previous];
             next[next.length - 1] = { ...next[next.length - 1], content: answer, sources: sources.length ? sources : null, provider: "Web Search" };
             return next;
@@ -7783,9 +7923,9 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
         if (!window.puter?.ai?.chat) {
           throw new Error("GPT-5.6 Luna image analysis could not load. Check your connection and refresh the page.");
         }
-        setIsTyping(false);
-        setIsWebSearching(false);
-        setStreamStatus("streaming");
+        ui.setIsTyping(false);
+        ui.setIsWebSearching(false);
+        ui.setStreamStatus("streaming");
         const analyses = [];
         for (let index = 0; index < attachedImages.length; index++) {
           if (!isActive()) return;
@@ -7796,22 +7936,22 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
           if (!analysis.trim()) throw new Error(`GPT-5.6 Luna returned no analysis for image ${index + 1}.`);
           analyses.push(attachedImages.length > 1 ? `### Image ${index + 1}\n\n${analysis}` : analysis);
           const combined = analyses.join("\n\n");
-          setMessages((previous) => {
+          putMessages((previous) => {
             const next = [...previous];
             next[next.length - 1] = { ...next[next.length - 1], content: combined, provider: "GPT-5.6 Luna", answeredBy: "GPT-5.6 Luna" };
             return next;
           });
-          setStreamingContent(combined);
+          ui.setStreamingContent(combined);
         }
         const bot = analyses.join("\n\n");
         recordUsage(API, "GPT-5.6 Luna");
-        setIsLoading(false);
-        setStreamStatus("idle");
-        setStreamingContent("");
-        if (voiceRef.current || autoSpeakRef.current) speak(bot);
+        ui.setIsLoading(false);
+        ui.setStreamStatus("idle");
+        ui.setStreamingContent("");
+        if (voiceRef.current || autoSpeakRef.current) ui.speak(bot);
         if (isFirstMsg) updateSessionTitle(typedQuery || "Image analysis", bot);
         notifyResponseReady(bot);
-        generateFollowUps(bot, userQuery || "Analyze this image");
+        ui.generateFollowUps(bot, userQuery || "Analyze this image");
       };
 
       if (attachedImages.length > 0) {
@@ -7834,13 +7974,13 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
           puterOutOfCredits = true;
           puterCreditsExhaustedRef.current.add("GPT-5.6 Luna");
           addDebugLog("Puter.creditsExhausted", { reqId, provider: "GPT-5.6 Luna", images: attachedImages.length, reason: classifyPuterFailure(puterErr) });
-          addToast(puterFailureToast("Image analysis", puterErr), "info", 4000);
-          setMessages((previous) => {
+          ui.addToast(puterFailureToast("Image analysis", puterErr), "info", 4000);
+          putMessages((previous) => {
             const next = [...previous];
             next[next.length - 1] = { ...next[next.length - 1], content: "" };
             return next;
           });
-          setStreamingContent("");
+          ui.setStreamingContent("");
         }
         }
       }
@@ -7854,7 +7994,7 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
       let astro = null;
       if (puterModelId && fileCount === 0 && mightBeAstrology(hist, userQuery)) {
         try {
-          setStreamStatus("Consulting ProKerala's Vedic astrology API…");
+          ui.setStreamStatus("Consulting ProKerala's Vedic astrology API…");
           const astroRes = await fetch(`${API}/astrology/context`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
@@ -7869,7 +8009,7 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
         }
         if (!isActive()) return;
         if (astro?.chartBlock) {
-          setMessages((previous) => {
+          putMessages((previous) => {
             const next = [...previous];
             next[next.length - 1] = { ...next[next.length - 1], content: astro.chartBlock };
             return next;
@@ -7896,9 +8036,9 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
           }
         }
         if (clockReply && isActive()) {
-          setIsTyping(false);
-          setIsWebSearching(false);
-          setMessages((previous) => {
+          ui.setIsTyping(false);
+          ui.setIsWebSearching(false);
+          putMessages((previous) => {
             const next = [...previous];
             next[next.length - 1] = { ...next[next.length - 1], content: clockReply, provider: "VetroAI" };
             return next;
@@ -7930,7 +8070,7 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
       if (puterModelId && isResearchMode && fileCount === 0 && !puterOutOfCredits && !puterCreditsExhaustedRef.current.has(effectivePuterProvider)) {
         let findings = null;
         try {
-          setStreamStatus("Researching…");
+          ui.setStreamStatus("Researching…");
           const researchRes = await fetch(`${API}/research`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
@@ -7947,7 +8087,7 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
           await readSSEStream(
             researchRes.body.getReader(),
             () => {},
-            (statusMsg) => { if (isActive()) setStreamStatus(statusMsg); },
+            (statusMsg) => { if (isActive()) ui.setStreamStatus(statusMsg); },
             (errorMsg) => { researchError = errorMsg; },
             isActive,
             reqId,
@@ -7955,7 +8095,7 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
             (metaType, metaData) => {
               if (!isActive()) return;
               if (metaType === "research_result") { findings = metaData; return; }
-              setMessages((previous) => {
+              putMessages((previous) => {
                 const next = [...previous];
                 const last = { ...next[next.length - 1] };
                 if (metaType === "research") last.research = metaData;
@@ -7983,7 +8123,7 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
               astro?.chartBlock || "",
             );
             if (!isActive() || researchedBot === null) return;
-            setMessages((previous) => {
+            putMessages((previous) => {
               const next = [...previous];
               next[next.length - 1] = { ...next[next.length - 1], research: settleResearch(next[next.length - 1].research, "done") };
               return next;
@@ -7999,14 +8139,14 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
             addDebugLog("Research.browserWriterFailed", { reqId, provider: effectivePuterProvider, error: puterErr?.message });
             if (isPuterCreditsError(puterErr)) {
               puterCreditsExhaustedRef.current.add(effectivePuterProvider);
-              addToast(puterFailureToast(effectivePuterProvider, puterErr), "info", 4000);
+              ui.addToast(puterFailureToast(effectivePuterProvider, puterErr), "info", 4000);
             }
-            setMessages((previous) => {
+            putMessages((previous) => {
               const next = [...previous];
               next[next.length - 1] = { ...next[next.length - 1], content: "", research: null, sources: null };
               return next;
             });
-            setStreamingContent("");
+            ui.setStreamingContent("");
           }
         }
       }
@@ -8030,7 +8170,7 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
         }
         if (!isActive()) return;
         if (web && (web.sources.length || web.summary)) {
-          setMessages((previous) => {
+          putMessages((previous) => {
             const next = [...previous];
             next[next.length - 1] = { ...next[next.length - 1], sources: web.sources.length ? web.sources : null };
             return next;
@@ -8044,12 +8184,12 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
             if (!isActive()) return;
             if (isPuterCreditsError(puterErr)) puterCreditsExhaustedRef.current.add(effectivePuterProvider);
             addDebugLog("WebSearch.browserModelFailed", { reqId, provider: effectivePuterProvider, error: puterErr?.message });
-            setMessages((previous) => {
+            putMessages((previous) => {
               const next = [...previous];
               next[next.length - 1] = { ...next[next.length - 1], content: "" };
               return next;
             });
-            setStreamingContent("");
+            ui.setStreamingContent("");
             // Falls through to the backend, which now maps this model to its
             // own closest equivalent.
           }
@@ -8078,13 +8218,13 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
             // provider fallback chain, down to Cohere) instead of surfacing this.
             puterCreditsExhaustedRef.current.add(effectivePuterProvider);
             addDebugLog("Puter.creditsExhausted", { reqId, provider: effectivePuterProvider, error: puterErr?.message, reason: classifyPuterFailure(puterErr) });
-            addToast(puterFailureToast(effectivePuterProvider, puterErr), "info", 4000);
-            setMessages((previous) => {
+            ui.addToast(puterFailureToast(effectivePuterProvider, puterErr), "info", 4000);
+            putMessages((previous) => {
               const next = [...previous];
               next[next.length - 1] = { ...next[next.length - 1], content: "" };
               return next;
             });
-            setStreamingContent("");
+            ui.setStreamingContent("");
           }
         }
       }
@@ -8106,9 +8246,9 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
           apiBase: API,
           voice: ttsVoiceRef.current,
           rate: voiceTurn ? VOICE_MODE_RATE : undefined,
-          onStart: () => { stopMic({ keepWanted: true }); setIsSpeaking(true); },
-          onDone: () => { setIsSpeaking(false); if (voiceRef.current) startMic(); },
-          onStop: () => setIsSpeaking(false),
+          onStart: () => { stopMic({ keepWanted: true }); ui.setIsSpeaking(true); },
+          onDone: () => { ui.setIsSpeaking(false); if (voiceRef.current) startMic(); },
+          onStop: () => ui.setIsSpeaking(false),
         });
       }
       // An empty reply or a dropped connection is usually momentary (a provider
@@ -8136,23 +8276,23 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
 
           const reader = res.body.getReader();
 
-          setIsTyping(false);
-          setIsWebSearching(false); // Clear web searching indicator once streaming starts
-          setStreamStatus("streaming");
+          ui.setIsTyping(false);
+          ui.setIsWebSearching(false); // Clear web searching indicator once streaming starts
+          ui.setStreamStatus("streaming");
           bot = await readSSEStream(
             reader,
             (acc) => {
               if (!isActive()) return;
               replySpeaker?.push(acc);
-              setMessages(prev => {
+              putMessages(prev => {
                 const u = [...prev]; u[u.length - 1] = { ...u[u.length - 1], content: acc }; return u;
               });
-              setStreamingContent(acc);
-              if (!isScrolling.current) scrollToBottom();
+              ui.setStreamingContent(acc);
+              if (!isScrolling.current) ui.scrollToBottom();
             },
             (statusMsg) => {
               if (!isActive()) return;
-              setStreamStatus(statusMsg);
+              ui.setStreamStatus(statusMsg);
               // Looking something up takes a few seconds: say so, as a
               // person would, instead of going quiet.
               if (voiceTurn && /^(searching|checking the web)/i.test(statusMsg)) replySpeaker?.say(lookupLine());
@@ -8167,7 +8307,7 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
             reqId,
             (reasoningText, { isThinking, durationMs }) => {
               if (!isActive()) return;
-              setMessages(prev => {
+              putMessages(prev => {
                 if (prev.length === 0) return prev;
                 const u = [...prev];
                 const last = u[u.length - 1];
@@ -8179,11 +8319,11 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
                 };
                 return u;
               });
-              if (!isScrolling.current) scrollToBottom();
+              if (!isScrolling.current) ui.scrollToBottom();
             },
             (metaType, metaData) => {
               if (!isActive()) return;
-              setMessages(prev => {
+              putMessages(prev => {
                 if (prev.length === 0) return prev;
                 const u = [...prev];
                 if (metaType === "attachments") {
@@ -8227,13 +8367,13 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
           || /Server error: 50[234]\b/.test(backendFailure?.message || "");
         if (!backendFailure || backendAttempt > 0 || !(emptyReply || droppedConnection)) break;
         addDebugLog("Backend.retry", { reqId, error: backendFailure.message });
-        setMessages((previous) => {
+        putMessages((previous) => {
           const next = [...previous];
           next[next.length - 1] = { ...next[next.length - 1], content: "", reasoning: undefined, isThinking: false };
           return next;
         });
-        setStreamingContent("");
-        setStreamStatus("Retrying…");
+        ui.setStreamingContent("");
+        ui.setStreamStatus("Retrying…");
         await new Promise((resolve) => setTimeout(resolve, 800));
         if (!isActive()) return;
       }
@@ -8254,13 +8394,13 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
       // with the browser's vision model instead of answering without it.
       if (backendFailure && streamErrorCode === "NO_VISION" && attachedImages.length > 0 && !puterCreditsExhaustedRef.current.has("GPT-5.6 Luna")) {
         addDebugLog("Backend.noVision", { reqId, images: attachedImages.length });
-        setMessages((previous) => {
+        putMessages((previous) => {
           const next = [...previous];
           next[next.length - 1] = { ...next[next.length - 1], content: "", reasoning: undefined, isThinking: false };
           return next;
         });
-        setStreamingContent("");
-        setStreamStatus("Reading the image…");
+        ui.setStreamingContent("");
+        ui.setStreamStatus("Reading the image…");
         try {
           await analyzeImagesInBrowser();
           return;
@@ -8274,12 +8414,12 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
 
       if (backendFailure) {
         if (selectedMode === "web_search" && fileCount === 0 && !notALookup) {
-          setMessages((previous) => {
+          putMessages((previous) => {
             const next = [...previous];
             next[next.length - 1] = { ...next[next.length - 1], content: "", reasoning: undefined, isThinking: false };
             return next;
           });
-          setStreamingContent("");
+          ui.setStreamingContent("");
           if (await answerWithDirectSearch()) return;
           if (!isActive()) return;
         }
@@ -8300,13 +8440,13 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
 
         if (browserRetry) {
           addDebugLog("Backend.exhausted", { reqId, error: backendFailure.message, retry: browserRetry });
-          addToast("Backend models are busy — answering with a browser model…", "info", 4000);
-          setMessages((previous) => {
+          ui.addToast("Backend models are busy — answering with a browser model…", "info", 4000);
+          putMessages((previous) => {
             const next = [...previous];
             next[next.length - 1] = { ...next[next.length - 1], content: "", reasoning: undefined, isThinking: false };
             return next;
           });
-          setStreamingContent("");
+          ui.setStreamingContent("");
           try {
             const retryBot = await streamWithPuter(browserRetry, "", "", fileCount > 0 ? newDocs : null);
             if (!isActive() || retryBot === null) return;
@@ -8321,18 +8461,18 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
         throw backendFailure;
       }
 
-      setIsLoading(false);
-      setStreamStatus("idle");
-      setStreamingContent("");
+      ui.setIsLoading(false);
+      ui.setStreamStatus("idle");
+      ui.setStreamingContent("");
       // A stream that reported a problem but still produced an answer: keep the
       // answer, and say what went wrong alongside it.
-      if (streamError) addToast(streamError, "error");
+      if (streamError) ui.addToast(streamError, "error");
 
       if (!isActive()) return;
 
       const sportsData = await sportsPromise;
       if (sportsData && sportsData.length > 0) {
-        setMessages(prev => {
+        putMessages(prev => {
           const u = [...prev];
           u[u.length - 1] = { ...u[u.length - 1], liveScores: sportsData };
           return u;
@@ -8341,21 +8481,21 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
 
       const medicalData = await medicalPromise;
       if (medicalData) {
-        setMessages(prev => {
+        putMessages(prev => {
           const u = [...prev];
           u[u.length - 1] = { ...u[u.length - 1], medicalData };
           return u;
         });
       }
 
-      if (!replySpeaker && (voiceRef.current || autoSpeakRef.current)) speak(bot);
+      if (!replySpeaker && (voiceRef.current || autoSpeakRef.current)) ui.speak(bot);
       if (isFirstMsg) updateSessionTitle(typedQuery, bot);
       notifyResponseReady(bot);
-      generateFollowUps(bot, userQuery);
+      ui.generateFollowUps(bot, userQuery);
 
     } catch (err) {
       if (err.name === "AbortError") {
-        setMessages(prev => {
+        putMessages(prev => {
           if (prev.length === 0) return prev;
           const last = prev[prev.length - 1];
           if (last.role === "assistant" && !last.content) {
@@ -8370,11 +8510,11 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
         return;
       }
       addDebugLog("Chat.catch", { reqId, error: err.message });
-      setIsLoading(false); setStreamStatus("failed");
-      addToast(err.message || "Connection issue", "error");
+      ui.setIsLoading(false); ui.setStreamStatus("failed");
+      ui.addToast(err.message || "Connection issue", "error");
 
       const ts2 = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-      setMessages(prev => {
+      putMessages(prev => {
         const u = [...prev];
         const lastIdx = u.map(m => m.role).lastIndexOf("assistant");
         if (lastIdx !== -1 && !u[lastIdx].content) {
@@ -8393,12 +8533,15 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
         return u;
       });
     } finally {
+      reply.finished = true;
+      if (inFlightReplyRef.current === reply) inFlightReplyRef.current = null;
+      if (owner.sessionId && backgroundRepliesRef.current.get(owner.sessionId) === reply) backgroundRepliesRef.current.delete(owner.sessionId);
       // Aborted or failed mid-reply: stop speaking and let the mic come back.
       if (replySpeaker && !replySpeaker.finished) replySpeaker.stop();
-      clearFiles();
+      ui.clearFiles();
       // Aborted, failed or completed — the thinking panel must settle either way,
       // and a research log still running was stopped.
-      setMessages(prev => {
+      putMessages(prev => {
         const last = prev[prev.length - 1];
         if (!last || (!last.isThinking && last.research === settleResearch(last.research, "failed"))) return prev;
         const u = [...prev];
@@ -8756,7 +8899,9 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
       // A document's text, so later turns (and Retry after a reload) still
       // have it: lib/documentHistory.js.
       const text = await documentText(f);
-      return { name: f.name, size: f.size, preview: preview || null, ...(thumb && thumb !== preview ? { thumb } : {}), ...(text ? { text } : {}) };
+      // The file the user picked, when this one was made from it (a PDF's text).
+      const source = sourceMeta(f);
+      return { name: f.name, size: f.size, preview: source ? null : (preview || null), ...(thumb && thumb !== preview && !source ? { thumb } : {}), ...(text ? { text } : {}), ...(source ? { source } : {}) };
     })) : null;
     const userMsg = { role: "user", content: text, files: fileAttachments, timestamp: ts, sentAt: Date.now(), ...(draftPlugins.length ? { plugins: draftPlugins } : {}), ...(filePlugins.length ? { filePlugins } : {}) };
     rememberTurnFiles(userMsg, filesToSend);
@@ -8888,8 +9033,18 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
         {selFiles.length > 0 && (
           <div className="multi-file-previews">
             {selFiles.map((f, idx) => {
-              const preview = filePreviews.find(fp => fp.name === f.name && fp.size === f.size);
-              const openSelected = () => setViewer({ items: selFiles.map(sf => ({ name: sf.name, size: sf.size, file: sf, src: filePreviews.find(fp => fp.name === sf.name && fp.size === sf.size)?.src || null })), index: idx });
+              // A file sent in another form shows as the file the user picked,
+              // once (a scanned PDF's page pictures are one PDF card).
+              if (f.source && selFiles.findIndex(sf => sf.source === f.source) !== idx) return null;
+              const shown = selFiles.filter((sf, i) => !sf.source || selFiles.findIndex(x => x.source === sf.source) === i);
+              const preview = f.source ? null : filePreviews.find(fp => fp.name === f.name && fp.size === f.size);
+              const openSelected = () => setViewer({
+                items: shown.map(sf => (sf.source
+                  ? { name: sf.source.name, size: sf.source.size, file: sf.source, src: null }
+                  : { name: sf.name, size: sf.size, file: sf, src: filePreviews.find(fp => fp.name === sf.name && fp.size === sf.size)?.src || null })),
+                index: shown.indexOf(f),
+              });
+              if (f.source) return <FileCard key={idx} name={f.source.name} size={f.source.size} pages={f.sourcePages} onRemove={() => removeFile(idx)} onOpen={openSelected} />;
               return preview ? (
                 <div key={idx} className="file-prev">
                   <img src={preview.src} alt={f.name} onClick={openSelected} />
@@ -10098,11 +10253,21 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
                                    {(() => {
                                      // The sent File objects, while this page is open, so PDFs and documents can be shown too.
                                      const sent = filesOfTurn(m) || [];
-                                     const items = m.files.map(f => ({ name: f.name, size: f.size, src: f.preview || null, file: sent.find(x => x.name === f.name && (!f.size || x.size === f.size)) || null }));
+                                     // One card per file the user picked: a PDF sent as its text
+                                     // (or a scanned one as page pictures) shows as that PDF.
+                                     const shown = m.files.filter((f, fi) => !f.source || m.files.findIndex(x => x.source?.name === f.source.name && x.source?.size === f.source.size) === fi);
+                                     const items = shown.map(f => {
+                                       const file = sent.find(x => x.name === f.name && (!f.size || x.size === f.size)) || null;
+                                       return f.source
+                                         ? { name: f.source.name, size: f.source.size, src: null, file: file?.source || null }
+                                         : { name: f.name, size: f.size, src: f.preview || null, file };
+                                     });
                                      const open = (index) => setViewer({ items, index });
-                                     return m.files.map((f, fi) => f.preview
-                                       ? <img key={fi} src={f.preview} alt={f.name} className="user-att-img" role="button" tabIndex={0} onClick={() => open(fi)} onKeyDown={e => { if (e.key === "Enter") open(fi); }} />
-                                       : <FileCard key={fi} name={f.name} size={f.size} compact onOpen={() => open(fi)} />
+                                     return shown.map((f, fi) => f.source
+                                       ? <FileCard key={fi} name={f.source.name} size={f.source.size} pages={f.source.pages} compact onOpen={() => open(fi)} />
+                                       : f.preview
+                                         ? <img key={fi} src={f.preview} alt={f.name} className="user-att-img" role="button" tabIndex={0} onClick={() => open(fi)} onKeyDown={e => { if (e.key === "Enter") open(fi); }} />
+                                         : <FileCard key={fi} name={f.name} size={f.size} compact onOpen={() => open(fi)} />
                                      );
                                    })()}
                                  </div>

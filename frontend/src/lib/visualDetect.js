@@ -9,6 +9,7 @@
 
 import { parseLooseJson } from "./looseJson.js";
 import { isCardLike } from "./chatFlashcards.js";
+import { diagramFromJson } from "./jsonDiagram.js";
 
 // The app's own visual blocks (lib/structuredSegments + the interactive ones).
 export const STRUCTURED_TYPES = new Set([
@@ -51,7 +52,7 @@ export function mightBeVisual(lang, code) {
   if (tag && !CODE_TAGS.test(tag)) return false;
   const head = String(code || "").trimStart();
   if (!tag && MERMAID_START.test(head)) return true;
-  return (head[0] === "{" || head[0] === "[") && /"(type|lat|latitude|question|questions|cards|flashcards|front)"\s*:/.test(head);
+  return (head[0] === "{" || head[0] === "[") && /"(type|lat|latitude|question|questions|cards|flashcards|front|classes|entities|nodes|diagram)"\s*:/.test(head);
 }
 
 /** The visual `code` (fenced as `lang`) should be drawn as, or null to keep it as code. */
@@ -78,5 +79,9 @@ export function detectVisual(lang, code) {
   if (!Array.isArray(data) && data.question && Array.isArray(data.options)) return { kind: "choices", data };
   const cards = Array.isArray(data) ? data : (data.cards || data.flashcards);
   if (Array.isArray(cards) && cards.length && cards.every(isCardLike)) return { kind: "flashcards", data };
+  // A class diagram or flowchart written as JSON (classes + relationships,
+  // nodes + edges): drawn as the Mermaid diagram it describes.
+  const diagram = diagramFromJson(data);
+  if (diagram) return { kind: "mermaid", code: diagram };
   return null;
 }

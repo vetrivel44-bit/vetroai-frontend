@@ -27,6 +27,34 @@ test("effort decides how readily it sits", () => {
   assert.equal(council.needsCouncil({ query: "Tell me what to pack. Also what's the weather like? And is it safe?" }), true, "several questions at once");
 });
 
+// A question paper sat a council of three models: it was long, had several
+// "?" and said "compare". Each question stands alone; the council only made
+// the person wait.
+test("a whole document or a batch of separate questions never sits a council, at any effort", () => {
+  const paper = [
+    "Answer these questions as a PDF, medium length.",
+    "1. (a) Define Young's modulus. (2 marks)",
+    "   (b) A copper wire 3 m long stretches by 1.5 mm under 100 N. Find the stress and strain. (6 marks)",
+    "2. Draw the front view and top view of an L-shaped block. (10 marks)",
+    "3. Plot the graph of y = x^2 - 2x - 3 and mark its roots. (5 marks)",
+    "4. Compare mitosis and meiosis. Why does meiosis halve the chromosomes? (5 marks)",
+  ].join("\n");
+  assert.equal(council.isQuestionBatch(paper), true);
+  for (const effort of ["quick", "balanced", "deep", "max"]) {
+    assert.equal(council.needsCouncil({ query: paper, effort }), false, `batch at ${effort}`);
+  }
+  const single = "Should I buy an electric scooter or a petrol one for daily city commutes?";
+  assert.equal(council.needsCouncil({ query: single, document: true }), false, "a PDF/Word document");
+  assert.equal(council.needsCouncil({ query: single, document: true, effort: "max" }), false);
+  assert.equal(council.needsCouncil({ query: single }), true, "the same question in chat still sits");
+});
+
+test("a long message is not a reason by itself", () => {
+  const pasted = `Here are my notes from class today. ${"The mitochondria is the powerhouse of the cell and makes ATP through respiration. ".repeat(4)}Can you tidy them up?`;
+  assert.ok(pasted.length > 220);
+  assert.equal(council.needsCouncil({ query: pasted }), false);
+});
+
 test("members are the available models other than the writer, free ones first", () => {
   assert.deepEqual(council.pickMembers({ available: ["airouter", "groq", "gemini", "cohere", "fable"], chair: "airouter" }), ["groq", "gemini", "cohere"]);
   assert.deepEqual(council.pickMembers({ available: ["groq", "gemini"], chair: "groq" }), ["gemini"]);
