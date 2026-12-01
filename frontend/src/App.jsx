@@ -6929,35 +6929,29 @@ export default function App() {
     for (const f of files) {
       const kind = officeKind(f.name);
       if (isPdf(f)) {
-        addToast(`📄 Reading ${f.name}…`, "info", 2000);
         try {
           const { text, pages: pageCount } = await readPdf(f);
           if (text.replace(/\s+/g, "").length >= 40) {
             ready.push(fromSource(asText(f.name, "PDF", text), f, pageCount));
-            addToast(`📄 PDF ready (${text.length} chars from ${f.name})`, "success", 3000);
           } else {
             const pages = await renderPdfPages(f);
             if (!pages.length) throw new Error("no pages");
             ready.push(...pages.map((page) => fromSource(page, f, pageCount)));
-            addToast(`📄 ${f.name} is scanned — attached ${pages.length} page image${pages.length === 1 ? "" : "s"} to read`, "success", 3500);
           }
         } catch {
           // Attached as it is: VetroAI's server reads it (or tells the model
           // why it can't). Dropping it left a message about "the attached PDF"
           // with nothing attached, and the model said it couldn't read it.
           ready.push(f);
-          addToast(`📄 ${f.name} attached — it will be read when you send it`, "info", 3000);
         }
       } else if (kind === "legacy") {
         addToast(`⚠️ ${f.name} is an old Office format — save it as .docx, .pptx or .xlsx (or PDF) and attach it again`, "error", 6000);
       } else if (kind) {
         const label = { word: "Word document", powerpoint: "PowerPoint", excel: "Excel workbook" }[kind];
-        addToast(`📄 Reading ${f.name}…`, "info", 2000);
         try {
           const text = await extractOfficeText(f, kind);
           if (!text.trim()) throw new Error("empty");
           ready.push(fromSource(asText(f.name, label, text), f));
-          addToast(`📄 ${label} ready (${text.length} chars from ${f.name})`, "success", 3000);
         } catch {
           addToast(`⚠️ Could not read ${f.name}`, "error");
         }
@@ -7332,7 +7326,9 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
     const documentTurn = filesAskedBy(lastUserMessage).some((f) => f === "pdf" || f === "docx");
     const turnHasImages = (Array.isArray(filesData) ? filesData : filesData ? [filesData] : []).some((file) => /^image\//.test(file?.type || ""));
     const requestProvider = providerForTurn({ selected: selectedProvider, documentTurn, hasImages: turnHasImages, sketch: drawingKind(userQuery) === "sketch" });
-    const requestPlugins = humanizing ? [] : pluginsForPrompt(pluginState, userQuery, Array.isArray(lastUserMessage?.plugins) ? lastUserMessage.plugins : []);
+    // A document for download brings its own instructions: no plugin comes in
+    // on a word alone ("pdf" turned on PDF Tools for "answer these as a PDF").
+    const requestPlugins = humanizing ? [] : pluginsForPrompt(pluginState, userQuery, Array.isArray(lastUserMessage?.plugins) ? lastUserMessage.plugins : [], { triggers: !documentTurn });
     const isFirstMsg = hist.filter(m => m.role === "user").length === 1;
 
     const fd = new FormData();

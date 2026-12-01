@@ -50,20 +50,33 @@ const NEEDS_JUDGEMENT = /\b(?:compare|comparison|vs\.?|versus|difference between
 // The clearest of those, for the Quick effort level.
 const CLEARLY_HARD = /\b(?:compare|versus|pros and cons|trade-?offs?|should (?:i|we)|which (?:one|is better)|decide|decision|strategy|analy[sz]e|evaluate|prove|derive|debug|root cause|architecture|worth it|invest)/i;
 
+// A batch of separate questions (an exam paper, an assignment typed out):
+// three or more numbered or lettered items, "1.", "Q2)", "(b)". Each one
+// stands alone, and three short opinions on the whole list only made the
+// person wait (a question paper sat a council of three models).
+const QUESTION_ITEM = /^\s*(?:q(?:uestion)?\.?\s*)?(?:\d{1,2}|\(?[a-h]\)|\(?(?:i|ii|iii|iv|v|vi)\))\s*[.):\]]?\s+\S/gim;
+function isQuestionBatch(q) {
+  return (String(q || "").match(QUESTION_ITEM) || []).length >= 3;
+}
+
 /**
- * Does this question deserve the council?
+ * Does this question deserve the council? Only one real question that needs
+ * judgement: never a whole document for download (`document`, the app's
+ * PDF/Word request) or a batch of separate questions, at any effort.
  * effort: "quick" | "balanced" | "deep" | "max" (the app's effort picker).
  */
-function needsCouncil({ query = "", effort = "balanced", mode = "", isGreeting = false, light = false, drawing = false, needsVision = false, hasAttachments = false, enabled = true } = {}) {
+function needsCouncil({ query = "", effort = "balanced", mode = "", isGreeting = false, light = false, drawing = false, needsVision = false, hasAttachments = false, document = false, enabled = true } = {}) {
   if (!enabled) return false;
   const q = String(query || "").trim();
-  if (q.length < 25 || isGreeting || light || drawing || needsVision || hasAttachments) return false;
-  if (SKIP_MODES.has(String(mode || ""))) return false;
+  if (q.length < 25 || isGreeting || light || drawing || needsVision || hasAttachments || document) return false;
+  if (SKIP_MODES.has(String(mode || "")) || isQuestionBatch(q)) return false;
   const level = String(effort || "balanced").toLowerCase();
   if (level === "max" || level === "deep") return true;
   if (level === "quick") return CLEARLY_HARD.test(q);
+  // A long message is often pasted material, not a hard question: length
+  // alone no longer convenes it. A few short questions at once still do.
   const questions = (q.match(/\?/g) || []).length;
-  return NEEDS_JUDGEMENT.test(q) || q.length >= 220 || questions >= 2;
+  return NEEDS_JUDGEMENT.test(q) || (questions >= 2 && q.length < 400);
 }
 
 /** "airouter:Ling 3.0 Flash" → { provider: "airouter", variant: "Ling 3.0 Flash" }. */
@@ -234,6 +247,7 @@ ${answers}
 
 module.exports = {
   needsCouncil,
+  isQuestionBatch,
   pickSeats,
   pickMembers,
   memberMessages,
