@@ -48,7 +48,7 @@ import { GeneratedImage, ImageGenLoader } from "./components/chat/GeneratedImage
 import { isImageFollowUpEdit } from "./utils/imageEditing";
 import { drawingInstruction, drawingKind, isDrawingRequest, documentDrawingRules } from "./lib/drawingRequest";
 import { lengthWish, lengthInstruction } from "./lib/answerLength";
-import { providerForTurn } from "./lib/turnRouting";
+import { providerForTurn, effortForTurn } from "./lib/turnRouting";
 const AttachmentViewer = React.lazy(() => import("./components/chat/AttachmentViewer"));
 import { VISUALS_PROMPT } from "./lib/visualsPrompt";
 import { renderVisualBlock } from "./lib/visualBlocks";
@@ -7236,7 +7236,8 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
     const researchPlugin = (Array.isArray(lastUserMessage?.plugins) ? lastUserMessage.plugins : []).some((id) => getPlugin(id)?.research);
     const pickedMode = researchPlugin && !filesData ? "deep_search" : autoModeFor({ query: typeof lastUserMessage?.content === "string" ? lastUserMessage.content : "", files: filesData, forced: selectedModeRef.current });
     const selectedMode = voiceTurn && pickedMode !== "web_search" ? "normal" : pickedMode;
-    const turnEffort = voiceTurn ? "quick" : selectedEffort;
+    // A whole document never runs at Low effort (lib/turnRouting.js).
+    const turnEffort = effortForTurn({ selected: selectedEffort, voice: voiceTurn, documentTurn: filesAskedBy(lastUserMessage).some((f) => f === "pdf" || f === "docx") });
     const autoSearch = autoWebSearchRef.current || voiceTurn;
     const isWebMode = selectedMode === "web_search";
     const isDeepSearch = selectedMode === "deep_search";

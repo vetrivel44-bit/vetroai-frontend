@@ -13,6 +13,17 @@
 export const DOCUMENT_PROVIDER = "Claude Haiku 5.5";
 export const SKETCH_PROVIDER = "Sarvam 105B";
 
+// How hard a turn works. Low tells the model "keep it short, 1 to 4
+// sentences" and gives a thinking model (Claude Haiku on AI Router) a small
+// budget: wrong for a whole document (a question paper's answers), where it
+// meant a short, cut-off or empty reply. A document request runs at Medium
+// at least. Voice turns stay Low, and a higher choice is kept.
+export function effortForTurn({ selected, voice = false, documentTurn = false }) {
+  if (voice) return "quick";
+  if (documentTurn && (!selected || selected === "quick")) return "balanced";
+  return selected;
+}
+
 export function providerForTurn({ selected, documentTurn = false, hasImages = false, sketch = false }) {
   if (selected !== "Auto") return selected;
   if (documentTurn && !hasImages) return DOCUMENT_PROVIDER;

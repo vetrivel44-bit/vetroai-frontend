@@ -1384,11 +1384,12 @@ How to use them:
           // An empty reply that hit its limit spent every token on thinking,
           // whether or not that thinking could be read (a model can send it in
           // a form that isn't recognised): more room is the fix either way.
-          // The cap is never below 16k, so a Low-effort reply that thinks a
-          // lot can still be given room to write its answer.
+          // The cap is never below 32k, so a reply that thinks a lot (a whole
+          // document starts at 16k) can still be given room to write its
+          // answer: a cap near the first budget gave "more room" that wasn't.
           if (/^(length|max_tokens)$/i.test(streamInfo.finishReason || "") && thinksAlways && roomRetries < 2 && !params.signal?.aborted) {
             roomRetries++;
-            const efMax = Math.max(reasoningMaxTokens(options?.effort), 16384);
+            const efMax = Math.max(reasoningMaxTokens(options?.effort), 32768);
             options = { ...options, maxTokens: Math.min(Math.max(Number(attemptOptions?.maxTokens) || effortMin, effortMin) * 2, efMax) };
             attempts--;
             attemptedProviders.delete(currentProviderName);
