@@ -56,12 +56,23 @@ test("Claude's thinking (reasoning_details) is read as thinking, and still earns
   assert.match(events, /Done\./);
 });
 
-test("more room goes past Low effort's cap, up to 16k, but no further", async (t) => {
+test("more room goes past Low effort's cap, up to 32k, but no further", async (t) => {
   const { asked } = await ask(t, (n) => (n < 3
     ? [{ choices: [{ delta: {}, finish_reason: "length" }] }]
     : [{ choices: [{ delta: { content: "ok" } }] }, { choices: [{ delta: {}, finish_reason: "stop" }] }]),
   { temperature: 0.5, maxTokens: 2048 });
   assert.deepEqual(asked, [4096, 8192, 16384]);
+});
+
+// A whole document (a PDF request with a file attached) asks for 16k to start with; more room
+// must really be more, not a retry capped at about the same size.
+test("a document that ran out of room is retried with twice the room, up to 32k", async (t) => {
+  const { answered, asked } = await ask(t, (n) => (n < 3
+    ? [{ choices: [{ delta: {}, finish_reason: "length" }] }]
+    : [{ choices: [{ delta: { content: "ok" } }] }, { choices: [{ delta: {}, finish_reason: "stop" }] }]),
+  { temperature: 0.5, maxTokens: 16000 }, "balanced");
+  assert.equal(answered, true);
+  assert.deepEqual(asked, [16384, 32768, 32768]);
 });
 
 test("an error the provider sends inside the stream is an error, not an empty answer", async () => {
