@@ -13,7 +13,7 @@ const GROQ_BUDGET = 7800;
 const results = "[1] Some source — a dated snippet about the question\n".repeat(110); // ~6k chars
 
 test("Groq's prompt leaves room for the chat and a full reply, with search results", async () => {
-  const tight = await orchestrator.buildSystemPrompt("chat", { userQuery: "compare rainfall in chennai and mumbai", webContext: results, memories: [], clock: {}, inlineVisuals: false });
+  const tight = await orchestrator.buildSystemPrompt("chat", { userQuery: "compare rainfall in chennai and mumbai", webContext: results, memories: [], clock: {}, inlineVisuals: false, lean: true });
   // A reply of at least 2k tokens fits beside it; groqAdapter trims old
   // history for the rest.
   assert.ok(tokens(tight) + 2048 < GROQ_BUDGET, `Groq prompt is ~${tokens(tight)} tokens`);
