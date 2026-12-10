@@ -8,6 +8,7 @@ import { canListen, createVoiceListener, interruptsReply } from "./lib/voiceList
 import { speakText, stopSpeaking } from "./lib/tts.js";
 import { detectSpeechLanguage, typedLanguage } from "./lib/speechLanguage.js";
 import { autoModeFor } from "./lib/autoMode.js";
+import { cleanForCopy } from "./lib/copyClean.js";
 import { setActiveAccountKey, looksLikeJwt } from "./lib/storageGuard.js";
 import { createPortal } from "react-dom";
 import ReactMarkdown from "react-markdown";
@@ -8939,7 +8940,7 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
 
   // ── AI message copy / share ──────────────────────────────────────────────────
   const copyAiMsg   = (i, content) => {
-    navigator.clipboard.writeText(content);
+    navigator.clipboard.writeText(cleanForCopy(content));
     setCopiedAiIdx(i);
     setTimeout(() => setCopiedAiIdx(null), 2000);
   };
