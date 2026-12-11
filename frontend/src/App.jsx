@@ -60,13 +60,14 @@ import { OpenBlockContext, openFenceTail, isStillStreaming } from "./lib/visualS
 import { applyToSession, canContinueInBackground } from "./lib/backgroundReplies";
 import { setSyncUid, persistList, persistPref, readLocalList, mergeLists, persistDeletion, rememberTombstones, compactLocalSessions } from "./lib/userStore";
 import { addCards, dueCards, mergeCards, requestFlashcards } from "./lib/flashcards";
+import { addQuizResult, quizResult, tasksForToday } from "./lib/studyPlan";
 import { doodlePrompt, doodleRequestText, styleOf as doodleStyleOf } from "./lib/doodle";
 import { makeThumbnail } from "./lib/chatCache";
 import { PAIR_PARAM, readPairLink, stashPair } from "./lib/dispatchCore";
 import { extractMemory, isDuplicate, makeMemory, toPromptList, MAX_MEMORIES, MAX_MEMORY_LENGTH, looksMemorable, AUTO_MEMORY_SYSTEM_PROMPT, parseAutoMemoryResponse } from "./lib/memory";
 import { loadUserData, upsertUserProfile, flushPending, resetSyncState } from "./lib/firestoreStore";
 import { Paperclip, X, CornerDownRight, ArrowDown, Zap, Globe, Play, Calendar, Paintbrush, Brain, Calculator, Target, Coffee, Leaf, Bot, GraduationCap, Terminal, Star, Smile, Pause, RotateCcw, Check, Timer, User, Flame, Rocket, Palette, Moon, Sun, Compass, Anchor, Crown, Gem, Shield, Heart, Key, Lock, ThumbsUp, Frown, Search, FileText, PenLine, Code, Lightbulb, Download, MessageSquare, FolderClosed, LayoutGrid, SlidersHorizontal, FlaskConical, Ghost, ChevronDown, ChevronUp, ChevronLeft, ChevronRight, MoreHorizontal, Pencil, Trash2, LogOut, Settings, HelpCircle, Plus, ExternalLink, Smartphone, Tablet, Monitor, Layers, Newspaper, Briefcase, Puzzle, Swords, AlertTriangle, Bell, Volume2, Gauge, Loader2, ScanText } from "lucide-react";
-import { Info, Radio, Square, Trophy, Cpu, TrendingUp, Landmark, Clapperboard, HeartPulse, Atom, CloudSun, Plane, Car, Scale, MoreVertical, ArrowLeft, MailCheck, Navigation, Mail, Eye, EyeOff, ArrowRight, Sparkles, ArrowUp, ShoppingBag, Copy, Utensils, ZoomIn, ZoomOut, Maximize2, Minimize2, History, ScanSearch, StopCircle, PenTool, Hotel, LayoutPanelLeft, Wand2 } from "lucide-react";
+import { BookOpen, Info, Radio, Square, Trophy, Cpu, TrendingUp, Landmark, Clapperboard, HeartPulse, Atom, CloudSun, Plane, Car, Scale, MoreVertical, ArrowLeft, MailCheck, Navigation, Mail, Eye, EyeOff, ArrowRight, Sparkles, ArrowUp, ShoppingBag, Copy, Utensils, ZoomIn, ZoomOut, Maximize2, Minimize2, History, ScanSearch, StopCircle, PenTool, Hotel, LayoutPanelLeft, Wand2 } from "lucide-react";
 import "./components/DesignStudio.css";
 import { needsLiveInfo, isAboutSelf, isSmallTalk, isFollowUpRequest, plainReading } from "./lib/liveInfoIntent";
 import { READING_THE_USER, thisMessageNote } from "./lib/readingTheUser";
@@ -97,6 +98,7 @@ const GlobalSearch = React.lazy(() => import("./components/screens/GlobalSearch"
 const UpgradeModal = React.lazy(() => import("./components/screens/UpgradeModal"));
 const JobSearchPanel = React.lazy(() => import("./components/screens/JobSearchPanel"));
 const FlashcardsPanel = React.lazy(() => import("./components/screens/FlashcardsPanel"));
+const StudyPanel = React.lazy(() => import("./components/screens/StudyPanel"));
 const CameraTranslate = React.lazy(() => import("./components/screens/CameraTranslate"));
 const DoodlePad = React.lazy(() => import("./components/screens/DoodlePad"));
 const PluginHub = React.lazy(() => import("./components/screens/PluginHub"));
@@ -295,7 +297,8 @@ const readPdf = async (file) => {
   let text = "";
   for (let i = 1; i <= Math.min(pdf.numPages, 40); i++) {
     const page = await pdf.getPage(i);
-    text += pageText(await page.getTextContent()) + "\n\n";
+    // [Page N] marks each page, so an answer can cite where it read something.
+    text += `[Page ${i}]\n` + pageText(await page.getTextContent()) + "\n\n";
   }
   return { text: text.trim().slice(0, 20000), pages: pdf.numPages };
 };
@@ -480,6 +483,37 @@ const fetchYouTubeInfo = async (videoId) => {
   }
 };
 
+// Transcript lines as "[m:ss] text", one stamp about every 30 seconds, so an
+// answer can say where in the video something is said. Entries without a
+// start time are joined as plain text.
+const timestampedTranscript = (entries) => {
+  const stamp = (sec) => {
+    const s = Math.max(0, Math.floor(sec));
+    const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = String(s % 60).padStart(2, "0");
+    return h ? `${h}:${String(m).padStart(2, "0")}:${r}` : `${m}:${r}`;
+  };
+  const startOf = (t) => {
+    const v = t?.start ?? t?.offset ?? (t?.startMs != null ? t.startMs / 1000 : null) ?? (t?.tStartMs != null ? t.tStartMs / 1000 : null);
+    const n = Number(v);
+    return Number.isFinite(n) ? n : null;
+  };
+  // Some services give milliseconds in "offset": a start past 24h means ms.
+  const scale = entries.some((t) => (startOf(t) || 0) > 86400) ? 1000 : 1;
+  let out = "";
+  let lastStamp = -Infinity;
+  for (const t of entries) {
+    const text = String(t?.text || "").replace(/\s+/g, " ").trim();
+    if (!text) continue;
+    const start = startOf(t);
+    if (start != null && start / scale - lastStamp >= 30) {
+      out += `${out ? "\n" : ""}[${stamp(start / scale)}] `;
+      lastStamp = start / scale;
+    } else if (out) out += " ";
+    out += text;
+  }
+  return out;
+};
+
 const fetchYouTubeTranscript = async (videoId) => {
   const fromKome = async () => {
     const r = await fetch("https://api.kome.ai/api/tools/youtube-transcripts", {
@@ -495,10 +529,11 @@ const fetchYouTubeTranscript = async (videoId) => {
     const r = await fetch(`https://transcr-ibe6fxe9g8e9a2fy.centralindia-01.azurewebsites.net/transcript?id=${videoId}`, { signal: AbortSignal.timeout(6000) });
     if (!r.ok) return null;
     const d = await r.json();
-    return Array.isArray(d) ? d.map(t => t.text).join(" ") : null;
+    return Array.isArray(d) ? timestampedTranscript(d) : null;
   };
   const settled = await Promise.allSettled([fromKome(), fromAzure()]);
-  const first = settled.find(s => s.status === "fulfilled" && s.value && String(s.value).trim().length > 20);
+  // The timestamped transcript first: answers can then cite times in the video.
+  const first = [settled[1], settled[0]].find(s => s.status === "fulfilled" && s.value && String(s.value).trim().length > 20);
   return first?.value || null;
 };
 
@@ -5400,6 +5435,16 @@ export default function App() {
     return () => clearInterval(timer);
   }, []);
   const flashcardsDue = useMemo(() => dueCards(flashcards, cardClock).length, [flashcards, cardClock]);
+  // Study plans and quiz scores (lib/studyPlan.js), kept on this device per
+  // user: the Study screen's plan, streak and weak topics come from them.
+  const [studyPlans, setStudyPlans]         = useState([]);
+  const [quizResults, setQuizResults]       = useState([]);
+  const quizResultsRef                      = useRef([]);
+  const [showStudy, setShowStudy]           = useState(false);
+  // "Only from my files": answers come only from the attached files or the
+  // linked video, with page/time citations (the source-tutor plugin).
+  const [groundedMode, setGroundedMode]     = useState(false);
+  const studyTasksToday = useMemo(() => tasksForToday(studyPlans, cardClock).filter(({ task }) => !task.done).length, [studyPlans, cardClock]);
 
   // ── Modals ────────────────────────────────────────────────────────────────────
   const [showProfile, setShowProfile]       = useState(false);
@@ -5599,6 +5644,32 @@ export default function App() {
     flashcardsRef.current = next;
     setFlashcards(next);
     persistList(userKey, "flashcards", next);
+  }, [userKey]);
+  useEffect(() => {
+    if (!userKey) return;
+    queueMicrotask(() => {
+      setStudyPlans(readLocalList(userKey, "studyPlans") || []);
+      const results = readLocalList(userKey, "quizResults") || [];
+      quizResultsRef.current = results;
+      setQuizResults(results);
+    });
+  }, [userKey]);
+  const saveStudyPlans = useCallback((next) => {
+    setStudyPlans(next);
+    persistList(userKey, "studyPlans", next);
+  }, [userKey]);
+  // A quiz played in the chat was finished (QuizBlock): keep its score.
+  useEffect(() => {
+    const onResult = (event) => {
+      const { title, score, total } = event.detail || {};
+      if (!total) return;
+      const next = addQuizResult(quizResultsRef.current, quizResult({ title, score, total }));
+      quizResultsRef.current = next;
+      setQuizResults(next);
+      persistList(userKey, "quizResults", next);
+    };
+    window.addEventListener("vetro:quiz-result", onResult);
+    return () => window.removeEventListener("vetro:quiz-result", onResult);
   }, [userKey]);
   const deleteFlashcards = useCallback((ids) => {
     const gone = new Set(ids);
@@ -5981,7 +6052,7 @@ export default function App() {
     setMessages([]); setCurrentSessionId(null); setInput(""); setIsIncognito(false); stopSpeak();
     setIsSidebarOpen(false); setReactions({}); setFollowUps([]); setMsgFeedback({});
     setIsLoading(false); setIsTyping(false); setIsWebSearching(false); setIsYtFetching(false);
-    setStreamingContent(""); setIsContinuing(false);
+    setStreamingContent(""); setIsContinuing(false); setGroundedMode(false);
     if (textareaRef.current) textareaRef.current.style.height = "auto";
     const activeSpaceId = spaceIdOverride !== undefined && typeof spaceIdOverride === 'string' ? spaceIdOverride : (spaceIdOverride === null ? null : currentSpaceId);
     if (activeSpaceId) {
@@ -7359,7 +7430,9 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
     const requestProvider = providerForTurn({ selected: selectedProvider, documentTurn, hasImages: turnHasImages, sketch: drawingKind(userQuery) === "sketch" });
     // A document for download brings its own instructions: no plugin comes in
     // on a word alone ("pdf" turned on PDF Tools for "answer these as a PDF").
-    const requestPlugins = humanizing ? [] : pluginsForPrompt(pluginState, userQuery, Array.isArray(lastUserMessage?.plugins) ? lastUserMessage.plugins : [], { triggers: !documentTurn });
+    const pickedPlugins = humanizing ? [] : pluginsForPrompt(pluginState, userQuery, Array.isArray(lastUserMessage?.plugins) ? lastUserMessage.plugins : [], { triggers: !documentTurn });
+    // The composer's "Only from my files" brings From My Sources along, installed or not.
+    const requestPlugins = !humanizing && lastUserMessage?.grounded && !pickedPlugins.includes("source-tutor") ? [...pickedPlugins, "source-tutor"] : pickedPlugins;
     const isFirstMsg = hist.filter(m => m.role === "user").length === 1;
 
     const fd = new FormData();
@@ -8881,7 +8954,7 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
     const isYtMode = selectedMode === "youtube";
     if (videoId) {
       const ts      = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-      const userMsg = { role: "user", content: text, timestamp: ts, ytVideoId: videoId };
+      const userMsg = { role: "user", content: text, timestamp: ts, ytVideoId: videoId, ...(groundedMode ? { grounded: true } : {}) };
       const hist      = [...messages, userMsg];
       const info    = await fetchYouTubeInfo(videoId);
       setYtVideoData(prev => ({ ...prev, [videoId]: info }));
@@ -8931,7 +9004,7 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
       const source = sourceMeta(f);
       return { name: f.name, size: f.size, preview: source ? null : (preview || null), ...(thumb && thumb !== preview && !source ? { thumb } : {}), ...(text ? { text } : {}), ...(source ? { source } : {}) };
     })) : null;
-    const userMsg = { role: "user", content: text, files: fileAttachments, timestamp: ts, sentAt: Date.now(), ...(draftPlugins.length ? { plugins: draftPlugins } : {}), ...(filePlugins.length ? { filePlugins } : {}) };
+    const userMsg = { role: "user", content: text, files: fileAttachments, timestamp: ts, sentAt: Date.now(), ...(draftPlugins.length ? { plugins: draftPlugins } : {}), ...(filePlugins.length ? { filePlugins } : {}), ...(groundedMode ? { grounded: true } : {}) };
     rememberTurnFiles(userMsg, filesToSend);
     const hist = [...messages, userMsg];
     setMessages(hist); setInput("");
@@ -9046,6 +9119,28 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
     return data && <ChoicePanel key={last.content} data={data} onSend={(text) => sendMessage(null, text)} onClose={() => setClosedChoiceFor(last.content)} />;
   };
 
+  // Shown when there's material to answer from: an attached document, or a
+  // YouTube link in the box. Stays visible while on, so it can be turned off.
+  const renderGroundedToggle = () => {
+    const hasDoc = selFiles.some((f) => f.source || !String(f.type || "").startsWith("image/"));
+    const hasVideo = YOUTUBE_REGEX.test(input);
+    if (!groundedMode && !hasDoc && !hasVideo) return null;
+    const what = hasVideo && !hasDoc ? "this video" : "my files";
+    return (
+      <div className="vc-grounded-row">
+        <button
+          type="button"
+          className={`vc-grounded${groundedMode ? " is-on" : ""}`}
+          aria-pressed={groundedMode}
+          onClick={() => setGroundedMode((v) => !v)}
+          title={groundedMode ? "Answers use only your material, with page or time citations. Tap to turn off." : "Answer only from your material, citing pages or video times"}
+        >
+          <BookOpen size={14} /> Only from {what}{groundedMode && <Check size={13} strokeWidth={2.6} />}
+        </button>
+      </div>
+    );
+  };
+
   const renderInputBox = () => {
     return (
       <>
@@ -9086,6 +9181,7 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
             })}
           </div>
         )}
+        {renderGroundedToggle()}
         {renderComposerPluginChips()}
 
         <textarea
@@ -9930,6 +10026,10 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
             <span className="flex items-center gap-3"><Layers size={17} /> Flashcards</span>
             {flashcardsDue > 0 && <span className="plugin-toolbar-count" title={`${flashcardsDue} to review`}>{flashcardsDue}</span>}
           </button>
+          <button onClick={() => { setSidebarMobileOpen(false); setShowStudy(true); }} className="claude-sb-item flex items-center justify-between gap-3 w-full px-3 py-2 text-[13.5px] rounded-lg transition-colors">
+            <span className="flex items-center gap-3"><GraduationCap size={17} /> Study</span>
+            {studyTasksToday > 0 && <span className="plugin-toolbar-count" title={`${studyTasksToday} study task${studyTasksToday === 1 ? "" : "s"} today`}>{studyTasksToday}</span>}
+          </button>
           <button onClick={() => { setSidebarMobileOpen(false); setShowCameraTranslate(true); }} className="claude-sb-item sb-product-mobile flex items-center gap-3 w-full px-3 py-2 text-[13.5px] rounded-lg transition-colors">
             <ScanText size={17} /> Camera translate
           </button>
@@ -10189,6 +10289,19 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
             <FlashcardsPanel cards={flashcards} onChange={saveFlashcards} onDelete={deleteFlashcards} onClose={() => setShowFlashcards(false)} />
           </Suspense>
         )}
+        {showStudy && (
+          <Suspense fallback={<ScreenLoader />}>
+            <StudyPanel
+              plans={studyPlans}
+              results={quizResults}
+              cards={flashcards}
+              onSavePlans={saveStudyPlans}
+              onStart={(prompt) => { setShowStudy(false); sendMessage(null, prompt); }}
+              onOpenFlashcards={() => { setShowStudy(false); setShowFlashcards(true); }}
+              onClose={() => setShowStudy(false)}
+            />
+          </Suspense>
+        )}
 
         {/* Incognito banner — derived from var(--accent-soft)/var(--accent)
             rather than a fixed dark-purple gradient, which only ever looked
@@ -10215,6 +10328,11 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
                     {flashcardsDue > 0 && !isDeepSearch && (
                       <button type="button" className="fc-reminder" onClick={() => setShowFlashcards(true)}>
                         <Layers size={15} /> {flashcardsDue} flashcard{flashcardsDue === 1 ? "" : "s"} to review
+                      </button>
+                    )}
+                    {studyTasksToday > 0 && !isDeepSearch && (
+                      <button type="button" className="fc-reminder" onClick={() => setShowStudy(true)}>
+                        <GraduationCap size={15} /> {studyTasksToday} study task{studyTasksToday === 1 ? "" : "s"} today
                       </button>
                     )}
                   </div>
@@ -10651,6 +10769,8 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
             onOrb={handleOrb}
             onMute={toggleVoiceMute}
             onClose={closeVoice}
+            caption={[...messages].reverse().find((m) => m?.role === "assistant" && !m.isThinking)?.content || ""}
+            onTutor={(ask) => { stopSpeak(); submitVoiceRef.current?.(ask); }}
           />
         </Suspense>
       )}

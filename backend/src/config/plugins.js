@@ -40,7 +40,7 @@ const KNOWN_PLUGIN_IDS = new Set([
   "code-runner", "code-review", "bug-hunter", "repo-helper", "sql-helper", "regex-lab", "doc-writer",
   "sheet-builder", "slide-maker", "pdf-tools", "data-analyst", "chart-maker", "csv-explorer", "sports-live",
   "weather-now", "news-brief", "markets", "currency-convert", "grammar-check", "translator", "tone-rewriter",
-  "resume-builder", "study-coach", "flashcard-maker", "quiz-master", "explain-simply", "image-studio",
+  "resume-builder", "study-coach", "flashcard-maker", "quiz-master", "explain-simply", "source-tutor", "image-studio",
   "maps", "jobs", "sales-pack", "marketing-pack", "legal-pack", "finance-pack", "hr-pack",
 ]);
 

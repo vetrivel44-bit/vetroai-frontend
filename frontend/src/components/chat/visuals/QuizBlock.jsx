@@ -70,7 +70,15 @@ export default function QuizBlock({ code, fallback }) {
     setLocked(true);
     setPicks((p) => { const n = [...p]; n[step] = choice; return n; });
   };
-  const next = () => { setStep((s) => s + 1); setChoice(null); setLocked(false); };
+  const next = () => {
+    if (step + 1 === total) {
+      // Finished: the score goes to the person's study progress (App.jsx
+      // listens), where weak topics and the streak come from.
+      const { score } = scoreQuiz(quiz, picks);
+      window.dispatchEvent(new CustomEvent("vetro:quiz-result", { detail: { title: quiz.title, score, total } }));
+    }
+    setStep((s) => s + 1); setChoice(null); setLocked(false);
+  };
   const retry = () => { setStep(0); setPicks([]); setChoice(null); setLocked(false); };
 
   const optionClass = (i) => {
