@@ -61,7 +61,7 @@ test("a picked model that times out is tried again, never swapped for another mo
   assert.equal(r.ok, true);
   assert.deepEqual(calls, ["groq", "groq"]);
   assert.equal(shownAnswer(r.events), "Groq's answer.");
-  assert.ok(r.events.some((e) => e.type === "status" && /Groq timed out\. Trying Groq again/.test(e.data)));
+  assert.ok(r.events.some((e) => e.type === "status" && /VetroAI Fast timed out\. Trying VetroAI Fast again/.test(e.data)));
 });
 
 test("Auto still moves on to another model when one times out", async (t) => {

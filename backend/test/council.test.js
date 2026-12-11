@@ -231,7 +231,7 @@ test("a hard question: the council sits, the app hears it, and the writer gets t
   assert.ok(councilEvents.length >= 2, "the app hears the council as it sits");
   const done = councilEvents.at(-1).data;
   assert.equal(done.phase, "done");
-  assert.deepEqual(done.members.map((m) => m.name), ["Groq", "Gemini", "Ling 3.0 Flash"], "AI Router's other models sit too");
+  assert.deepEqual(done.members.map((m) => m.name), ["VetroAI Fast", "Gemini", "Ling 3.0 Flash"], "AI Router's other models sit too");
   assert.deepEqual(done.members.map((m) => m.status), ["answered", "answered", "answered"]);
   assert.match(done.members[0].answer, /groq says: fixed rate/);
 
