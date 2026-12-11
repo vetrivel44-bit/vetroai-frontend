@@ -1,10 +1,11 @@
 import React, { useState, useEffect, useRef } from "react";
+import { ArrowLeft, ArrowRight, BarChart3, Bookmark, BookOpen, Briefcase, Building2, Check, ChevronDown, ChevronRight, Clock, FileCheck2, FileText, GraduationCap, Hotel, Laptop, MapPin, Megaphone, Navigation, Palette, Plane, Scale, Search, SlidersHorizontal, Stethoscope, Truck, Wrench, X } from "lucide-react";
 import { matchJob, sortByMatch, completeProfile, resumeQuery } from "../../utils/resumeMatch";
 import { searchJobs, readResumeProfile, explainJobFit } from "../../lib/jobsApi";
 import { extractFileText } from "../../lib/fileText";
 import { cachedCompanyLogo, lookupCompanyLogo } from "../../utils/companyLogos";
 import NearbyMapCard from "../chat/NearbyMapCard";
-import { normalizeJob, closedReason, deadlineLabel, isInternshipQuery, searchParams, POSTED_OPTIONS, MAX_OPEN_DAYS, payPeriodSuffix, missingPayLabel, matchesWorkType } from "../../utils/jobListings";
+import { normalizeJob, closedReason, deadlineLabel, isInternshipQuery, searchParams, POSTED_OPTIONS, MAX_OPEN_DAYS, payPeriodSuffix, matchesWorkType } from "../../utils/jobListings";
 
 // ─── CATEGORY DEFINITIONS ─────────────────────────────────────────────────────
 // Each category has: company pool, salary range, city pool, color, skill pool, description template
@@ -558,19 +559,20 @@ function companyColor(job) {
   return COMPANY_TONES[h % COMPANY_TONES.length];
 }
 
+// Line icons (lucide-react, stroke 2); the first eight show on Home, "See all" shows the rest.
 const JOB_CATEGORIES = [
-  ["💻", "Technology", "Software Developer"],
-  ["🩺", "Healthcare", "Nurse"],
-  ["🛠️", "Engineering", "Mechanical Engineer"],
-  ["📊", "Finance", "Accountant"],
-  ["🎨", "Design", "UI UX Designer"],
-  ["⚖️", "Legal", "Lawyer"],
-  ["✈️", "Aviation", "Cabin Crew"],
-  ["🏨", "Hospitality", "Hotel Manager"],
-  ["🏛️", "Government", "Government Jobs"],
-  ["📣", "Marketing", "Digital Marketing"],
-  ["🚚", "Delivery", "Delivery Driver"],
-  ["🎓", "Teaching", "Teacher"],
+  [Laptop, "Technology", "Software Developer"],
+  [Stethoscope, "Healthcare", "Nurse"],
+  [Wrench, "Engineering", "Mechanical Engineer"],
+  [BarChart3, "Finance", "Accountant"],
+  [Palette, "Design", "UI UX Designer"],
+  [Truck, "Delivery", "Delivery Driver"],
+  [BookOpen, "Teaching", "Teacher"],
+  [Hotel, "Hospitality", "Hotel Manager"],
+  [Scale, "Legal", "Lawyer"],
+  [Plane, "Aviation", "Cabin Crew"],
+  [Building2, "Government", "Government Jobs"],
+  [Megaphone, "Marketing", "Digital Marketing"],
 ];
 
 // ─── GEO HELPERS ─────────────────────────────────────────────────────────────
@@ -589,259 +591,279 @@ function bearingDeg(lat1, lng1, lat2, lng2) {
 const fmtKm = km => km < 1 ? `${Math.max(100, Math.round(km * 10) * 100)} m` : `${km < 10 ? km.toFixed(1) : Math.round(km)} km`;
 
 // ─── STYLES ──────────────────────────────────────────────────────────────────
+// One warm, light palette for the whole screen, whatever the app's theme.
 const S = `
-  .jsp-ov{--jbg:var(--bg,#1B1A19);--sf:var(--bg-elevated,#242322);--sf2:var(--bg-hover,#2C2B29);--ln:var(--border,rgba(255,255,255,.08));--ln2:var(--border-med,rgba(255,255,255,.13));--tx:var(--ink,#F2EFEA);--tx2:var(--ink-2,#C9C5BE);--tx3:var(--ink-3,#97938C);--ac:#E08659;--acs:rgba(224,134,89,.13);--acb:rgba(224,134,89,.4);--ok:#5CC98E;--oks:rgba(92,201,142,.12);--sky:#5EC4B6;--skys:rgba(94,196,182,.12);--shA:rgba(255,255,255,.035);--shB:rgba(255,255,255,.08);--sh:0 30px 80px rgba(0,0,0,.55);--lift:0 14px 34px -14px rgba(0,0,0,.6);--scrim:rgba(12,11,10,.68);--scrim2:rgba(0,0,0,.5);--err:#F08A7E;--errs:rgba(240,138,126,.12);
-    position:fixed;inset:0;z-index:9999;background:var(--scrim);backdrop-filter:blur(14px);display:flex;align-items:stretch;justify-content:stretch;padding:0;}
-  :root[data-theme="light"] .jsp-ov{--ac:#C25E3B;--acs:rgba(217,119,87,.12);--acb:rgba(217,119,87,.42);--ok:#23834F;--oks:rgba(46,158,98,.11);--sky:#147A6E;--skys:rgba(20,122,110,.09);--shA:rgba(31,30,29,.045);--shB:rgba(31,30,29,.09);--sh:0 24px 64px rgba(60,40,20,.16),0 2px 6px rgba(60,40,20,.06);--lift:0 14px 30px -16px rgba(60,40,20,.3);--scrim:rgba(246,243,237,.78);--scrim2:rgba(31,30,29,.28);--err:#C0392B;--errs:rgba(192,57,43,.08);}
-  .jsp-box{width:100%;height:100%;height:100dvh;display:flex;flex-direction:column;background:var(--jbg);border:none;border-radius:0;box-shadow:none;overflow:hidden;position:relative;animation:jIn .25s cubic-bezier(.16,1,.3,1);color:var(--tx);}
-  @keyframes jIn{from{opacity:0;transform:scale(.97) translateY(12px)}to{opacity:1;transform:none}}
+  .jsp-ov{--jbg:#F7F5F0;--sf:#FFFFFF;--sf2:#F4F2EC;--ln:#E4E1D8;--ln2:#D6D2C6;--tx:#16161A;--tx2:#5E5E66;--tx3:#8A8A92;--ac:#C2410C;--acx:#E4572E;--acs:#FDEBE3;--acb:rgba(194,65,12,.32);--ok:#15803D;--oks:#E6F4EA;--sky:#0F766E;--skys:#E2F1EE;--shA:#EFECE4;--shB:#F9F7F2;--sh:0 24px 64px rgba(60,40,20,.16),0 2px 6px rgba(60,40,20,.06);--lift:0 14px 30px -16px rgba(60,40,20,.28);--scrim:rgba(22,22,26,.42);--scrim2:rgba(22,22,26,.42);--err:#B42318;--errs:#FDECEA;
+    position:fixed;inset:0;z-index:9999;background:var(--jbg);display:flex;color-scheme:light;
+    font-family:Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;}
+  .jsp-ov *,.jsp-ov *::before,.jsp-ov *::after{box-sizing:border-box;}
+  .jsp-ov button{font-family:inherit;}
+  .jsp-ov :focus-visible{outline:2px solid var(--ac);outline-offset:2px;}
+  .jsp-box{width:100%;height:100%;height:100dvh;display:flex;flex-direction:column;background:var(--jbg);overflow:hidden;position:relative;color:var(--tx);animation:jIn .25s cubic-bezier(.16,1,.3,1);}
+  .jsp-sr{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0;}
+  @keyframes jIn{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
   @keyframes jUp{from{transform:translateY(100%)}to{transform:none}}
   @keyframes jSpin{to{transform:rotate(360deg)}}
   @keyframes jRise{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
-  @keyframes jShimmer{0%{background-position:-200% 0}100%{background-position:200% 0}}
+  @keyframes jShimmer{0%{background-position:200% 0}100%{background-position:-200% 0}}
+  @keyframes jPulse{0%{transform:translate(-50%,-50%) scale(1);opacity:.55}100%{transform:translate(-50%,-50%) scale(3.4);opacity:0}}
+  @keyframes jBlink{50%{opacity:.35}}
 
-  .jsp-hd{flex-shrink:0;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:14px 20px;}
-  .jsp-hdl{display:flex;align-items:center;gap:10px;min-width:0;}
-  .jsp-ico{width:34px;height:34px;border-radius:10px;flex-shrink:0;background:var(--acs);color:var(--ac);display:flex;align-items:center;justify-content:center;}
-  .jsp-hdtit{font-family:var(--font-serif,Georgia,serif);font-size:19px;font-weight:600;color:var(--tx);letter-spacing:-.3px;margin:0;white-space:nowrap;}
-  .jsp-pill{padding:3px 9px;border-radius:100px;border:1px solid var(--ln2);font-size:10px;font-weight:650;color:var(--tx3);letter-spacing:.4px;white-space:nowrap;}
-  .jsp-xb{width:34px;height:34px;flex-shrink:0;border-radius:50%;border:none;background:var(--sf);color:var(--tx2);cursor:pointer;display:flex;align-items:center;justify-content:center;transition:background .15s,color .15s;}
-  .jsp-xb:hover{background:var(--sf2);color:var(--tx);}
+  /* ── Frame: top bar, scrolling page, bottom nav ── */
+  .jsp-top{flex-shrink:0;display:flex;align-items:center;gap:10px;padding:max(14px,env(safe-area-inset-top)) 20px 10px;}
+  .jsp-page{flex:1;min-height:0;overflow-y:auto;padding:6px 20px 28px;scrollbar-width:none;}
+  .jsp-page::-webkit-scrollbar{display:none;}
+  .jsp-col{width:100%;max-width:640px;margin:0 auto;}
+  .jsp-col.wide{max-width:980px;}
 
-  .jsp-srchbar{flex-shrink:0;padding:4px 20px 14px;}
-  .jsp-srchrow{display:flex;gap:8px;align-items:center;}
-  .jsp-srchinwrap{flex:1;position:relative;min-width:0;}
-  .jsp-srchinico{position:absolute;left:14px;top:50%;transform:translateY(-50%);color:var(--tx3);pointer-events:none;display:flex;}
-  .jsp-srchin{width:100%;height:48px;padding:0 14px 0 42px;background:var(--sf);border:1px solid var(--ln2);border-radius:14px;color:var(--tx);font-size:15px;font-family:inherit;outline:none;transition:border-color .2s,box-shadow .2s;box-sizing:border-box;text-overflow:ellipsis;}
-  .jsp-srchin::placeholder{color:var(--tx3);}
-  .jsp-srchin:focus{border-color:color-mix(in srgb,var(--tx) 32%,transparent);box-shadow:0 0 0 4px var(--shA);}
-  .jsp-srchbtn{width:48px;height:48px;border-radius:14px;border:none;background:var(--tx);color:var(--jbg);cursor:pointer;display:flex;align-items:center;justify-content:center;transition:opacity .2s,transform .12s;flex-shrink:0;}
-  .jsp-srchbtn:hover:not(:disabled){transform:translateY(-1px);}
-  .jsp-srchbtn:active{transform:scale(.96);} .jsp-srchbtn:disabled{opacity:.3;cursor:not-allowed;transform:none;}
-  .jsp-chips{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:10px;}
-  .jsp-near{display:flex;align-items:center;gap:6px;margin-top:10px;flex-wrap:wrap;}
-  .jsp-nearbtn{display:flex;align-items:center;gap:7px;height:34px;padding:0 13px 0 10px;border-radius:100px;border:1px solid var(--ln2);background:var(--sf);color:var(--tx);font-size:13px;font-weight:600;font-family:inherit;cursor:pointer;white-space:nowrap;max-width:240px;transition:all .15s;}
-  .jsp-nearbtn span{overflow:hidden;text-overflow:ellipsis;}
-  .jsp-nearbtn svg{color:var(--ac);}
-  .jsp-nearbtn:hover{background:var(--sf2);border-color:color-mix(in srgb,var(--tx) 22%,transparent);}
-  .jsp-nearbtn.on{background:var(--acs);border-color:var(--acb);color:var(--ac);}
-  .jsp-nearbtn:disabled{cursor:progress;opacity:.8;}
-  .jsp-nearbtn .jsp-spin{width:13px;height:13px;border-width:2px;border-color:var(--acb);border-top-color:var(--ac);}
-  .jsp-rads{display:flex;gap:4px;padding:3px;border-radius:100px;background:var(--sf);border:1px solid var(--ln);}
-  .jsp-rad{height:28px;padding:0 10px;border-radius:100px;border:none;background:none;color:var(--tx2);font-size:12px;font-weight:600;font-family:inherit;cursor:pointer;white-space:nowrap;transition:all .15s;}
-  .jsp-rad:hover{color:var(--tx);} .jsp-rad.on{background:var(--tx);color:var(--jbg);}
-  .jsp-nearmsg{margin:8px 0 0;font-size:12px;color:var(--err);line-height:1.5;}
-  .jsp-dist{display:inline-flex;align-items:center;gap:4px;font-size:12px;font-weight:700;color:var(--ac);white-space:nowrap;}
+  .jsp-brand{display:flex;align-items:center;gap:10px;min-width:0;flex:1;}
+  .jsp-mark{width:36px;height:36px;border-radius:11px;background:var(--tx);color:#fff;display:grid;place-items:center;flex-shrink:0;}
+  .jsp-brand h1{margin:0;font-size:17px;font-weight:700;letter-spacing:-.01em;white-space:nowrap;}
+  .jsp-round{width:44px;height:44px;border-radius:50%;flex-shrink:0;border:1px solid var(--ln);background:var(--sf);color:var(--tx);display:grid;place-items:center;cursor:pointer;transition:background .15s,border-color .15s;}
+  .jsp-round:hover{background:var(--sf2);border-color:var(--ln2);}
+  .jsp-round.dark{background:var(--tx);border-color:var(--tx);color:#fff;}
+  .jsp-round.dark:hover{background:#2A2A30;}
+  .jsp-round .jsp-dot{position:absolute;}
 
-  .jsp-radar{display:flex;align-items:center;gap:18px;padding:14px 18px;margin-bottom:14px;border-radius:18px;background:var(--sf);border:1px solid var(--ln);}
-  .jsp-radar svg{width:190px;height:190px;flex-shrink:0;display:block;}
-  .jsp-radar .rg-bg{fill:var(--acs);} .jsp-radar .rg-ring{fill:none;stroke:var(--acb);stroke-width:.8;stroke-dasharray:3 3;}
-  .jsp-radar .rg-lbl{fill:var(--tx3);font-size:8px;font-weight:600;}
-  .jsp-radar .rg-me{fill:var(--ac);stroke:var(--sf);stroke-width:3;} .jsp-radar .rg-pulse{fill:var(--ac);}
-  .jsp-radar .rg-dot{stroke:var(--sf);stroke-width:2;cursor:pointer;transition:r .15s;} .jsp-radar .rg-dot:hover{r:8;}
-  .jsp-radar .rg-sweep{fill:url(#jsp-sweep);}
-  .jsp-rinfo{min-width:0;}
-  .jsp-rtit{font-family:var(--font-serif,Georgia,serif);font-size:17px;font-weight:600;color:var(--tx);margin:0 0 4px;letter-spacing:-.2px;}
-  .jsp-rsub{font-size:13px;color:var(--tx2);margin:0 0 10px;line-height:1.5;}
-  .jsp-rnear{display:flex;flex-direction:column;gap:6px;}
-  .jsp-rnear button{display:flex;align-items:center;gap:8px;padding:0;border:none;background:none;font-family:inherit;cursor:pointer;text-align:left;color:var(--tx2);font-size:12.5px;min-width:0;}
-  .jsp-rnear button:hover{color:var(--tx);}
-  .jsp-rnear i{width:9px;height:9px;border-radius:50%;flex-shrink:0;}
-  .jsp-rnear em{font-style:normal;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
-  .jsp-rnear b{margin-left:auto;padding-left:8px;color:var(--ac);white-space:nowrap;}
-  .jsp-cta{margin-top:18px;display:inline-flex;align-items:center;gap:8px;height:40px;padding:0 18px;border-radius:100px;border:none;background:var(--tx);color:var(--jbg);font-size:13px;font-weight:650;font-family:inherit;cursor:pointer;transition:transform .15s,opacity .15s;}
-  .jsp-cta:hover{transform:translateY(-1px);} .jsp-cta:active{transform:scale(.97);}
-  .jsp-cta.alt{background:var(--sf);color:var(--tx);border:1px solid var(--ln2);} .jsp-cta.alt svg{color:var(--ac);}
-  .jsp-chlbl{font-size:11px;color:var(--tx3);font-weight:600;}
-  .jsp-chip{flex-shrink:0;padding:6px 12px;border-radius:100px;background:var(--sf);border:1px solid var(--ln);color:var(--tx2);font-size:12px;font-family:inherit;cursor:pointer;white-space:nowrap;transition:all .15s;}
-  .jsp-chip:hover{background:var(--sf2);border-color:var(--ln2);color:var(--tx);}
+  .jsp-nav{flex-shrink:0;display:flex;justify-content:space-around;gap:4px;padding:6px 12px max(8px,env(safe-area-inset-bottom));background:rgba(255,255,255,.92);backdrop-filter:blur(12px);border-top:1px solid var(--ln);}
+  .jsp-navb{position:relative;flex:1;max-width:140px;min-height:52px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;border:0;background:none;border-radius:14px;color:var(--tx2);font-size:12px;font-weight:600;cursor:pointer;transition:color .15s,background .15s;}
+  .jsp-navb:hover{background:var(--sf2);}
+  .jsp-navb.on{color:var(--ac);}
+  .jsp-navb .jsp-count{position:absolute;top:5px;left:calc(50% + 6px);min-width:18px;height:18px;padding:0 5px;border-radius:999px;background:var(--ac);color:#fff;font-size:10.5px;font-weight:700;display:grid;place-items:center;}
 
-  .jsp-tabs{flex-shrink:0;display:flex;align-items:center;gap:4px;padding:0 20px;border-bottom:1px solid var(--ln);}
-  .jsp-tab{padding:10px 12px 12px;font-size:14px;font-weight:600;color:var(--tx3);background:none;border:none;cursor:pointer;position:relative;transition:color .15s;font-family:inherit;display:flex;align-items:center;}
-  .jsp-tab:hover{color:var(--tx2);} .jsp-tab.on{color:var(--tx);}
-  .jsp-tab.on::after{content:'';position:absolute;bottom:-1px;left:10px;right:10px;height:2px;background:var(--tx);border-radius:2px;}
-  .jsp-tb{display:inline-flex;align-items:center;justify-content:center;min-width:18px;background:var(--sf2);color:var(--tx2);font-size:11px;font-weight:700;padding:1px 6px;border-radius:100px;margin-left:6px;}
-  .jsp-fbtn{display:none;margin-left:auto;align-items:center;gap:6px;padding:6px 12px;border-radius:100px;border:1px solid var(--ln);background:var(--sf);color:var(--tx2);font-size:12px;font-weight:600;font-family:inherit;cursor:pointer;}
-  .jsp-fbtn.on{border-color:var(--acb);color:var(--ac);background:var(--acs);}
-  .jsp-fdot{width:6px;height:6px;border-radius:50%;background:var(--ac);}
+  /* ── Home ── */
+  .jsp-hero{margin:14px 0 20px;}
+  .jsp-hero h2{margin:0 0 8px;font-family:Fraunces,"Source Serif 4",Georgia,serif;font-weight:600;font-size:34px;line-height:1.08;letter-spacing:-.02em;}
+  .jsp-hero p{margin:0;font-size:15px;line-height:1.5;color:var(--tx2);}
+  .jsp-card{background:var(--sf);border:1px solid var(--ln);border-radius:20px;}
+  .jsp-findc{padding:16px;}
+  .jsp-lbl{display:block;margin:2px 0 8px;font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--tx2);}
+  .jsp-field{position:relative;display:flex;align-items:center;}
+  .jsp-field svg{position:absolute;left:14px;color:var(--tx3);pointer-events:none;}
+  .jsp-input{width:100%;height:52px;padding:0 14px 0 44px;border-radius:14px;border:1px solid transparent;background:var(--sf2);color:var(--tx);font:inherit;font-size:16px;outline:none;transition:border-color .15s,background .15s;}
+  .jsp-input::placeholder{color:var(--tx3);}
+  .jsp-input:focus{border-color:var(--tx);background:#fff;}
+  .jsp-locrow{display:flex;align-items:center;gap:8px;min-height:44px;margin:8px 0 10px;font-size:14px;color:var(--tx);}
+  .jsp-locrow > svg{color:var(--ac);flex-shrink:0;}
+  .jsp-locrow span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+  .jsp-link{border:0;background:none;color:var(--ac);font-size:14px;font-weight:600;cursor:pointer;min-height:44px;padding:0 4px;display:inline-flex;align-items:center;gap:4px;}
+  .jsp-link:hover{text-decoration:underline;text-underline-offset:3px;}
+  .jsp-primary{width:100%;height:52px;border:0;border-radius:14px;background:var(--tx);color:#fff;font-size:16px;font-weight:600;display:flex;align-items:center;justify-content:center;gap:8px;cursor:pointer;transition:background .15s,transform .1s;}
+  .jsp-primary:hover{background:#2A2A30;} .jsp-primary:active{transform:scale(.99);}
+  .jsp-primary:disabled{opacity:.5;cursor:progress;}
+  .jsp-note{margin:10px 2px 0;font-size:13px;line-height:1.5;color:var(--err);}
 
-  .jsp-body{flex:1;display:flex;overflow:hidden;min-height:0;position:relative;}
-  .jsp-main{flex:1;min-width:0;min-height:0;overflow-y:auto;padding:18px 20px;scrollbar-width:none;-ms-overflow-style:none;}
-  .jsp-main::-webkit-scrollbar{display:none;}
-  .jsp-sb{flex-shrink:0;width:230px;border-left:1px solid var(--ln);background:var(--jbg);padding:18px 16px;overflow-y:auto;scrollbar-width:none;-ms-overflow-style:none;display:flex;flex-direction:column;gap:18px;}
-  .jsp-sb::-webkit-scrollbar{display:none;}
-  .jsp-sbhd{display:none;}
-  .jsp-scrim{display:none;}
-  .jsp-sbt{font-size:11px;font-weight:700;letter-spacing:.6px;text-transform:uppercase;color:var(--tx3);margin:0 0 8px;}
-  .jsp-sbinp,.jsp-sbsel{width:100%;height:40px;padding:0 12px;background:var(--sf);border:1px solid var(--ln);border-radius:10px;color:var(--tx);font-size:13px;outline:none;font-family:inherit;box-sizing:border-box;transition:border-color .15s;}
-  .jsp-sbinp:focus,.jsp-sbsel:focus{border-color:var(--acb);} .jsp-sbinp::placeholder{color:var(--tx3);}
-  .jsp-sbsel{cursor:pointer;} .jsp-sbsel option{background:var(--sf);color:var(--tx);}
-  .jsp-togrow{display:flex;align-items:center;justify-content:space-between;padding:6px 0;}
-  .jsp-toglbl{font-size:13px;color:var(--tx2);}
-  .jsp-tog{width:36px;height:20px;border-radius:100px;border:none;cursor:pointer;position:relative;transition:background .2s;flex-shrink:0;}
-  .jsp-tog.on{background:var(--ac);} .jsp-tog.off{background:color-mix(in srgb,var(--tx) 18%,transparent);}
-  .jsp-togk{position:absolute;top:2px;width:16px;height:16px;border-radius:50%;background:#fff;transition:left .2s;box-shadow:0 1px 3px rgba(0,0,0,.3);}
-  .jsp-tog.on .jsp-togk{left:18px;} .jsp-tog.off .jsp-togk{left:2px;}
-  .jsp-applyf{width:100%;height:42px;border-radius:12px;border:none;background:var(--tx);color:var(--jbg);font-size:13px;font-weight:700;cursor:pointer;font-family:inherit;transition:opacity .2s;}
-  .jsp-applyf:hover{opacity:.88;}
+  .jsp-tiles{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:14px 0 26px;}
+  .jsp-tile{position:relative;min-height:96px;padding:14px 8px 12px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:9px;border-radius:20px;border:1px solid var(--ln);background:var(--sf);color:var(--tx);font-size:13px;font-weight:600;line-height:1.25;text-align:center;cursor:pointer;transition:border-color .15s,transform .15s,box-shadow .15s;}
+  .jsp-tile:hover{border-color:var(--ln2);transform:translateY(-1px);box-shadow:var(--lift);}
+  .jsp-tile.on{border-color:var(--ac);box-shadow:0 0 0 1px var(--ac) inset;}
+  .jsp-tile:disabled{cursor:progress;}
+  .jsp-tico{width:40px;height:40px;border-radius:12px;background:var(--acs);color:var(--ac);display:grid;place-items:center;}
+  .jsp-tile .jsp-tick{position:absolute;top:8px;right:8px;width:18px;height:18px;border-radius:50%;background:var(--ac);color:#fff;display:grid;place-items:center;}
 
-  .jsp-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:12px;}
+  .jsp-sec{margin:0 0 26px;}
+  .jsp-sechd{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:0 0 12px;}
+  .jsp-sechd h3{margin:0;font-size:16px;font-weight:700;letter-spacing:-.01em;}
+  .jsp-chips{display:flex;flex-wrap:wrap;gap:8px;}
+  .jsp-chip{min-height:44px;padding:0 16px;border-radius:999px;border:1px solid var(--ln);background:var(--sf);color:var(--tx);font-size:14px;font-weight:500;cursor:pointer;transition:border-color .15s,background .15s;}
+  .jsp-chip:hover{border-color:var(--ln2);background:#FBFAF7;}
+  .jsp-cats{display:grid;grid-template-columns:1fr 1fr;gap:10px;}
+  .jsp-cat{height:64px;display:flex;align-items:center;gap:12px;padding:0 12px;border-radius:20px;border:1px solid var(--ln);background:var(--sf);color:var(--tx);font-size:14px;font-weight:600;text-align:left;cursor:pointer;transition:border-color .15s,transform .15s;animation:jRise .35s cubic-bezier(.22,1,.36,1) both;}
+  .jsp-cat:hover{border-color:var(--ln2);transform:translateY(-1px);}
+  .jsp-catico{width:40px;height:40px;border-radius:12px;background:var(--sf2);color:var(--tx);display:grid;place-items:center;flex-shrink:0;}
 
-  .jsp-card{background:var(--sf);border:1px solid var(--ln);border-radius:16px;padding:16px;cursor:pointer;display:flex;flex-direction:column;gap:12px;position:relative;overflow:hidden;transition:border-color .2s,background .2s,transform .15s,box-shadow .2s;}
-    .jsp-card:hover{border-color:var(--ln2);transform:translateY(-2px);box-shadow:var(--lift);}
-  .jsp-card:active{transform:translateY(0) scale(.99);}
-  .jsp-grid > .jsp-card{animation:jRise .35s cubic-bezier(.22,1,.36,1) both;}
-  .jsp-grid > .jsp-card:nth-child(2){animation-delay:.03s} .jsp-grid > .jsp-card:nth-child(3){animation-delay:.06s} .jsp-grid > .jsp-card:nth-child(4){animation-delay:.09s} .jsp-grid > .jsp-card:nth-child(n+5){animation-delay:.12s}
-  .jsp-ctop{display:flex;align-items:flex-start;gap:12px;}
-  .jsp-logo{border-radius:10px;background:#fff;border:1px solid var(--ln);display:flex;align-items:center;justify-content:center;overflow:hidden;flex-shrink:0;}
-  .jsp-logo img{width:78%;height:78%;object-fit:contain;}
-  .jsp-logofb{width:62%;height:62%;border-radius:22%;display:flex;align-items:center;justify-content:center;font-weight:800;}
-  .jsp-cinfo{flex:1;min-width:0;}
-  .jsp-ctit{font-size:15px;font-weight:700;color:var(--tx);margin:0 0 4px;line-height:1.3;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;}
-  .jsp-cco{font-size:12.5px;color:var(--tx2);margin:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
-  .jsp-sv{width:32px;height:32px;border-radius:9px;border:none;background:transparent;color:var(--tx3);cursor:pointer;display:flex;align-items:center;justify-content:center;transition:all .15s;flex-shrink:0;}
-  .jsp-sv:hover{background:var(--sf2);color:var(--tx);} .jsp-sv.on{background:var(--acs);color:var(--ac);}
-  .jsp-cmeta{display:flex;align-items:center;gap:6px;flex-wrap:wrap;}
-  .b-r,.b-t,.b-e{padding:3px 9px;border-radius:100px;font-size:11px;font-weight:600;white-space:nowrap;}
-  .b-r{background:var(--skys);color:var(--sky);}
-  .b-t{background:var(--sf2);color:var(--tx2);}
-  .b-e{background:var(--acs);color:var(--ac);}
-  .b-d,.b-x{padding:3px 9px;border-radius:100px;font-size:11px;font-weight:700;white-space:nowrap;}
-  .b-d{background:var(--oks);color:var(--ok);}
-  .b-x{background:var(--errs);color:var(--err);}
-  .jsp-opennote{display:flex;align-items:center;gap:7px;margin:0 0 12px;font-size:12.5px;font-weight:600;color:var(--tx2);}
-  .jsp-opennote em{font-style:normal;font-weight:500;color:var(--tx3);}
-  .jsp-opendot{width:7px;height:7px;border-radius:50%;background:var(--ok);box-shadow:0 0 0 3px var(--oks);}
-  .jsp-sbhint{margin:6px 0 0;font-size:11px;line-height:1.45;color:var(--tx3);}
-  .jsp-cfoot{display:flex;align-items:center;justify-content:space-between;gap:8px;padding-top:10px;border-top:1px solid var(--ln);}
-  .jsp-sal{font-size:13.5px;font-weight:700;color:var(--ok);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;} .jsp-age{font-size:12px;color:var(--tx3);white-space:nowrap;}
+  /* ── Searching ── */
+  .jsp-qpill{flex:1;min-width:0;min-height:44px;display:flex;align-items:center;gap:8px;padding:0 16px;border-radius:999px;background:var(--sf);border:1px solid var(--ln);font-size:14px;font-weight:500;}
+  .jsp-qpill svg{color:var(--ac);flex-shrink:0;}
+  .jsp-qpill span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+  .jsp-scan{padding:22px 18px 20px;text-align:center;}
+  .jsp-radar{position:relative;height:190px;margin:0 auto 10px;}
+  .jsp-radar i{position:absolute;left:50%;top:50%;width:64px;height:64px;border-radius:50%;border:2px solid var(--acx);transform:translate(-50%,-50%);animation:jPulse 2.4s cubic-bezier(.2,.6,.4,1) infinite;}
+  .jsp-radar i:nth-child(2){animation-delay:.8s;} .jsp-radar i:nth-child(3){animation-delay:1.6s;}
+  .jsp-radar b{position:absolute;left:50%;top:50%;width:56px;height:56px;margin:-28px 0 0 -28px;border-radius:50%;background:var(--tx);color:#fff;display:grid;place-items:center;box-shadow:0 0 0 6px #fff,0 8px 22px rgba(22,22,26,.25);}
+  .jsp-scan h2{margin:0 0 6px;font-family:Fraunces,"Source Serif 4",Georgia,serif;font-weight:600;font-size:24px;letter-spacing:-.015em;}
+  .jsp-scan > p{margin:0;font-size:14px;color:var(--tx2);}
+  .jsp-steps{list-style:none;margin:18px 0 0;padding:14px 0 0;border-top:1px solid var(--ln);display:flex;flex-direction:column;gap:12px;text-align:left;}
+  .jsp-steps li{display:flex;align-items:center;gap:12px;font-size:14px;color:var(--tx);}
+  .jsp-steps li.pending{color:var(--tx3);}
+  .jsp-stepi{width:24px;height:24px;border-radius:50%;display:grid;place-items:center;flex-shrink:0;}
+  .done .jsp-stepi{background:var(--oks);color:var(--ok);}
+  .active .jsp-stepi{background:var(--acs);color:var(--ac);}
+  .active .jsp-stepi::after{content:"";width:8px;height:8px;border-radius:50%;background:var(--acx);animation:jBlink 1s ease-in-out infinite;}
+  .active{font-weight:600;}
+  .pending .jsp-stepi{border:2px solid var(--ln2);}
+  .jsp-skels{display:flex;flex-direction:column;gap:12px;margin-top:14px;}
+  .jsp-skel{padding:16px;display:flex;flex-direction:column;gap:12px;}
+  .jsp-skelr{display:flex;gap:12px;align-items:center;}
+  .jsp-sb2{border-radius:8px;background:linear-gradient(90deg,var(--shA) 25%,var(--shB) 50%,var(--shA) 75%);background-size:200% 100%;animation:jShimmer 1.4s linear infinite;}
 
-  .jsp-skel{background:var(--sf);border:1px solid var(--ln);border-radius:16px;padding:16px;display:flex;gap:12px;}
-  .jsp-skelb{border-radius:6px;background:linear-gradient(90deg,var(--shA) 25%,var(--shB) 50%,var(--shA) 75%);background-size:200% 100%;animation:jShimmer 1.5s infinite;}
+  /* ── Results ── */
+  .jsp-sform{flex:1;min-width:0;}
+  .jsp-sform .jsp-input{height:44px;border-radius:999px;background:var(--sf);border-color:var(--ln);}
+  .jsp-sform .jsp-input:focus{border-color:var(--tx);}
+  .jsp-fchips{display:flex;gap:8px;overflow-x:auto;margin:0 -20px;padding:2px 20px 14px;scrollbar-width:none;flex-shrink:0;}
+  .jsp-fchips::-webkit-scrollbar{display:none;}
+  .jsp-fchip{flex-shrink:0;min-height:40px;padding:0 15px;display:inline-flex;align-items:center;gap:6px;border-radius:999px;border:1px solid var(--ln);background:var(--sf);color:var(--tx);font-size:13.5px;font-weight:550;cursor:pointer;white-space:nowrap;transition:background .15s,border-color .15s,color .15s;}
+  .jsp-fchip:hover{border-color:var(--ln2);}
+  .jsp-fchip.on{background:var(--tx);border-color:var(--tx);color:#fff;}
+  .jsp-fchip:disabled{cursor:progress;opacity:.7;}
+  .jsp-reshd2{display:flex;align-items:flex-end;justify-content:space-between;gap:12px;margin:4px 0 14px;}
+  .jsp-reshd2 h2{margin:0;font-family:Fraunces,"Source Serif 4",Georgia,serif;font-weight:600;font-size:24px;letter-spacing:-.015em;line-height:1.15;}
+  .jsp-reshd2 p{margin:4px 0 0;font-size:13px;color:var(--tx2);}
+  .jsp-sortw{position:relative;display:inline-flex;align-items:center;flex-shrink:0;}
+  .jsp-sortw select{appearance:none;-webkit-appearance:none;min-height:44px;padding:0 24px 0 6px;border:0;background:none;color:var(--tx);font:inherit;font-size:14px;font-weight:600;cursor:pointer;text-align:right;}
+  .jsp-sortw svg{position:absolute;right:2px;pointer-events:none;color:var(--tx2);}
+  .jsp-list{display:grid;grid-template-columns:1fr;gap:12px;}
+  @media(min-width:820px){ .jsp-list{grid-template-columns:1fr 1fr;} }
+  .jsp-job{padding:16px;display:flex;flex-direction:column;gap:12px;cursor:pointer;transition:border-color .15s,box-shadow .15s;animation:jRise .35s cubic-bezier(.22,1,.36,1) both;}
+  .jsp-job:hover{border-color:var(--ln2);box-shadow:var(--lift);}
+  .jsp-jtop{display:flex;align-items:flex-start;gap:12px;}
+  .jsp-letter{width:48px;height:48px;border-radius:14px;display:grid;place-items:center;flex-shrink:0;font-size:19px;font-weight:700;}
+  .jsp-jinfo{flex:1;min-width:0;}
+  .jsp-jt{margin:0 0 3px;font-size:16px;font-weight:700;line-height:1.3;letter-spacing:-.005em;overflow-wrap:anywhere;}
+  .jsp-jc{margin:0;font-size:13.5px;color:var(--tx2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+  .jsp-save{width:44px;height:44px;margin:-6px -6px 0 0;border-radius:12px;border:0;background:none;color:var(--tx2);display:grid;place-items:center;cursor:pointer;flex-shrink:0;transition:background .15s,color .15s;}
+  .jsp-save:hover{background:var(--sf2);color:var(--tx);}
+  .jsp-save.on{color:var(--ac);}
+  .jsp-tags{display:flex;flex-wrap:wrap;gap:6px;}
+  .jsp-tag{display:inline-flex;align-items:center;gap:4px;padding:5px 10px;border-radius:999px;font-size:12px;font-weight:600;white-space:nowrap;background:var(--sf2);color:var(--tx2);}
+  .jsp-tag.lvl{background:var(--acs);color:var(--ac);}
+  .jsp-tag.dist{background:none;padding-left:2px;color:var(--tx);}
+  .jsp-tag.dist svg{color:var(--ac);}
+  .jsp-tag.ok{background:var(--oks);color:var(--ok);}
+  .jsp-tag.bad{background:var(--errs);color:var(--err);}
+  .jsp-tag.remote{background:var(--skys);color:var(--sky);}
+  .jsp-jfoot{display:flex;align-items:center;justify-content:space-between;gap:12px;padding-top:12px;border-top:1px solid var(--ln);}
+  .jsp-pay{font-size:14.5px;font-weight:700;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+  .jsp-pay.none{font-weight:500;color:var(--tx3);}
+  .jsp-view{flex-shrink:0;min-height:44px;padding:0 18px;border:0;border-radius:999px;background:var(--tx);color:#fff;font-size:14px;font-weight:600;cursor:pointer;transition:background .15s;}
+  .jsp-view:hover{background:#2A2A30;}
+  .jsp-clearv{margin-top:10px;}
 
-  .jsp-empty{display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:260px;text-align:center;padding:32px 16px;}
-  .jsp-emico{width:60px;height:60px;border-radius:18px;background:var(--acs);color:var(--ac);display:flex;align-items:center;justify-content:center;margin:0 auto 16px;}
-  .jsp-emtit{font-family:var(--font-serif,Georgia,serif);font-size:21px;font-weight:600;letter-spacing:-.3px;color:var(--tx);margin:0 0 6px;} .jsp-emsub{font-size:13.5px;color:var(--tx2);margin:0;line-height:1.6;max-width:380px;}
-  .jsp-cats{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;margin:18px auto 0;max-width:520px;}
-  .jsp-cat{display:inline-flex;align-items:center;gap:7px;height:36px;padding:0 14px;border-radius:100px;border:1px solid var(--ln);background:var(--sf);color:var(--tx2);font-size:13px;font-weight:550;font-family:inherit;cursor:pointer;transition:background .15s,border-color .15s,color .15s,transform .15s;animation:jRise .4s cubic-bezier(.22,1,.36,1) both;}
-  .jsp-cat:hover{background:var(--sf2);border-color:var(--ln2);color:var(--tx);transform:translateY(-1px);} .jsp-cat:active{transform:scale(.97);}
-  .jsp-cat span{font-size:15px;line-height:1;}
+  .jsp-pghd{margin:6px 0 16px;font-family:Fraunces,"Source Serif 4",Georgia,serif;font-weight:600;font-size:24px;letter-spacing:-.015em;}
+  .jsp-hrow{width:100%;min-height:56px;display:flex;align-items:center;gap:12px;padding:0 16px;margin-bottom:8px;border-radius:16px;border:1px solid var(--ln);background:var(--sf);color:var(--tx);font-size:14.5px;text-align:left;cursor:pointer;}
+  .jsp-hrow:hover{border-color:var(--ln2);}
+  .jsp-hrow > span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+  .jsp-hrow svg{color:var(--tx3);flex-shrink:0;}
 
-  .jsp-hrow{display:flex;align-items:center;justify-content:space-between;padding:13px 14px;border-radius:12px;background:var(--sf);border:1px solid var(--ln);cursor:pointer;transition:background .15s;margin-bottom:8px;}
-  .jsp-hrow:hover{background:var(--sf2);}
-  .jsp-hrow svg{color:var(--tx3);} .jsp-hrow span{font-size:13px;color:var(--tx2);font-weight:500;}
+  /* ── Sheets: location, filters, resume ── */
+  .jsp-scrim{position:absolute;inset:0;z-index:40;background:var(--scrim);animation:jIn .15s ease;}
+  .jsp-sheet{position:absolute;left:0;right:0;bottom:0;z-index:41;max-height:86%;overflow-y:auto;margin:0 auto;width:100%;max-width:560px;padding:10px 20px max(20px,env(safe-area-inset-bottom));border-radius:24px 24px 0 0;background:var(--sf);box-shadow:var(--sh);display:flex;flex-direction:column;gap:18px;animation:jUp .25s cubic-bezier(.16,1,.3,1);}
+  .jsp-grip{width:40px;height:4px;border-radius:4px;background:var(--ln2);margin:0 auto 2px;flex-shrink:0;}
+  .jsp-shhd{display:flex;align-items:center;justify-content:space-between;gap:10px;}
+  .jsp-shhd h2{margin:0;font-size:18px;font-weight:700;}
+  .jsp-rads{display:flex;flex-wrap:wrap;gap:8px;}
+  .jsp-rad{min-height:44px;min-width:64px;padding:0 14px;border-radius:999px;border:1px solid var(--ln);background:var(--sf);color:var(--tx);font-size:14px;font-weight:600;cursor:pointer;}
+  .jsp-rad.on{background:var(--tx);border-color:var(--tx);color:#fff;}
+  .jsp-sec2 > p:first-child{margin:0 0 8px;}
+  .jsp-sbt{font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--tx2);margin:0 0 8px;}
+  .jsp-sbinp,.jsp-sbsel{width:100%;height:48px;padding:0 14px;background:var(--sf2);border:1px solid transparent;border-radius:14px;color:var(--tx);font-size:16px;outline:none;font-family:inherit;}
+  .jsp-sbinp:focus,.jsp-sbsel:focus{border-color:var(--tx);background:#fff;}
+  .jsp-sbsel{cursor:pointer;}
+  .jsp-togrow{display:flex;align-items:center;justify-content:space-between;min-height:44px;}
+  .jsp-toglbl{font-size:15px;color:var(--tx);}
+  .jsp-tog{width:44px;height:26px;border-radius:100px;border:none;cursor:pointer;position:relative;transition:background .2s;flex-shrink:0;}
+  .jsp-tog.on{background:var(--ac);} .jsp-tog.off{background:var(--ln2);}
+  .jsp-togk{position:absolute;top:3px;width:20px;height:20px;border-radius:50%;background:#fff;transition:left .2s;box-shadow:0 1px 3px rgba(0,0,0,.25);}
+  .jsp-tog.on .jsp-togk{left:21px;} .jsp-tog.off .jsp-togk{left:3px;}
+  .jsp-sbhint{margin:6px 0 0;font-size:12px;line-height:1.45;color:var(--tx3);}
 
+  /* ── Empty and error states ── */
+  .jsp-empty{display:flex;flex-direction:column;align-items:center;text-align:center;padding:36px 12px;}
+  .jsp-emico{width:56px;height:56px;border-radius:16px;background:var(--acs);color:var(--ac);display:grid;place-items:center;margin-bottom:14px;}
+  .jsp-emtit{font-family:Fraunces,"Source Serif 4",Georgia,serif;font-size:21px;font-weight:600;margin:0 0 6px;}
+  .jsp-emsub{font-size:14px;color:var(--tx2);margin:0 0 16px;line-height:1.55;max-width:380px;}
+  .jsp-cta{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;padding:0 18px;border-radius:14px;border:none;background:var(--tx);color:#fff;font-size:14px;font-weight:600;cursor:pointer;}
+  .jsp-cta:hover{background:#2A2A30;}
+  .jsp-cta.alt{background:var(--sf);color:var(--tx);border:1px solid var(--ln);} .jsp-cta.alt:hover{background:var(--sf2);}
+  .jsp-cta:disabled{opacity:.6;cursor:progress;}
+
+  /* ── Resume match ── */
+  .jsp-match{display:inline-flex;align-items:center;padding:5px 10px;border-radius:100px;font-size:12px;font-weight:700;white-space:nowrap;}
+  .jsp-match.high{background:var(--oks);color:var(--ok);}
+  .jsp-match.mid{background:var(--acs);color:var(--ac);}
+  .jsp-match.low{background:var(--sf2);color:var(--tx2);}
+  .jsp-reshd{margin:0;font-size:17px;font-weight:700;color:var(--tx);}
+  .jsp-resmeta{margin:3px 0 0;font-size:13px;color:var(--tx2);}
+  .jsp-ressum{margin:0;font-size:14px;line-height:1.55;color:var(--tx2);}
+  .jsp-resacts{display:flex;flex-wrap:wrap;align-items:center;gap:8px;}
+  .jsp-resrm{margin-left:auto;min-height:44px;border:none;background:none;color:var(--err);font-size:14px;font-weight:600;cursor:pointer;padding:0 8px;}
+  .jsp-resnote{margin:0;font-size:12px;line-height:1.45;color:var(--tx3);}
+  .jsp-reserr{margin:0;padding:10px 12px;border-radius:12px;background:var(--errs);color:var(--err);font-size:13.5px;line-height:1.45;}
+  .jsp-ml{font-size:11px;font-weight:700;color:var(--tx2);text-transform:uppercase;letter-spacing:.06em;margin-bottom:6px;}
+  .jsp-mt{display:flex;flex-wrap:wrap;gap:5px;margin-bottom:9px;}
+  .jsp-sk{padding:5px 10px;border-radius:999px;background:var(--sf2);color:var(--tx2);font-size:12.5px;font-weight:600;}
+  .m-y{padding:3px 8px;border-radius:999px;font-size:12px;font-weight:600;background:var(--oks);color:var(--ok);}
+  .m-n{padding:3px 8px;border-radius:999px;font-size:12px;font-weight:600;background:var(--errs);color:var(--err);}
   .jsp-spin{width:17px;height:17px;border:2px solid color-mix(in srgb,currentColor 25%,transparent);border-top-color:currentColor;border-radius:50%;animation:jSpin .7s linear infinite;}
 
-  .jsp-det{position:absolute;inset:0;z-index:30;border-radius:inherit;background:var(--jbg);display:flex;flex-direction:column;animation:jIn .22s cubic-bezier(.16,1,.3,1);overflow:hidden;}
-  .jsp-dhd{flex-shrink:0;display:flex;align-items:center;justify-content:space-between;padding:12px 20px;border-bottom:1px solid var(--ln);gap:10px;}
-  .jsp-backb{display:flex;align-items:center;gap:6px;background:none;border:none;color:var(--tx2);cursor:pointer;font-size:13px;font-weight:600;padding:0;transition:color .15s;font-family:inherit;white-space:nowrap;}
-  .jsp-backb:hover{color:var(--tx);}
+  /* ── Job details (kept, in the new palette) ── */
+  .b-r,.b-t,.b-e,.b-d,.b-x{display:inline-flex;align-items:center;gap:5px;padding:5px 11px;border-radius:100px;font-size:12px;font-weight:600;white-space:nowrap;}
+  .b-r{background:var(--skys);color:var(--sky);} .b-t{background:var(--sf2);color:var(--tx2);} .b-e{background:var(--acs);color:var(--ac);}
+  .b-d{background:var(--oks);color:var(--ok);} .b-x{background:var(--errs);color:var(--err);}
+  .jsp-logo,.jsp-dlogo{background:#fff;border:1px solid var(--ln);display:flex;align-items:center;justify-content:center;overflow:hidden;flex-shrink:0;}
+  .jsp-logo img{width:78%;height:78%;object-fit:contain;}
+  .jsp-logofb{width:62%;height:62%;border-radius:22%;display:flex;align-items:center;justify-content:center;font-weight:800;}
+  .jsp-det{position:absolute;inset:0;z-index:30;background:var(--jbg);display:flex;flex-direction:column;animation:jIn .22s cubic-bezier(.16,1,.3,1);overflow:hidden;}
+  .jsp-dhd{flex-shrink:0;display:flex;align-items:center;justify-content:space-between;padding:max(12px,env(safe-area-inset-top)) 20px 12px;border-bottom:1px solid var(--ln);gap:10px;background:var(--jbg);}
+  .jsp-backb{display:flex;align-items:center;gap:6px;min-height:44px;background:none;border:none;color:var(--tx);cursor:pointer;font-size:14px;font-weight:600;padding:0;white-space:nowrap;}
   .jsp-dacts{display:flex;gap:8px;align-items:center;}
-  .jsp-dactb{display:flex;align-items:center;gap:6px;height:38px;padding:0 12px;border-radius:10px;border:1px solid var(--ln);background:var(--sf);color:var(--tx2);font-size:13px;font-weight:600;cursor:pointer;transition:all .15s;font-family:inherit;}
-  .jsp-dactb:hover{border-color:var(--ln2);color:var(--tx);} .jsp-dactb.on{border-color:var(--acb);color:var(--ac);background:var(--acs);}
-  .jsp-applybig{display:flex;align-items:center;gap:6px;height:38px;padding:0 16px;border-radius:10px;border:none;background:var(--tx);color:var(--jbg);font-size:13px;font-weight:650;cursor:pointer;transition:opacity .15s;font-family:inherit;white-space:nowrap;}
-  .jsp-applybig:hover{opacity:.88;}
+  .jsp-dactb{display:flex;align-items:center;gap:6px;height:44px;padding:0 14px;border-radius:14px;border:1px solid var(--ln);background:var(--sf);color:var(--tx);font-size:14px;font-weight:600;cursor:pointer;}
+  .jsp-dactb.on{border-color:var(--acb);color:var(--ac);background:var(--acs);}
+  .jsp-applybig{display:flex;align-items:center;gap:6px;height:44px;padding:0 18px;border-radius:14px;border:none;background:var(--tx);color:#fff;font-size:14px;font-weight:600;cursor:pointer;white-space:nowrap;}
+  .jsp-applybig:hover{background:#2A2A30;}
+  .jsp-xb{width:44px;height:44px;flex-shrink:0;border-radius:50%;border:1px solid var(--ln);background:var(--sf);color:var(--tx);cursor:pointer;display:grid;place-items:center;}
   .jsp-dbody{flex:1;min-height:0;display:flex;overflow:hidden;}
-  .jsp-dmain{flex:1;min-width:0;min-height:0;overflow-y:auto;padding:24px 28px 40px;scrollbar-width:thin;scrollbar-color:var(--ln2) transparent;}
-  .jsp-dmain::-webkit-scrollbar{display:none;}
-  .jsp-dside{flex-shrink:0;width:300px;border-left:1px solid var(--ln);padding:22px 18px;overflow-y:auto;scrollbar-width:thin;scrollbar-color:var(--ln2) transparent;display:flex;flex-direction:column;gap:14px;}
+  .jsp-dmain{flex:1;min-width:0;min-height:0;overflow-y:auto;padding:24px 28px 40px;}
+  .jsp-dside{flex-shrink:0;width:320px;border-left:1px solid var(--ln);padding:22px 18px;overflow-y:auto;display:flex;flex-direction:column;gap:14px;}
   .jsp-dside > *{flex-shrink:0;}
-  .jsp-dside::-webkit-scrollbar{display:none;}
   .jsp-dco{display:flex;align-items:center;gap:14px;margin-bottom:16px;}
-  .jsp-dlogo{width:56px;height:56px;border-radius:14px;background:#fff;border:1px solid var(--ln);display:flex;align-items:center;justify-content:center;overflow:hidden;flex-shrink:0;}
+  .jsp-dlogo{width:56px;height:56px;border-radius:14px;}
   .jsp-dlogo img{width:72%;height:72%;object-fit:contain;}
-  .jsp-djt{font-family:var(--font-serif,Georgia,serif);font-size:23px;font-weight:600;color:var(--tx);margin:0 0 4px;letter-spacing:-.4px;line-height:1.25;}
-  .jsp-djco{font-size:13px;color:var(--tx2);margin:0;}
+  .jsp-djt{font-family:Fraunces,"Source Serif 4",Georgia,serif;font-size:24px;font-weight:600;color:var(--tx);margin:0 0 4px;letter-spacing:-.015em;line-height:1.2;}
+  .jsp-djco{font-size:14px;color:var(--tx2);margin:0;}
   .jsp-dbdgs{display:flex;flex-wrap:wrap;gap:7px;margin-bottom:20px;}
   .jsp-route{margin:0 0 22px;} .jsp-route .nearby-card{margin:0;max-width:none;}
-  .jsp-stit{font-size:14px;font-weight:700;color:var(--tx);margin:0 0 9px;}
-  .jsp-desc{font-size:14.5px;color:var(--tx2);line-height:1.75;margin:0;white-space:pre-line;max-width:72ch;}
+  .jsp-stit{font-size:15px;font-weight:700;color:var(--tx);margin:0 0 9px;}
+  .jsp-desc{font-size:15px;color:var(--tx2);line-height:1.7;margin:0;white-space:pre-line;max-width:72ch;}
   .jsp-hr{border:none;border-top:1px solid var(--ln);margin:18px 0;}
   .jsp-rlist{list-style:none;padding:0;margin:0;display:flex;flex-direction:column;gap:8px;}
-  .jsp-rit{display:flex;align-items:flex-start;gap:9px;font-size:13.5px;color:var(--tx2);line-height:1.55;}
+  .jsp-rit{display:flex;align-items:flex-start;gap:9px;font-size:14px;color:var(--tx2);line-height:1.55;}
   .jsp-rdot{width:6px;height:6px;border-radius:50%;background:var(--ac);flex-shrink:0;margin-top:7px;}
   .jsp-skg{display:flex;flex-wrap:wrap;gap:6px;}
-  .jsp-sk{padding:4px 10px;border-radius:8px;background:var(--sf);border:1px solid var(--ln);color:var(--tx2);font-size:12px;font-weight:600;}
-  .jsp-aic{border-radius:16px;padding:16px;background:linear-gradient(160deg,var(--acs),transparent 70%),var(--sf);border:1px solid var(--ln2);position:relative;overflow:hidden;}
-  .jsp-aihd{display:flex;align-items:center;gap:6px;margin-bottom:12px;}
-  .jsp-ailbl{font-size:11px;font-weight:700;color:var(--ac);text-transform:uppercase;letter-spacing:.6px;}
+  .jsp-aic{border-radius:20px;padding:16px;background:var(--sf);border:1px solid var(--ln);}
+  .jsp-aihd{display:flex;align-items:center;gap:6px;margin-bottom:12px;color:var(--ac);}
+  .jsp-ailbl{font-size:11px;font-weight:700;color:var(--ac);text-transform:uppercase;letter-spacing:.08em;}
   .jsp-rtrack{stroke:var(--sf2);}
   .jsp-rw{position:relative;width:70px;height:70px;margin:0 auto 12px;}
   .jsp-rn{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;}
-  .jsp-rbig{font-size:19px;font-weight:900;color:var(--tx);line-height:1;} .jsp-rpct{font-size:9px;color:var(--tx3);font-weight:600;}
-  .jsp-ml{font-size:10px;font-weight:700;color:var(--tx3);text-transform:uppercase;letter-spacing:.5px;margin-bottom:4px;}
-  .jsp-mt{display:flex;flex-wrap:wrap;gap:4px;margin-bottom:9px;}
-  .m-y{padding:2px 7px;border-radius:6px;font-size:11px;font-weight:600;background:var(--oks);color:var(--ok);}
-  .m-n{padding:2px 7px;border-radius:6px;font-size:11px;font-weight:600;background:var(--errs);color:var(--err);}
+  .jsp-rbig{font-size:19px;font-weight:800;color:var(--tx);line-height:1;} .jsp-rpct{font-size:9px;color:var(--tx3);font-weight:600;}
+  .jsp-rempty p{margin:2px 0 12px;font-size:13.5px;line-height:1.5;color:var(--tx2);}
+  .jsp-verdict{margin:0 0 10px;font-size:14px;font-weight:600;line-height:1.45;color:var(--tx);}
+  .jsp-fitload{display:flex;align-items:center;gap:8px;margin-top:10px;font-size:13px;color:var(--tx3);}
   .jsp-sugl{display:flex;flex-direction:column;gap:4px;}
-  .jsp-sugi{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--tx2);padding:6px 9px;background:var(--shA);border-radius:8px;}
-  .jsp-coc{border-radius:14px;padding:14px;background:var(--sf);border:1px solid var(--ln);}
-  .jsp-cor{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:7px 0;border-bottom:1px solid var(--ln);}
-  .jsp-cor:last-child{border-bottom:none;} .jsp-cok{font-size:12px;color:var(--tx3);} .jsp-cov{font-size:12px;font-weight:600;color:var(--tx2);text-align:right;overflow-wrap:anywhere;}
-  .jsp-catbadge{padding:2px 9px;border-radius:100px;font-size:10px;font-weight:700;background:var(--sf2);color:var(--tx2);}
+  .jsp-sugi{display:flex;align-items:center;gap:6px;font-size:13px;color:var(--tx2);padding:7px 10px;background:var(--sf2);border-radius:10px;}
+  .jsp-coc{border-radius:20px;padding:14px 16px;background:var(--sf);border:1px solid var(--ln);}
+  .jsp-cor{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid var(--ln);}
+  .jsp-cor:last-child{border-bottom:none;} .jsp-cok{font-size:13px;color:var(--tx2);} .jsp-cov{font-size:13px;font-weight:600;color:var(--tx);text-align:right;overflow-wrap:anywhere;}
+  .jsp-cov a{color:var(--ac);}
 
-  /* ── Mobile: full-screen sheet, one-line chips, filters as bottom sheet ── */
-  .jsp-match{display:inline-flex;align-items:center;padding:3px 8px;border-radius:100px;font-size:11px;font-weight:800;letter-spacing:.1px;white-space:nowrap;}
-  .jsp-match.high{background:var(--oks);color:var(--ok);}
-  .jsp-match.mid{background:var(--acs);color:var(--ac);}
-  .jsp-match.low{background:var(--shB);color:var(--tx3);}
-  .jsp-rempty p{margin:2px 0 12px;font-size:12.5px;line-height:1.5;color:var(--tx2);}
-  .jsp-verdict{margin:0 0 10px;font-size:13px;font-weight:600;line-height:1.45;color:var(--tx);}
-  .jsp-fitload{display:flex;align-items:center;gap:8px;margin-top:10px;font-size:12px;color:var(--tx3);}
-  .jsp-resw{position:relative;display:flex;}
-  .jsp-respop .jsp-cta,.jsp-rempty .jsp-cta{margin-top:0;height:34px;padding:0 14px;}
-  .jsp-resscrim{position:fixed;inset:0;z-index:40;}
-  .jsp-respop{position:absolute;top:calc(100% + 8px);left:0;z-index:41;width:min(380px,calc(100vw - 32px));max-height:min(70vh,520px);overflow-y:auto;padding:16px;border-radius:16px;background:var(--sf);border:1px solid var(--ln2);box-shadow:var(--lift),var(--sh);animation:jIn .18s cubic-bezier(.16,1,.3,1);}
-  .jsp-reshd{margin:0;font-size:15px;font-weight:700;color:var(--tx);}
-  .jsp-resmeta{margin:3px 0 10px;font-size:12px;color:var(--tx3);}
-  .jsp-ressum{margin:0 0 12px;font-size:12.5px;line-height:1.5;color:var(--tx2);}
-  .jsp-respop .jsp-mt{display:flex;flex-wrap:wrap;gap:5px;margin-bottom:14px;}
-  .jsp-resacts{display:flex;flex-wrap:wrap;align-items:center;gap:8px;}
-  .jsp-resrm{margin-left:auto;border:none;background:none;color:var(--err);font:inherit;font-size:12.5px;font-weight:600;cursor:pointer;padding:6px;}
-  .jsp-resnote{margin:12px 0 0;font-size:11px;line-height:1.45;color:var(--tx3);}
-  .jsp-reserr{margin:0 0 12px;padding:9px 11px;border-radius:10px;background:var(--errs);color:var(--err);font-size:12.5px;line-height:1.45;}
-  .jsp-reshint{display:block;width:100%;margin:0 0 12px;padding:10px 14px;border-radius:12px;border:1px dashed var(--acb);background:var(--acs);color:var(--tx2);font:inherit;font-size:12.5px;text-align:left;cursor:pointer;}
-  .jsp-reshint b{color:var(--ac);}
-  .jsp-sort{margin-left:auto;display:inline-flex;gap:2px;padding:2px;border-radius:100px;background:var(--shA);border:1px solid var(--ln);}
-  .jsp-sort button{border:none;background:none;color:var(--tx3);font:inherit;font-size:12px;font-weight:600;padding:4px 10px;border-radius:100px;cursor:pointer;}
-  .jsp-sort button.on{background:var(--sf);color:var(--tx);box-shadow:0 1px 3px rgba(0,0,0,.15);}
-  @media(max-width:760px){ .jsp-respop{position:fixed;left:16px;right:16px;top:auto;bottom:16px;width:auto;} }
-  @media(min-width:1200px){ .jsp-hd{padding:16px 32px;} .jsp-srchbar{padding:4px 32px 16px;} .jsp-tabs{padding:0 32px;} .jsp-main{padding:22px 32px;} }
+  @media(min-width:900px){ .jsp-top{padding-left:32px;padding-right:32px;} .jsp-page{padding-left:32px;padding-right:32px;} .jsp-fchips{margin:0 -32px;padding-left:32px;padding-right:32px;} }
   @media(max-width:760px){
-    .jsp-ov{padding:0;align-items:stretch;}
-    .jsp-box{max-width:none;height:100%;height:100dvh;border-radius:0;border:none;}
-    .jsp-hd{padding:12px 16px;}
-    .jsp-hdtit{font-size:16px;}
-    .jsp-srchbar{padding:2px 16px 12px;}
-    .jsp-chips{flex-wrap:nowrap;overflow-x:auto;margin:10px -16px 0;padding:0 16px;scrollbar-width:none;}
-    .jsp-chips::-webkit-scrollbar{display:none;}
-    .jsp-chlbl{display:none;}
-    .jsp-near{flex-wrap:nowrap;overflow-x:auto;margin:10px -16px 0;padding:0 16px;scrollbar-width:none;}
-    .jsp-near::-webkit-scrollbar{display:none;}
-    .jsp-nearbtn{flex-shrink:0;max-width:170px;} .jsp-rads{flex-shrink:0;}
-    .jsp-radar{flex-direction:column;align-items:stretch;gap:12px;padding:14px;}
-    .jsp-radar svg{width:100%;max-width:180px;height:auto;margin:0 auto;}
-    .jsp-tabs{padding:0 12px;}
-    .jsp-tab{padding:10px 10px 12px;}
-    .jsp-fbtn{display:flex;}
-    .jsp-main{padding:14px 16px 24px;}
-    .jsp-grid{grid-template-columns:1fr;gap:10px;}
-    .jsp-sb{position:absolute;left:0;right:0;bottom:0;z-index:15;width:auto;max-height:78%;border-left:none;border-top:1px solid var(--ln2);border-radius:20px 20px 0 0;padding:8px 20px calc(20px + env(safe-area-inset-bottom));box-shadow:0 -20px 50px var(--scrim2);display:none;animation:jUp .25s cubic-bezier(.16,1,.3,1);}
-    .jsp-sb.open{display:flex;}
-    .jsp-sbhd{display:flex;align-items:center;justify-content:space-between;padding:6px 0 0;}
-    .jsp-sbhd::before{content:'';position:absolute;top:8px;left:50%;width:36px;height:4px;margin-left:-18px;border-radius:4px;background:var(--ln2);}
-    .jsp-sbhd b{font-size:16px;color:var(--tx);padding-top:12px;}
-    .jsp-scrim{display:block;position:absolute;inset:0;z-index:14;background:var(--scrim2);}
-    .jsp-dhd{padding:10px 14px;}
+    .jsp-dhd{padding-left:14px;padding-right:14px;}
     .jsp-dbody{flex-direction:column;overflow-y:auto;}
     .jsp-dmain,.jsp-dside{overflow:visible;flex:none;}
     .jsp-dmain{padding:18px 16px 8px;}
     .jsp-dside{width:auto;border-left:none;padding:8px 16px 24px;}
-    .jsp-djt{font-size:19px;}
+    .jsp-djt{font-size:21px;}
   }
-  @media(prefers-reduced-motion:reduce){ .jsp-grid > .jsp-card,.jsp-cat{animation:none;} }
-  @media(max-width:400px){ .jsp-pill{display:none;} .jsp-dactb span{display:none;} }
+  @media(max-width:400px){ .jsp-hero h2{font-size:31px;} .jsp-dactb span{display:none;} .jsp-top{padding-left:16px;padding-right:16px;} .jsp-page{padding-left:16px;padding-right:16px;} .jsp-fchips{margin:0 -16px;padding-left:16px;padding-right:16px;} }
+  @media(prefers-reduced-motion:reduce){
+    .jsp-box,.jsp-job,.jsp-cat,.jsp-sheet,.jsp-scrim,.jsp-det{animation:none;}
+    .jsp-radar i{animation:none;opacity:.25;transform:translate(-50%,-50%) scale(calc(1 + var(--n,1)));}
+    .jsp-radar i:nth-child(1){--n:.6} .jsp-radar i:nth-child(2){--n:1.4} .jsp-radar i:nth-child(3){--n:2.2}
+    .jsp-sb2,.active .jsp-stepi::after{animation:none;}
+  }
 `;
 
 // ─── COMPONENT ────────────────────────────────────────────────────────────────
@@ -1044,118 +1066,132 @@ export default function JobSearchPanel({ onClose }) {
   };
 
 
+  // Screen-only state: quick filters on the results, the location sheet,
+  // and whether every category is shown.
+  const [view, setView] = useState({ fullTime: false, salary: false });
+  const [showLoc, setShowLoc] = useState(false);
+  const [allCats, setAllCats] = useState(false);
+
+  const sv = j => isSv(j);
+  const nearReady = near.on && near.status === "ready";
+  const nearPlace = n => ((n?.area || n?.place || "").split(",")[0] || "").trim();
+  const nearMsg = { denied: "Location access is blocked. Allow it in your browser's site settings to find jobs near you.", error: "Couldn't get your location. Check that location is on and try again.", unsupported: "This browser can't share your location." }[near.status];
+
+  // Home's search button: with nothing typed it searches around you
+  // ("Type a role, or just tap search").
+  const runSearch = () => {
+    if (!q.trim() && !nearReady && !internMode) { toggleNear(); return; }
+    search();
+  };
+  const toggleInternships = () => {
+    const nf = { ...filters, experience: filters.experience === "intern" ? "" : "intern" };
+    setFilters(nf);
+    setTab("search");
+    if (q.trim() || nearReady || nf.experience === "intern") search(q, nf);
+  };
+  const onResumeTile = () => (profile || resumeState.error ? setShowResume(v => !v) : pickResume());
+  // Location from the "Change" sheet: found or dropped without searching yet.
+  const useLocation = async () => { if (near.status !== "locating") await locate(); };
+  const dropLocation = () => setNear(n => ({ ...n, on: false }));
+
+  // Results: view-only filters and the sort, over the jobs the search returned.
+  const sortOptions = [
+    resultNear && ["nearest", "Nearest first"],
+    profile && ["match", "Best match"],
+    !resultNear && ["relevant", "Most relevant"],
+    ["recent", "Newest"],
+  ].filter(Boolean);
+  const sortKey = sortOptions.some(([k]) => k === sortBy) ? sortBy : sortOptions[0][0];
+  const sorted = sortKey === "match" ? sortByMatch(jobs, profile)
+    : sortKey === "recent" ? [...jobs].sort((a, b) => (Date.parse(b.postedAt || "") || 0) - (Date.parse(a.postedAt || "") || 0))
+    : jobs;
+  const shown = sorted.filter(j => (!view.fullTime || /full/i.test(j.type || "")) && (!view.salary || j.salary));
+  const filtersOn = Boolean(filters.location || filters.remote || filters.hybrid || filters.onsite || filters.experience || filters.posted !== "month");
+  const EXP_LABEL = { "": "Experience", intern: "Internship", entry: "Entry level", mid: "Mid-level", senior: "Senior" };
+
+  const screen = tab !== "search" ? tab : (loading && searched) ? "searching" : searched ? "results" : "home";
+
   const MatchBadge = ({ job }) => {
     const m = profile && matchJob(profile, job);
     if (!m) return null;
     return <span className={`jsp-match ${m.tone}`} title={m.matched.length ? `Your skills here: ${m.matched.join(", ")}` : "Few of your skills are mentioned"}>{m.score}% match</span>;
   };
 
-  const Card = ({ job }) => (
-    <div className="jsp-card" onClick={() => setDetail(job)}>
-      <div className="jsp-ctop">
-        <CompanyLogo job={job} />
-        <div className="jsp-cinfo">
-          <p className="jsp-ctit">{job.title}</p>
-          <p className="jsp-cco">{job.company} · {job.location}</p>
-        </div>
-        <button className={`jsp-sv ${isSv(job) ? "on" : ""}`} onClick={e => togSv(job, e)}>
-          <svg width="13" height="13" viewBox="0 0 24 24" fill={isSv(job) ? "currentColor" : "none"} stroke="currentColor" strokeWidth="2"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" /></svg>
-        </button>
-      </div>
-      <div className="jsp-cmeta">
-        <MatchBadge job={job} />
-        {closedReason(job) ? <span className="b-x">Closed</span> : deadlineLabel(job) && <span className="b-d">{deadlineLabel(job)}</span>}
-        {job.remote && <span className="b-r">Remote</span>}
-        <span className="b-t">{job.type}</span>
-        {job.experienceLevel !== job.type && <span className="b-e">{job.experienceLevel}</span>}
-      </div>
-      <div className="jsp-cfoot">
-        <span className="jsp-sal">{job.salary ? formatSalary(job.salary.min, job.salary.max, job.salary.currency) + payPeriodSuffix(job.salary.period) : missingPayLabel(job)}</span>
-        {job.distance != null
-          ? <span className="jsp-dist"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z" /><circle cx="12" cy="10" r="3" /></svg>{fmtKm(job.distance)}</span>
-          : <span className="jsp-age">{timeAgo(job.postedAt)}</span>}
-      </div>
-    </div>
-  );
-
-  const Skels = () => (
-    <div className="jsp-grid">
-      {[1, 2, 3, 4].map(i => (
-        <div key={i} className="jsp-skel">
-          <div className="jsp-skelb" style={{ width: 42, height: 42, borderRadius: 10, flexShrink: 0 }} />
-          <div style={{ flex: 1, display: "flex", flexDirection: "column", gap: 8 }}>
-            <div className="jsp-skelb" style={{ height: 13, width: "55%", borderRadius: 5 }} />
-            <div className="jsp-skelb" style={{ height: 11, width: "38%", borderRadius: 5 }} />
-            <div style={{ display: "flex", gap: 6 }}><div className="jsp-skelb" style={{ height: 17, width: 52, borderRadius: 100 }} /><div className="jsp-skelb" style={{ height: 17, width: 66, borderRadius: 100 }} /></div>
-          </div>
-        </div>
-      ))}
-    </div>
-  );
-
-  const Radar = ({ list, nr, scanning }) => {
-    const C = 110, R = 96;
-    const pts = list.filter(j => j.distance != null).slice(0, 40);
-    const unknown = list.length - pts.length;
-    const place = nr.area || nr.place || "your location";
+  const Card = ({ job }) => {
+    const color = companyColor(job);
+    const intern = job.experienceLevel === "Internship" || job.type === "Internship";
+    const pay = job.salary ? formatSalary(job.salary.min, job.salary.max, job.salary.currency) + payPeriodSuffix(job.salary.period) : null;
+    const closed = closedReason(job);
+    const due = !closed && deadlineLabel(job);
+    const on = sv(job);
     return (
-      <div className="jsp-radar">
-        <svg viewBox="0 0 220 220" role="img" aria-label={`${noun.Many} within ${nr.radius} km`}>
-          <defs>
-            <radialGradient id="jsp-sweep" cx="0" cy="1" r="1"><stop offset="0%" style={{ stopColor: "var(--ac)", stopOpacity: .05 }} /><stop offset="100%" style={{ stopColor: "var(--ac)", stopOpacity: .35 }} /></radialGradient>
-          </defs>
-          <circle className="rg-bg" cx={C} cy={C} r={R} />
-          {[1 / 3, 2 / 3, 1].map(f => <circle key={f} className="rg-ring" cx={C} cy={C} r={R * f} />)}
-          {[1 / 3, 2 / 3].map(f => <text key={f} className="rg-lbl" x={C + 3} y={C - R * f + 9}>{fmtKm(nr.radius * f)}</text>)}
-          <text className="rg-lbl" x={C + 3} y={C - R + 9}>{nr.radius} km</text>
-          {scanning && (
-            <path className="rg-sweep" d={`M${C} ${C} L${C} ${C - R} A${R} ${R} 0 0 1 ${C + R * Math.sin(Math.PI / 3)} ${C - R * Math.cos(Math.PI / 3)} Z`}>
-              <animateTransform attributeName="transform" type="rotate" from={`0 ${C} ${C}`} to={`360 ${C} ${C}`} dur="2.2s" repeatCount="indefinite" />
-            </path>
-          )}
-          {pts.map(j => {
-            const d = Math.max(.06, j.distance / nr.radius) * R;
-            const a = toRad(j.bearing);
-            return (
-              <circle key={j.id} className="rg-dot" cx={C + Math.sin(a) * d} cy={C - Math.cos(a) * d} r="6" style={{ fill: companyColor(j) }} onClick={() => setDetail(j)}>
-                <title>{`${j.title} · ${j.company} · ${fmtKm(j.distance)}`}</title>
-              </circle>
-            );
-          })}
-          <circle className="rg-pulse" cx={C} cy={C} r="7" opacity=".4">
-            <animate attributeName="r" values="7;26" dur="1.8s" repeatCount="indefinite" />
-            <animate attributeName="opacity" values=".45;0" dur="1.8s" repeatCount="indefinite" />
-          </circle>
-          <circle className="rg-me" cx={C} cy={C} r="7" />
-        </svg>
-        <div className="jsp-rinfo">
-          {scanning ? <>
-            <p className="jsp-rtit">Looking for {noun.many} nearby…</p>
-            <p className="jsp-rsub">Searching within {nr.radius} km of {place}</p>
-          </> : <>
-            <p className="jsp-rtit">{list.length} {list.length === 1 ? noun.one : noun.many} within {nr.radius} km</p>
-            <p className="jsp-rsub">Around {place}{unknown > 0 ? ` · ${unknown} without an exact pin` : ""}</p>
-            {pts.length > 0 && <div className="jsp-rnear">
-              {pts.slice(0, 3).map(j => (
-                <button key={j.id} type="button" onClick={() => setDetail(j)}><i style={{ background: companyColor(j) }} /><em>{j.title} · {j.company}</em><b>{fmtKm(j.distance)}</b></button>
-              ))}
-            </div>}
-          </>}
+      <article className="jsp-card jsp-job" onClick={() => setDetail(job)}>
+        <div className="jsp-jtop">
+          <div className="jsp-letter" style={{ background: `${color}1F`, color }} aria-hidden="true">{((job.company || job.title || "").trim()[0] || "?").toUpperCase()}</div>
+          <div className="jsp-jinfo">
+            <h3 className="jsp-jt">{job.title}</h3>
+            <p className="jsp-jc">{[job.company, job.location].filter(Boolean).join(" · ")}</p>
+          </div>
+          <button type="button" className={`jsp-save${on ? " on" : ""}`} onClick={e => togSv(job, e)} aria-pressed={on} aria-label={on ? `Remove ${job.title} from saved` : `Save ${job.title}`}>
+            <Bookmark size={20} strokeWidth={2} fill={on ? "currentColor" : "none"} />
+          </button>
         </div>
-      </div>
+        <div className="jsp-tags">
+          {job.type && <span className="jsp-tag">{job.type}</span>}
+          {job.experienceLevel && job.experienceLevel !== job.type && <span className="jsp-tag lvl">{job.experienceLevel}</span>}
+          {job.distance != null
+            ? <span className="jsp-tag dist"><MapPin size={13} strokeWidth={2} />{fmtKm(job.distance)}</span>
+            : job.remote ? <span className="jsp-tag remote">Remote</span>
+            : job.postedAt ? <span className="jsp-tag dist"><Clock size={13} strokeWidth={2} />{timeAgo(job.postedAt)}</span> : null}
+          <MatchBadge job={job} />
+          {closed ? <span className="jsp-tag bad">Closed</span> : due && <span className="jsp-tag ok">{due}</span>}
+        </div>
+        <div className="jsp-jfoot">
+          <span className={`jsp-pay${pay ? "" : " none"}`}>{pay || (intern ? "Stipend not shown" : "Salary not shown")}</span>
+          <button type="button" className="jsp-view" onClick={e => { e.stopPropagation(); setDetail(job); }} aria-label={`View job: ${job.title}`}>View job</button>
+        </div>
+      </article>
     );
   };
 
-  const Empty = ({ title, sub, action, cats }) => (
+  const SkelCard = () => (
+    <div className="jsp-card jsp-skel" aria-hidden="true">
+      <div className="jsp-skelr">
+        <div className="jsp-sb2" style={{ width: 48, height: 48, borderRadius: 14, flexShrink: 0 }} />
+        <div style={{ flex: 1, display: "flex", flexDirection: "column", gap: 8 }}>
+          <div className="jsp-sb2" style={{ height: 14, width: "62%" }} />
+          <div className="jsp-sb2" style={{ height: 12, width: "40%" }} />
+        </div>
+      </div>
+      <div style={{ display: "flex", gap: 6 }}>
+        <div className="jsp-sb2" style={{ height: 24, width: 72, borderRadius: 999 }} />
+        <div className="jsp-sb2" style={{ height: 24, width: 84, borderRadius: 999 }} />
+      </div>
+      <div className="jsp-sb2" style={{ height: 1, width: "100%" }} />
+      <div className="jsp-skelr" style={{ justifyContent: "space-between" }}>
+        <div className="jsp-sb2" style={{ height: 14, width: 110 }} />
+        <div className="jsp-sb2" style={{ height: 44, width: 96, borderRadius: 999 }} />
+      </div>
+    </div>
+  );
+
+  const Empty = ({ title, sub, action }) => (
     <div className="jsp-empty">
-      <div className="jsp-emico"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5"><circle cx="11" cy="11" r="8" /><line x1="21" y1="21" x2="16.65" y2="16.65" /></svg></div>
-      <p className="jsp-emtit">{title}</p>
+      <div className="jsp-emico"><Search size={24} strokeWidth={2} /></div>
+      <h2 className="jsp-emtit">{title}</h2>
       <p className="jsp-emsub">{sub}</p>
-      {cats && <div className="jsp-cats">{cats.map(([icon, label, query], i) => (
-        <button key={label} type="button" className="jsp-cat" style={{ animationDelay: `${i * 0.025}s` }} onClick={() => { setQ(query); search(query); }}><span aria-hidden="true">{icon}</span>{label}</button>
-      ))}</div>}
       {action}
     </div>
+  );
+
+  const BrandBar = () => (
+    <header className="jsp-top">
+      <div className="jsp-brand">
+        <span className="jsp-mark" aria-hidden="true"><Briefcase size={18} strokeWidth={2} /></span>
+        <h1>AI Job Search</h1>
+      </div>
+      <button type="button" className="jsp-round" onClick={onClose} aria-label="Close job search"><X size={20} strokeWidth={2} /></button>
+    </header>
   );
 
   const Detail = ({ job }) => {
@@ -1206,14 +1242,14 @@ export default function JobSearchPanel({ onClose }) {
               <div><p className="jsp-djt">{job.title}</p><p className="jsp-djco">{job.company} · {job.location}</p></div>
             </div>
             <div className="jsp-dbdgs">
-              {job.remote && <span className="b-r" style={{ fontSize: 12, padding: "4px 11px" }}>🌐 Remote</span>}
-              <span className="b-t" style={{ fontSize: 12, padding: "4px 11px" }}>💼 {job.type}</span>
-              {job.experienceLevel !== job.type && <span className="b-e" style={{ fontSize: 12, padding: "4px 11px" }}>⭐ {job.experienceLevel}</span>}
+              {job.remote && <span className="b-r" style={{ fontSize: 12, padding: "4px 11px" }}>Remote</span>}
+              <span className="b-t" style={{ fontSize: 12, padding: "4px 11px" }}>{job.type}</span>
+              {job.experienceLevel !== job.type && <span className="b-e" style={{ fontSize: 12, padding: "4px 11px" }}>{job.experienceLevel}</span>}
               {closedReason(job)
                 ? <span className="b-x" style={{ fontSize: 12, padding: "4px 11px" }}>This listing has closed</span>
-                : <span className="b-d" style={{ fontSize: 12, padding: "4px 11px" }}>✅ {deadlineLabel(job) || "Accepting applications"}</span>}
+                : <span className="b-d" style={{ fontSize: 12, padding: "4px 11px" }}>{deadlineLabel(job) || "Accepting applications"}</span>}
               {job.postedAt && <span className="b-t" style={{ fontSize: 12, padding: "4px 11px" }}>Posted {timeAgo(job.postedAt)}</span>}
-              {job.salary && <span style={{ padding: "4px 11px", borderRadius: 100, fontSize: 12, fontWeight: 700, background: "var(--oks)", color: "var(--ok)" }}>💰 {job.experienceLevel === "Internship" ? "Stipend " : ""}{formatSalary(job.salary.min, job.salary.max, job.salary.currency)}{payPeriodSuffix(job.salary.period)}</span>}
+              {job.salary && <span style={{ padding: "4px 11px", borderRadius: 100, fontSize: 12, fontWeight: 700, background: "var(--oks)", color: "var(--ok)" }}>{job.experienceLevel === "Internship" ? "Stipend " : ""}{formatSalary(job.salary.min, job.salary.max, job.salary.currency)}{payPeriodSuffix(job.salary.period)}</span>}
             </div>
             {route && <div className="jsp-route"><NearbyMapCard data={route} /></div>}
             {job.description && (
@@ -1285,194 +1321,307 @@ export default function JobSearchPanel({ onClose }) {
     );
   };
 
-
-  const NEAR_CHIPS = ["Delivery Partner","Driver","Sales Executive","Receptionist","Software Engineer","Nurse","Teacher","Electrician"];
-  const nearReady = near.on && near.status === "ready";
-  const pinIcon = <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z" /><circle cx="12" cy="10" r="3" /></svg>;
-  const nearMsg = { denied: "Location access is blocked. Allow it in your browser's site settings to find jobs near you.", error: "Couldn't get your location. Check that location is on and try again.", unsupported: "This browser can't share your location." }[near.status];
-
-  const INTERN_CHIPS = ["Software Development Internship","Data Science Internship Bangalore","Marketing Internship Remote","UI/UX Design Internship","Finance Internship Mumbai","HR Internship","Content Writing Internship","Mechanical Engineering Internship"];
-  const INTERN_NEAR_CHIPS = ["Software","Marketing","Design","Finance","Sales","HR","Content Writing","Data Analyst"];
-  const SAMPLE_CHIPS = ["Software Engineer Bangalore","Delivery Boy Hyderabad","Doctor Mumbai","Data Scientist Remote","Civil Engineer Chennai","Bank PO Delhi","UI Designer Pune","Sales Executive India"];
+  const POPULAR = ["Software Engineer", "Delivery Partner", "Driver", "Sales Executive", "Receptionist", "Data Analyst"];
+  const INTERN_POPULAR = ["Software", "Marketing", "Design", "Finance", "Data Analyst", "Content Writing"];
+  const navItems = [["search", "Search", Search], ["saved", "Saved", Bookmark], ["history", "History", Clock]];
+  const backHome = () => { setSearched(false); setShowFilters(false); };
+  const searchingLabel = [q.trim() || (internMode ? "Internships" : "All jobs"), resultNear && nearPlace(resultNear), resultNear && `${resultNear.radius} km`].filter(Boolean).join(" · ");
 
   return (
     <>
       <style>{S}</style>
-      <div className="jsp-ov" onClick={e => e.target === e.currentTarget && onClose()}>
-        <div className="jsp-box">
-          <div className="jsp-hd">
-            <div className="jsp-hdl">
-              <div className="jsp-ico"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round"><rect x="2" y="7" width="20" height="14" rx="2" /><path d="M16 7V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v2" /></svg></div>
-              <h2 className="jsp-hdtit">AI Job Search</h2>
-              <span className="jsp-pill">{internMode ? "INTERNSHIPS" : "300+ JOB TYPES"}</span>
-            </div>
-            <button className="jsp-xb" onClick={onClose}><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg></button>
-          </div>
+      <div className="jsp-ov">
+        <div className="jsp-box" role="dialog" aria-modal="true" aria-label="AI Job Search">
 
-          <div className="jsp-srchbar">
-            <div className="jsp-srchrow">
-              <div className="jsp-srchinwrap">
-                <div className="jsp-srchinico"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="11" cy="11" r="8" /><line x1="21" y1="21" x2="16.65" y2="16.65" /></svg></div>
-                <input className="jsp-srchin" value={q} onChange={e => setQ(e.target.value)} onKeyDown={e => { if (e.key === "Enter") search(); }}
-                  placeholder={internMode
-                    ? (nearReady ? "What kind of internship? (optional)" : 'Search internships — e.g. "Python Bangalore", "Marketing remote", "Finance Mumbai"')
-                    : (nearReady ? "What kind of job? (optional)" : 'Search any job — e.g. "Delivery boy Bangalore", "Doctor Mumbai", "Python Developer remote"')} autoFocus />
-              </div>
-              <button className="jsp-srchbtn" onClick={() => search()} disabled={(!q.trim() && !nearReady && !internMode) || loading}>
-                {loading ? <div className="jsp-spin" /> : <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>}
-              </button>
-            </div>
-            <div className="jsp-near">
-              <button type="button" className={`jsp-nearbtn ${near.on ? "on" : ""}`} onClick={toggleNear} disabled={near.status === "locating"} aria-pressed={near.on}>
-                {near.status === "locating" ? <div className="jsp-spin" /> : pinIcon}
-                <span>{near.status === "locating" ? "Finding you…" : nearReady ? ((near.area || near.place).split(",")[0] || "Near me") : `${noun.Many} near me`}</span>
-              </button>
-              <button type="button" className={`jsp-nearbtn ${filters.experience === "intern" ? "on" : ""}`} aria-pressed={filters.experience === "intern"}
-                onClick={() => { const nf = { ...filters, experience: filters.experience === "intern" ? "" : "intern" }; setFilters(nf); setTab("search"); if (q.trim() || nearReady || nf.experience === "intern") search(q, nf); }}>
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M22 10 12 5 2 10l10 5 10-5z" /><path d="M6 12v5c3 2 9 2 12 0v-5" /></svg>
-                <span>Internships</span>
-              </button>
-              <div className="jsp-resw">
-                <button type="button" className={`jsp-nearbtn ${profile ? "on" : ""}`} aria-expanded={showResume}
-                  onClick={() => (profile || resumeState.error ? setShowResume(v => !v) : pickResume())} disabled={resumeState.busy}>
-                  {resumeState.busy ? <div className="jsp-spin" /> : <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><polyline points="14 2 14 8 20 8" />{profile ? <polyline points="9 15 11 17 15 13" /> : <><line x1="12" y1="18" x2="12" y2="12" /><line x1="9" y1="15" x2="15" y2="15" /></>}</svg>}
-                  <span>{resumeState.busy ? "Reading resume…" : profile ? "Resume match on" : "Match my resume"}</span>
-                </button>
-                <input ref={resumeInput} type="file" hidden accept=".pdf,.docx,.txt,.md,.rtf,application/pdf" onChange={e => { onResumeFile(e.target.files?.[0]); e.target.value = ""; }} />
-                {showResume && (
-                  <>
-                    <div className="jsp-resscrim" onClick={() => setShowResume(false)} />
-                    <div className="jsp-respop" role="dialog" aria-label="Your resume">
-                      {resumeState.error && <p className="jsp-reserr">{resumeState.error}</p>}
-                      {profile ? (<>
-                        <p className="jsp-reshd">{profile.headline || profile.titles?.[0] || "Your resume"}</p>
-                        <p className="jsp-resmeta">{[profile.years != null && `${profile.years} yr${profile.years === 1 ? "" : "s"} experience`, profile.education, profile.fileName].filter(Boolean).join(" · ")}</p>
-                        {profile.summary && <p className="jsp-ressum">{profile.summary}</p>}
-                        <div className="jsp-ml">Skills we match on ({profile.skills.length})</div>
-                        <div className="jsp-mt">{profile.skills.map(s => <span key={s} className="jsp-sk">{s}</span>)}</div>
-                        <div className="jsp-resacts">
-                          {resumeQuery(profile) && <button type="button" className="jsp-cta" onClick={() => { const rq = resumeQuery(profile); setShowResume(false); setQ(rq); setTab("search"); search(rq); }}>Find jobs for me</button>}
-                          <button type="button" className="jsp-cta alt" onClick={pickResume}>Replace</button>
-                          <button type="button" className="jsp-resrm" onClick={removeResume}>Remove</button>
-                        </div>
-                        <p className="jsp-resnote">Your resume is read once to find your skills. Only that summary is kept, on this device.</p>
-                      </>) : (
-                        <div className="jsp-resacts"><button type="button" className="jsp-cta" onClick={pickResume}>Try another file</button></div>
-                      )}
-                    </div>
-                  </>
-                )}
-              </div>
-              {nearReady && (
-                <div className="jsp-rads" role="group" aria-label="Search radius">
-                  {RADIUS_OPTIONS.map(km => <button key={km} type="button" className={`jsp-rad ${near.radius === km ? "on" : ""}`} onClick={() => setRadius(km)}>{km} km</button>)}
+          {/* ── HOME ── */}
+          {screen === "home" && <>
+            <BrandBar />
+            <main className="jsp-page">
+              <div className="jsp-col">
+                <div className="jsp-hero">
+                  <h2>{internMode ? "Find an internship that fits your day" : "Find work that fits your day"}</h2>
+                  <p>{internMode ? "Open internships near you, remote or hybrid. Type a field, or just tap search." : "Search 300+ job types near you. Type a role, or just tap search."}</p>
                 </div>
-              )}
-            </div>
-            {nearMsg && <p className="jsp-nearmsg">{nearMsg}</p>}
-            <div className="jsp-chips">
-              <span className="jsp-chlbl">Try:</span>
-              {(internMode ? (nearReady ? INTERN_NEAR_CHIPS : INTERN_CHIPS) : (nearReady ? NEAR_CHIPS : SAMPLE_CHIPS)).map(s => <button key={s} type="button" className="jsp-chip" onClick={() => { setQ(s); search(s); }}>{s}</button>)}
-            </div>
-          </div>
 
-          <div className="jsp-tabs">
-            <button className={`jsp-tab ${tab === "search" ? "on" : ""}`} onClick={() => setTab("search")}>Search{searched && <span className="jsp-tb">{jobs.length}</span>}</button>
-            <button className={`jsp-tab ${tab === "saved" ? "on" : ""}`} onClick={() => setTab("saved")}>Saved{saved.length > 0 && <span className="jsp-tb">{saved.length}</span>}</button>
-            <button className={`jsp-tab ${tab === "history" ? "on" : ""}`} onClick={() => setTab("history")}>History</button>
-            {tab === "search" && searched && !loading && !noMatch && (
-              <button type="button" className={`jsp-fbtn ${showFilters ? "on" : ""}`} onClick={() => setShowFilters(v => !v)}>
-                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round"><line x1="4" y1="6" x2="20" y2="6" /><line x1="7" y1="12" x2="17" y2="12" /><line x1="10" y1="18" x2="14" y2="18" /></svg>
-                Filters{(filters.location || filters.remote || filters.hybrid || filters.onsite || filters.experience || filters.posted !== "month") && <span className="jsp-fdot" />}
+                <form className="jsp-card jsp-findc" onSubmit={e => { e.preventDefault(); runSearch(); }}>
+                  <label className="jsp-lbl" htmlFor="jsp-what">What {noun.one}?</label>
+                  <div className="jsp-field">
+                    <Search size={18} strokeWidth={2} />
+                    <input id="jsp-what" className="jsp-input" value={q} onChange={e => setQ(e.target.value)} placeholder="Role, skill or company" autoComplete="off" enterKeyHint="search" />
+                  </div>
+                  <div className="jsp-locrow">
+                    <MapPin size={18} strokeWidth={2} />
+                    <span>{near.status === "locating" ? "Finding your location…" : nearReady ? `${nearPlace(near) || "Your location"} · within ${near.radius} km` : "Anywhere · add a city to your search"}</span>
+                    <button type="button" className="jsp-link" onClick={() => setShowLoc(true)} aria-label="Change location">Change</button>
+                  </div>
+                  <button type="submit" className="jsp-primary" disabled={near.status === "locating"}>
+                    Search {noun.many} <ArrowRight size={18} strokeWidth={2} />
+                  </button>
+                  {nearMsg && <p className="jsp-note" role="alert">{nearMsg}</p>}
+                </form>
+
+                <div className="jsp-tiles">
+                  <button type="button" className={`jsp-tile${near.on ? " on" : ""}`} onClick={toggleNear} disabled={near.status === "locating"} aria-pressed={near.on}>
+                    <span className="jsp-tico">{near.status === "locating" ? <span className="jsp-spin" /> : <Navigation size={20} strokeWidth={2} />}</span>
+                    {noun.Many} near me
+                  </button>
+                  <button type="button" className={`jsp-tile${internMode ? " on" : ""}`} onClick={toggleInternships} aria-pressed={internMode}>
+                    <span className="jsp-tico"><GraduationCap size={20} strokeWidth={2} /></span>
+                    Internships
+                  </button>
+                  <button type="button" className={`jsp-tile${profile ? " on" : ""}`} onClick={onResumeTile} disabled={resumeState.busy} aria-haspopup="dialog">
+                    <span className="jsp-tico">{resumeState.busy ? <span className="jsp-spin" /> : profile ? <FileCheck2 size={20} strokeWidth={2} /> : <FileText size={20} strokeWidth={2} />}</span>
+                    {resumeState.busy ? "Reading resume…" : profile ? "Resume match on" : "Match my resume"}
+                  </button>
+                </div>
+
+                <section className="jsp-sec" aria-labelledby="jsp-pop">
+                  <div className="jsp-sechd"><h3 id="jsp-pop">Popular {nearReady && nearPlace(near) ? `in ${nearPlace(near)}` : "searches"}</h3></div>
+                  <div className="jsp-chips">
+                    {(internMode ? INTERN_POPULAR : POPULAR).map(s => <button key={s} type="button" className="jsp-chip" onClick={() => { setQ(s); search(s); }}>{s}</button>)}
+                  </div>
+                </section>
+
+                <section className="jsp-sec" aria-labelledby="jsp-cat">
+                  <div className="jsp-sechd">
+                    <h3 id="jsp-cat">Browse by category</h3>
+                    <button type="button" className="jsp-link" onClick={() => setAllCats(v => !v)} aria-expanded={allCats}>{allCats ? "Show less" : "See all"}</button>
+                  </div>
+                  <div className="jsp-cats">
+                    {(allCats ? JOB_CATEGORIES : JOB_CATEGORIES.slice(0, 8)).map(([icon, label, query], i) => {
+                      const CatIcon = icon;
+                      return (
+                        <button key={label} type="button" className="jsp-cat" style={{ animationDelay: `${Math.min(i, 8) * 0.02}s` }} onClick={() => { setQ(query); search(query); }}>
+                          <span className="jsp-catico" aria-hidden="true"><CatIcon size={20} strokeWidth={2} /></span>{label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </section>
+              </div>
+            </main>
+          </>}
+
+          {/* ── SEARCHING ── */}
+          {screen === "searching" && <>
+            <header className="jsp-top">
+              <button type="button" className="jsp-round" onClick={backHome} aria-label="Back to search"><ArrowLeft size={20} strokeWidth={2} /></button>
+              <div className="jsp-qpill"><Search size={16} strokeWidth={2} /><span>{searchingLabel}</span></div>
+            </header>
+            <main className="jsp-page">
+              <div className="jsp-col">
+                <section className="jsp-card jsp-scan" role="status" aria-live="polite">
+                  <div className="jsp-radar" aria-hidden="true"><i /><i /><i /><b><Briefcase size={22} strokeWidth={2} /></b></div>
+                  <h2>{resultNear ? `Finding ${noun.many} near you` : `Finding ${noun.many} for you`}</h2>
+                  <p>{resultNear ? `Looking within ${resultNear.radius} km of ${nearPlace(resultNear) || "you"}` : q.trim() ? `Checking open listings for “${q.trim()}”` : "Checking open listings"}</p>
+                  <ul className="jsp-steps">
+                    {(resultNear
+                      ? [["done", "Found your location"], ["active", `Scanning ${noun.many} nearby`], ["pending", "Sorting by distance"]]
+                      : [["done", "Read your search"], ["active", `Scanning open ${noun.many}`], ["pending", profile ? "Matching to your resume" : "Hiding closed listings"]]
+                    ).map(([state, text]) => (
+                      <li key={text} className={state}>
+                        <span className="jsp-stepi" aria-hidden="true">{state === "done" && <Check size={14} strokeWidth={2.5} />}</span>
+                        {text}<span className="jsp-sr">{state === "done" ? " (done)" : state === "active" ? " (in progress)" : " (next)"}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+                <div className="jsp-skels"><SkelCard /><SkelCard /></div>
+              </div>
+            </main>
+          </>}
+
+          {/* ── RESULTS ── */}
+          {screen === "results" && <>
+            <header className="jsp-top">
+              <button type="button" className="jsp-round" onClick={backHome} aria-label="Back to job search home"><ArrowLeft size={20} strokeWidth={2} /></button>
+              <form className="jsp-sform" role="search" onSubmit={e => { e.preventDefault(); search(); }}>
+                <label className="jsp-sr" htmlFor="jsp-rq">Search {noun.many}</label>
+                <div className="jsp-field">
+                  <Search size={17} strokeWidth={2} />
+                  <input id="jsp-rq" className="jsp-input" value={q} onChange={e => setQ(e.target.value)} placeholder="Role, skill or company" autoComplete="off" enterKeyHint="search" />
+                </div>
+              </form>
+              <button type="button" className="jsp-round dark" style={{ position: "relative" }} onClick={() => setShowFilters(true)} aria-label={filtersOn ? "Filters (some on)" : "Filters"} aria-haspopup="dialog">
+                <SlidersHorizontal size={19} strokeWidth={2} />
+                {filtersOn && <span aria-hidden="true" style={{ position: "absolute", top: 9, right: 9, width: 8, height: 8, borderRadius: "50%", background: "var(--acx)", boxShadow: "0 0 0 2px var(--tx)" }} />}
               </button>
-            )}
-          </div>
+            </header>
+            <main className="jsp-page">
+              <div className="jsp-col wide">
+                <div className="jsp-fchips" role="group" aria-label="Quick filters">
+                  <button type="button" className={`jsp-fchip${near.on ? " on" : ""}`} onClick={toggleNear} disabled={near.status === "locating"} aria-pressed={near.on}>
+                    <MapPin size={15} strokeWidth={2} />{near.on ? `Within ${near.radius} km` : "Near me"}
+                  </button>
+                  <button type="button" className={`jsp-fchip${view.fullTime ? " on" : ""}`} onClick={() => setView(v => ({ ...v, fullTime: !v.fullTime }))} aria-pressed={view.fullTime}>Full-time</button>
+                  <button type="button" className={`jsp-fchip${filters.experience ? " on" : ""}`} onClick={() => setShowFilters(true)} aria-haspopup="dialog">
+                    {EXP_LABEL[filters.experience] || "Experience"}<ChevronDown size={15} strokeWidth={2} />
+                  </button>
+                  <button type="button" className={`jsp-fchip${view.salary ? " on" : ""}`} onClick={() => setView(v => ({ ...v, salary: !v.salary }))} aria-pressed={view.salary} title="Only jobs that show a salary">Salary</button>
+                  <button type="button" className={`jsp-fchip${filters.remote ? " on" : ""}`} aria-pressed={filters.remote}
+                    onClick={() => { const nf = { ...filters, remote: !filters.remote }; setFilters(nf); search(q, nf); }}>Remote</button>
+                </div>
+                {nearMsg && <p className="jsp-note" role="alert" style={{ margin: "0 0 12px" }}>{nearMsg}</p>}
 
-          <div className="jsp-body">
-            <div className="jsp-main">
-              {tab === "search" && (
-                loading ? (resultNear ? <Radar list={[]} nr={resultNear} scanning /> : <Skels />) :
-                !searched ? (internMode
-                  ? <Empty title="Find open internships" sub="Software • Data • Design • Marketing • Finance • HR • Engineering • Content • and more — remote, hybrid or near you. Only listings still accepting applications are shown."
-                      action={<div style={{ display: "flex", gap: 8, flexWrap: "wrap", justifyContent: "center" }}>
-                        <button type="button" className="jsp-cta" onClick={() => search(q)}>Show open internships</button>
-                        {!near.on && <button type="button" className="jsp-cta alt" onClick={toggleNear}>{pinIcon} Internships near me</button>}
-                      </div>} />
-                  : <Empty title="Search any job across 300+ categories" sub="Type a role and a city above, or start with one of these." cats={JOB_CATEGORIES}
-                      action={!near.on && <button type="button" className="jsp-cta alt" onClick={toggleNear}>{pinIcon} Find jobs near me</button>} />) :
-                noMatch ? (resultNear
+                {noMatch ? (resultNear
                   ? <Empty title={`No ${noun.many} within ${resultNear.radius} km`} sub={`Nothing matched around ${resultNear.area || resultNear.place || "you"} right now.`}
                       action={resultNear.radius < RADIUS_OPTIONS[RADIUS_OPTIONS.length - 1] && <button type="button" className="jsp-cta" onClick={() => setRadius(RADIUS_OPTIONS.find(r => r > resultNear.radius))}>Search within {RADIUS_OPTIONS.find(r => r > resultNear.radius)} km</button>} />
                   : searchError ? <Empty title="Job search isn't working right now" sub={searchError} action={<button type="button" className="jsp-cta" onClick={() => search(q)}>Try again</button>} />
-                  : <Empty title={filters.experience === "intern" ? "No open internships found" : "No jobs found"}
+                  : <Empty title={internMode ? "No open internships found" : "No jobs found"}
                       sub={hiddenClosed > 0
                         ? `${hiddenClosed} matching listing${hiddenClosed === 1 ? " has" : "s have"} expired or closed. Try a wider "Posted" range or different keywords.`
-                        : `We couldn't find any open listings matching your search right now.`} />) :
-                <>
-                  {resultNear && <Radar list={jobs} nr={resultNear} />}
-                  <p className="jsp-opennote">
-                    <span className="jsp-opendot" />
-                    {jobs.length} open {filters.experience === "intern" || isInternshipQuery(q) ? `internship${jobs.length === 1 ? "" : "s"}` : `listing${jobs.length === 1 ? "" : "s"}`}
-                    {hiddenClosed > 0 && <em> · {hiddenClosed} expired or closed hidden</em>}
-                    {profile && !resultNear && (
-                      <span className="jsp-sort" role="group" aria-label="Sort results">
-                        <button type="button" className={sortBy === "match" ? "on" : ""} onClick={() => setSortBy("match")}>Best match</button>
-                        <button type="button" className={sortBy === "recent" ? "on" : ""} onClick={() => setSortBy("recent")}>Newest</button>
-                      </span>
-                    )}
-                  </p>
-                  {!profile && <button type="button" className="jsp-reshint" onClick={pickResume}><b>New:</b> add your resume to see how well you match each {noun.one}</button>}
-                  <div className="jsp-grid">{(profile && sortBy === "match" && !resultNear ? sortByMatch(jobs, profile) : jobs).map(j => <Card key={j.id} job={j} />)}</div>
-                </>
-              )}
-              {tab === "saved" && (saved.length === 0 ? <Empty title="No saved jobs or internships" sub="Bookmark any listing to save it here." /> : <div className="jsp-grid">{saved.map(j => <Card key={j.id} job={j} />)}</div>)}
-              {tab === "history" && (hist.length === 0 ? <Empty title="No history yet" sub="Your recent searches will appear here." /> : hist.map((h, i) => (
-                <div key={i} className="jsp-hrow" onClick={() => { setQ(h); setTab("search"); search(h); }}>
-                  <div style={{ display: "flex", alignItems: "center", gap: 9 }}>
-                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="10" /><polyline points="12 6 12 12 16 14" /></svg>
-                    <span>{h}</span>
-                  </div>
-                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="9 18 15 12 9 6" /></svg>
-                </div>
-              )))}
-            </div>
-
-            {tab === "search" && searched && !loading && !noMatch && (
-              <>
-              {showFilters && <div className="jsp-scrim" onClick={() => setShowFilters(false)} />}
-              <div className={`jsp-sb ${showFilters ? "open" : ""}`}>
-                <div className="jsp-sbhd"><b>Filters</b>
-                  <button className="jsp-xb" onClick={() => setShowFilters(false)}><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg></button>
-                </div>
-                <div><p className="jsp-sbt">Location</p><input className="jsp-sbinp" value={filters.location} onChange={e => setFilters(f => ({ ...f, location: e.target.value }))} onKeyDown={e => { if (e.key === 'Enter') search(); }} placeholder="Filter by city…" /></div>
-                <div><p className="jsp-sbt">Work Type</p>
-                  {[["Remote", "remote"], ["Hybrid", "hybrid"], ["On-site", "onsite"]].map(([t, key]) => (
-                    <div key={t} className="jsp-togrow">
-                      <span className="jsp-toglbl">{t}</span>
-                      <button className={`jsp-tog ${filters[key] ? "on" : "off"}`} aria-pressed={!!filters[key]} onClick={() => { const nf = { ...filters, [key]: !filters[key] }; setFilters(nf); search(q, nf); }}><div className="jsp-togk" /></button>
+                        : "We couldn't find any open listings matching your search right now."} />
+                ) : <>
+                  <div className="jsp-reshd2">
+                    <div>
+                      <h2>{shown.length} {shown.length === 1 ? noun.one : noun.many} {resultNear ? "near you" : "found"}</h2>
+                      {hiddenClosed > 0 && <p>{hiddenClosed} expired or closed listing{hiddenClosed === 1 ? "" : "s"} hidden</p>}
                     </div>
-                  ))}
-                </div>
-                <div><p className="jsp-sbt">Posted</p>
-                  <select className="jsp-sbsel" value={filters.posted} onChange={e => { const nf = { ...filters, posted: e.target.value }; setFilters(nf); search(q, nf); }}>
-                    {POSTED_OPTIONS.map(o => <option key={o.id} value={o.id}>{o.label}</option>)}
-                  </select>
-                  <p className="jsp-sbhint">Expired listings, and undated ones older than {MAX_OPEN_DAYS} days, are always hidden.</p>
-                </div>
-                <div><p className="jsp-sbt">Experience</p>
-                  <select className="jsp-sbsel" value={filters.experience} onChange={e => { const nf = { ...filters, experience: e.target.value }; setFilters(nf); search(q, nf); }}>
-                    <option value="">Any</option><option value="intern">Internship</option><option value="entry">Entry Level</option><option value="mid">Mid-Level</option><option value="senior">Senior</option>
-                  </select>
-                </div>
-                <button className="jsp-applyf" onClick={() => { setShowFilters(false); search(); }} style={{ marginTop: 'auto' }}>Apply Filters</button>
+                    <div className="jsp-sortw">
+                      <label className="jsp-sr" htmlFor="jsp-sort">Sort {noun.many}</label>
+                      <select id="jsp-sort" value={sortKey} onChange={e => setSortBy(e.target.value)}>
+                        {sortOptions.map(([k, label]) => <option key={k} value={k}>{label}</option>)}
+                      </select>
+                      <ChevronDown size={16} strokeWidth={2} />
+                    </div>
+                  </div>
+                  {shown.length > 0
+                    ? <div className="jsp-list">{shown.map(j => <Card key={j.id} job={j} />)}</div>
+                    : <Empty title="Nothing with these filters" sub={`None of the ${jobs.length} ${noun.many} found match the quick filters.`}
+                        action={<button type="button" className="jsp-cta alt" onClick={() => setView({ fullTime: false, salary: false })}>Clear quick filters</button>} />}
+                </>}
               </div>
-              </>
-            )}
+            </main>
+          </>}
 
-          </div>
+          {/* ── SAVED / HISTORY ── */}
+          {(screen === "saved" || screen === "history") && <>
+            <BrandBar />
+            <main className="jsp-page">
+              <div className={`jsp-col${screen === "saved" ? " wide" : ""}`}>
+                <h2 className="jsp-pghd">{screen === "saved" ? "Saved" : "Recent searches"}</h2>
+                {screen === "saved" && (saved.length === 0
+                  ? <Empty title="No saved jobs yet" sub="Tap the bookmark on any job or internship to keep it here." />
+                  : <div className="jsp-list">{saved.map(j => <Card key={j.id} job={j} />)}</div>)}
+                {screen === "history" && (hist.length === 0
+                  ? <Empty title="No searches yet" sub="Your recent searches will show up here." />
+                  : hist.map((h, i) => (
+                    <button key={i} type="button" className="jsp-hrow" onClick={() => { setQ(h); setTab("search"); search(h); }}>
+                      <Clock size={17} strokeWidth={2} /><span>{h}</span><ChevronRight size={17} strokeWidth={2} />
+                    </button>
+                  )))}
+              </div>
+            </main>
+          </>}
 
-          {/* Details cover the whole panel (not just the results area under
-              the search bar, chips and tabs) so there is room to read them. */}
+          {/* ── Bottom navigation ── */}
+          {screen !== "searching" && (
+            <nav className="jsp-nav" aria-label="Job search">
+              {navItems.map(([id, label, icon]) => { const NavIcon = icon; return (
+                <button key={id} type="button" className={`jsp-navb${tab === id ? " on" : ""}`} onClick={() => setTab(id)} aria-current={tab === id ? "page" : undefined}>
+                  <NavIcon size={22} strokeWidth={2} />
+                  {label}
+                  {id === "saved" && saved.length > 0 && <span className="jsp-count" aria-label={`${saved.length} saved`}>{saved.length}</span>}
+                </button>
+              ); })}
+            </nav>
+          )}
+
+          {/* ── Location sheet (Home's "Change") ── */}
+          {showLoc && <>
+            <div className="jsp-scrim" onClick={() => setShowLoc(false)} />
+            <div className="jsp-sheet" role="dialog" aria-modal="true" aria-labelledby="jsp-loc-h">
+              <div className="jsp-grip" />
+              <div className="jsp-shhd"><h2 id="jsp-loc-h">Location</h2><button type="button" className="jsp-xb" onClick={() => setShowLoc(false)} aria-label="Close"><X size={18} strokeWidth={2} /></button></div>
+              <div>
+                <p className="jsp-sbt">Where</p>
+                <p className="jsp-sbhint" style={{ margin: "0 0 12px", fontSize: 14, color: "var(--tx2)" }}>
+                  {nearReady ? `Using your location: ${near.area || near.place || "found"}.` : "Search around where you are, or add a city to what you type (for example “Driver Chennai”)."}
+                </p>
+                {nearReady
+                  ? <button type="button" className="jsp-cta alt" onClick={dropLocation}>Stop using my location</button>
+                  : <button type="button" className="jsp-cta" onClick={useLocation} disabled={near.status === "locating"}>{near.status === "locating" ? <><span className="jsp-spin" /> Finding you…</> : <><Navigation size={17} strokeWidth={2} /> Use my location</>}</button>}
+                {nearMsg && <p className="jsp-note" role="alert">{nearMsg}</p>}
+              </div>
+              <div>
+                <p className="jsp-sbt" id="jsp-rad-l">Distance</p>
+                <div className="jsp-rads" role="group" aria-labelledby="jsp-rad-l">
+                  {RADIUS_OPTIONS.map(km => <button key={km} type="button" className={`jsp-rad${near.radius === km ? " on" : ""}`} aria-pressed={near.radius === km} onClick={() => setNear(n => ({ ...n, radius: km }))}>{km} km</button>)}
+                </div>
+              </div>
+              <button type="button" className="jsp-primary" onClick={() => setShowLoc(false)}>Done</button>
+            </div>
+          </>}
+
+          {/* ── Filters sheet (Results) ── */}
+          {showFilters && screen === "results" && <>
+            <div className="jsp-scrim" onClick={() => setShowFilters(false)} />
+            <div className="jsp-sheet" role="dialog" aria-modal="true" aria-labelledby="jsp-f-h">
+              <div className="jsp-grip" />
+              <div className="jsp-shhd"><h2 id="jsp-f-h">Filters</h2><button type="button" className="jsp-xb" onClick={() => setShowFilters(false)} aria-label="Close filters"><X size={18} strokeWidth={2} /></button></div>
+              {nearReady && (
+                <div>
+                  <p className="jsp-sbt" id="jsp-f-rad">Distance</p>
+                  <div className="jsp-rads" role="group" aria-labelledby="jsp-f-rad">
+                    {RADIUS_OPTIONS.map(km => <button key={km} type="button" className={`jsp-rad${near.radius === km ? " on" : ""}`} aria-pressed={near.radius === km} onClick={() => setRadius(km)}>{km} km</button>)}
+                  </div>
+                </div>
+              )}
+              <div><label className="jsp-sbt" htmlFor="jsp-f-loc" style={{ display: "block" }}>City</label><input id="jsp-f-loc" className="jsp-sbinp" value={filters.location} onChange={e => setFilters(f => ({ ...f, location: e.target.value }))} onKeyDown={e => { if (e.key === "Enter") search(); }} placeholder="Filter by city…" /></div>
+              <div><p className="jsp-sbt">Work type</p>
+                {[["Remote", "remote"], ["Hybrid", "hybrid"], ["On-site", "onsite"]].map(([t, key]) => (
+                  <div key={t} className="jsp-togrow">
+                    <span className="jsp-toglbl" id={`jsp-t-${key}`}>{t}</span>
+                    <button type="button" className={`jsp-tog ${filters[key] ? "on" : "off"}`} role="switch" aria-checked={!!filters[key]} aria-labelledby={`jsp-t-${key}`} onClick={() => { const nf = { ...filters, [key]: !filters[key] }; setFilters(nf); search(q, nf); }}><span className="jsp-togk" /></button>
+                  </div>
+                ))}
+              </div>
+              <div><label className="jsp-sbt" htmlFor="jsp-f-posted" style={{ display: "block" }}>Posted</label>
+                <select id="jsp-f-posted" className="jsp-sbsel" value={filters.posted} onChange={e => { const nf = { ...filters, posted: e.target.value }; setFilters(nf); search(q, nf); }}>
+                  {POSTED_OPTIONS.map(o => <option key={o.id} value={o.id}>{o.label}</option>)}
+                </select>
+                <p className="jsp-sbhint">Expired listings, and undated ones older than {MAX_OPEN_DAYS} days, are always hidden.</p>
+              </div>
+              <div><label className="jsp-sbt" htmlFor="jsp-f-exp" style={{ display: "block" }}>Experience</label>
+                <select id="jsp-f-exp" className="jsp-sbsel" value={filters.experience} onChange={e => { const nf = { ...filters, experience: e.target.value }; setFilters(nf); search(q, nf); }}>
+                  <option value="">Any</option><option value="intern">Internship</option><option value="entry">Entry Level</option><option value="mid">Mid-Level</option><option value="senior">Senior</option>
+                </select>
+              </div>
+              <button type="button" className="jsp-primary" onClick={() => { setShowFilters(false); search(); }}>Apply filters</button>
+            </div>
+          </>}
+
+          {/* ── Resume sheet ── */}
+          <input ref={resumeInput} type="file" hidden accept=".pdf,.docx,.txt,.md,.rtf,application/pdf" onChange={e => { onResumeFile(e.target.files?.[0]); e.target.value = ""; }} />
+          {showResume && <>
+            <div className="jsp-scrim" style={{ zIndex: 50 }} onClick={() => setShowResume(false)} />
+            <div className="jsp-sheet" style={{ zIndex: 51 }} role="dialog" aria-modal="true" aria-labelledby="jsp-res-h">
+              <div className="jsp-grip" />
+              <div className="jsp-shhd"><h2 id="jsp-res-h">Your resume</h2><button type="button" className="jsp-xb" onClick={() => setShowResume(false)} aria-label="Close"><X size={18} strokeWidth={2} /></button></div>
+              {resumeState.error && <p className="jsp-reserr" role="alert">{resumeState.error}</p>}
+              {profile ? (<>
+                <div>
+                  <p className="jsp-reshd">{profile.headline || profile.titles?.[0] || "Your resume"}</p>
+                  <p className="jsp-resmeta">{[profile.years != null && `${profile.years} yr${profile.years === 1 ? "" : "s"} experience`, profile.education, profile.fileName].filter(Boolean).join(" · ")}</p>
+                </div>
+                {profile.summary && <p className="jsp-ressum">{profile.summary}</p>}
+                <div>
+                  <div className="jsp-ml">Skills we match on ({profile.skills.length})</div>
+                  <div className="jsp-mt">{profile.skills.map(s => <span key={s} className="jsp-sk">{s}</span>)}</div>
+                </div>
+                <div className="jsp-resacts">
+                  {resumeQuery(profile) && <button type="button" className="jsp-cta" onClick={() => { const rq = resumeQuery(profile); setShowResume(false); setQ(rq); setTab("search"); search(rq); }}>Find jobs for me</button>}
+                  <button type="button" className="jsp-cta alt" onClick={pickResume}>Replace</button>
+                  <button type="button" className="jsp-resrm" onClick={removeResume}>Remove</button>
+                </div>
+                <p className="jsp-resnote">Your resume is read once to find your skills. Only that summary is kept, on this device.</p>
+              </>) : (
+                <div className="jsp-resacts"><button type="button" className="jsp-cta" onClick={pickResume}>Try another file</button></div>
+              )}
+            </div>
+          </>}
+
+          {/* Details cover the whole panel, so there is room to read them. */}
           {detail && <Detail job={detail} />}
         </div>
       </div>
