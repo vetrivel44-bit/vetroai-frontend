@@ -9629,7 +9629,6 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
 
   if (!user) return (
     <SignInPage
-      logo={<VetroLogo width={164} />}
       mode={authMode}
       onModeChange={(mode) => { setAuthMode(mode); setAuthError(""); setAuthNotice(""); }}
       name={authName} onNameChange={setAuthName}

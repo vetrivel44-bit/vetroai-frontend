@@ -14,46 +14,83 @@
   --sip-link-hover: #A5B4FC;
   --sip-error: #F87171;
   --sip-ok: #34D399;
-  /* The shared logo reads these. */
-  --ink: var(--sip-heading);
-  --bg: var(--sip-card);
-  --bg-sidebar: var(--sip-card);
 
+  position: relative;
   min-height: 100vh;
   min-height: 100dvh;
   width: 100%;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 24px 16px;
+  padding: 32px 16px;
   box-sizing: border-box;
-  background:
-    radial-gradient(ellipse 70% 55% at 50% 0%, rgba(99, 102, 241, 0.15), transparent 70%),
-    var(--sip-bg);
+  overflow: hidden;
+  isolation: isolate;
+  background: var(--sip-bg);
   color: var(--sip-heading);
   font-family: "Inter", system-ui, sans-serif;
   -webkit-font-smoothing: antialiased;
 }
 .sip-page *, .sip-page *::before, .sip-page *::after { box-sizing: border-box; }
 
-.sip-card {
-  width: 100%;
-  max-width: 400px;
-  padding: 32px;
-  border-radius: 16px;
-  background: var(--sip-card);
-  border: 1px solid var(--sip-line);
-  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45);
-  display: flex;
-  flex-direction: column;
+/* Glow from the top centre, a fainter violet one low on the right, and a fine
+   dot grid that fades out toward the edges. */
+.sip-page::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background:
+    radial-gradient(ellipse 60% 45% at 50% -5%, rgba(99, 102, 241, 0.15), transparent 70%),
+    radial-gradient(ellipse 40% 35% at 85% 100%, rgba(139, 92, 246, 0.07), transparent 70%);
+}
+.sip-page::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background-image: radial-gradient(rgba(255, 255, 255, 0.05) 1px, transparent 1px);
+  background-size: 22px 22px;
+  -webkit-mask-image: radial-gradient(ellipse 55% 50% at 50% 40%, #000 20%, transparent 75%);
+  mask-image: radial-gradient(ellipse 55% 50% at 50% 40%, #000 20%, transparent 75%);
 }
 
-.sip-logo { display: flex; justify-content: center; height: 40px; align-items: center; margin-bottom: 20px; }
-.sip-title { margin: 0; text-align: center; font-size: 24px; font-weight: 600; line-height: 1.25; color: var(--sip-heading); letter-spacing: -0.01em; }
-.sip-sub { margin: 8px 0 24px; text-align: center; font-size: 14px; line-height: 1.5; color: var(--sip-muted); }
-.sip-strong { color: var(--sip-heading); font-weight: 600; word-break: break-all; }
+.sip-wrap { width: 100%; max-width: 400px; display: flex; flex-direction: column; align-items: center; }
+
+.sip-card {
+  position: relative;
+  width: 100%;
+  padding: 32px;
+  border-radius: 16px;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.035), rgba(255, 255, 255, 0) 120px),
+    var(--sip-card);
+  border: 1px solid var(--sip-line);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.06),
+    0 20px 50px rgba(0, 0, 0, 0.45);
+  display: flex;
+  flex-direction: column;
+  animation: sip-rise 420ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+.sip-mark {
+  width: 40px;
+  height: 40px;
+  margin: 0 auto 20px;
+  display: grid;
+  place-items: center;
+  border-radius: 11px;
+  background: linear-gradient(135deg, var(--sip-accent), var(--sip-accent-2));
+  box-shadow: 0 6px 20px rgba(99, 102, 241, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.25);
+}
+
+.sip-title { margin: 0; text-align: center; font-size: 24px; font-weight: 600; line-height: 1.25; color: var(--sip-heading); letter-spacing: -0.02em; }
+.sip-sub { margin: 8px 0 28px; text-align: center; font-size: 14px; line-height: 1.55; color: var(--sip-muted); }
+.sip-strong { display: inline-block; margin-top: 2px; color: var(--sip-heading); font-weight: 600; word-break: break-all; }
 
 .sip-btn {
+  position: relative;
   width: 100%;
   height: 48px;
   display: inline-flex;
@@ -63,112 +100,152 @@
   border-radius: 10px;
   font: 500 15px/1 "Inter", system-ui, sans-serif;
   cursor: pointer;
-  transition: background-color 120ms ease, filter 120ms ease, opacity 120ms ease;
+  transition: background-color 140ms ease, filter 140ms ease, opacity 140ms ease, transform 140ms ease, box-shadow 140ms ease;
 }
+.sip-btn:active:not(:disabled) { transform: translateY(1px); }
 .sip-btn:disabled { opacity: 0.5; cursor: not-allowed; }
 .sip-btn:focus-visible, .sip-link:focus-visible, .sip-eye:focus-visible {
   outline: none;
   box-shadow: 0 0 0 3px var(--sip-ring), 0 0 0 1px var(--sip-accent);
 }
 
-.sip-btn-google { background: #FFFFFF; color: #111827; border: 1px solid #E5E7EB; }
+.sip-btn-google { background: #FFFFFF; color: #111827; border: 1px solid #E5E7EB; font-weight: 500; }
 .sip-btn-google:hover:not(:disabled) { background: #F3F4F6; }
-.sip-btn-google .sip-spinner { border-color: rgba(17, 24, 39, 0.25); border-top-color: #111827; }
+.sip-btn-google .sip-spinner { border-color: rgba(17, 24, 39, 0.2); border-top-color: #111827; }
 
 .sip-btn-primary {
-  margin-top: 4px;
+  margin-top: 6px;
   border: 0;
   color: #FFFFFF;
   font-weight: 600;
   background: linear-gradient(135deg, var(--sip-accent), var(--sip-accent-2));
+  box-shadow: 0 8px 24px -8px rgba(99, 102, 241, 0.6), inset 0 1px 0 rgba(255, 255, 255, 0.18);
 }
 .sip-btn-primary:hover:not(:disabled) { filter: brightness(1.1); }
+.sip-btn-primary .sip-arrow { transition: transform 160ms ease; }
+.sip-btn-primary:hover:not(:disabled) .sip-arrow { transform: translateX(2px); }
 
-.sip-divider { display: flex; align-items: center; gap: 12px; margin: 20px 0; color: var(--sip-faint); font-size: 13px; }
+.sip-divider { display: flex; align-items: center; gap: 14px; margin: 22px 0; color: var(--sip-faint); font-size: 12.5px; text-transform: lowercase; }
 .sip-divider::before, .sip-divider::after { content: ""; flex: 1; height: 1px; background: var(--sip-line); }
 
-.sip-form { display: flex; flex-direction: column; gap: 14px; }
-.sip-field { display: flex; flex-direction: column; gap: 6px; }
-.sip-label { font-size: 13px; font-weight: 500; color: var(--sip-muted); }
-.sip-sr {
-  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
-  overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
-}
+.sip-form { display: flex; flex-direction: column; gap: 16px; }
+.sip-field { display: flex; flex-direction: column; gap: 7px; }
+.sip-label { font-size: 13px; font-weight: 500; color: #D1D5DB; }
+
+.sip-control { position: relative; display: flex; align-items: center; }
+.sip-icon { position: absolute; left: 14px; color: var(--sip-faint); pointer-events: none; transition: color 140ms ease; }
+.sip-control:focus-within .sip-icon { color: var(--sip-link); }
 
 .sip-input {
   width: 100%;
   height: 44px;
-  padding: 0 14px;
+  padding: 0 14px 0 42px;
   border-radius: 10px;
   border: 1px solid var(--sip-input-line);
   background: var(--sip-input-bg);
   color: var(--sip-heading);
   font: 400 15px/1.2 "Inter", system-ui, sans-serif;
   outline: none;
-  transition: border-color 120ms ease, box-shadow 120ms ease;
+  transition: border-color 140ms ease, box-shadow 140ms ease, background-color 140ms ease;
 }
+.sip-input:hover:not(:focus) { border-color: #4B5563; }
 .sip-input::placeholder { color: var(--sip-faint); opacity: 1; }
 .sip-input:focus { border-color: var(--sip-accent); box-shadow: 0 0 0 3px var(--sip-ring); }
 .sip-input.is-error { border-color: var(--sip-error); }
 .sip-input.is-error:focus { box-shadow: 0 0 0 3px rgba(248, 113, 113, 0.3); }
+.sip-input-pass { padding-right: 48px; }
 .sip-input:-webkit-autofill {
   -webkit-text-fill-color: var(--sip-heading);
   -webkit-box-shadow: 0 0 0 1000px var(--sip-input-bg) inset;
   caret-color: var(--sip-heading);
 }
 
-.sip-pass { position: relative; }
-.sip-pass .sip-input { padding-right: 48px; }
 .sip-eye {
-  position: absolute; top: 4px; right: 4px;
+  position: absolute; right: 4px;
   width: 36px; height: 36px;
   display: grid; place-items: center;
   border: 0; border-radius: 8px;
   background: transparent; color: var(--sip-muted);
   cursor: pointer;
+  transition: color 140ms ease, background-color 140ms ease;
 }
-.sip-eye:hover { color: var(--sip-heading); }
+.sip-eye:hover { color: var(--sip-heading); background: rgba(255, 255, 255, 0.05); }
 
-.sip-forgot-row { display: flex; justify-content: flex-end; }
+/* Step two: the chosen email, with a way back. */
+.sip-chip {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 44px;
+  padding: 0 6px 0 6px;
+  border-radius: 10px;
+  border: 1px solid var(--sip-line);
+  background: rgba(15, 23, 42, 0.6);
+  animation: sip-fade 220ms ease both;
+}
+.sip-chip-avatar {
+  width: 30px; height: 30px; flex-shrink: 0;
+  display: grid; place-items: center;
+  border-radius: 8px;
+  background: rgba(99, 102, 241, 0.18);
+  color: #C7D2FE;
+  font-size: 13px; font-weight: 600;
+}
+.sip-chip-email { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14.5px; color: var(--sip-heading); }
+.sip-chip-change { padding: 6px 10px; font-size: 13.5px; }
+
+.sip-reveal { animation: sip-reveal 260ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+
+.sip-forgot-row { display: flex; justify-content: flex-end; margin-top: 2px; }
 
 .sip-link {
   padding: 0; border: 0; background: none;
   font: inherit; font-size: 14px; font-weight: 500;
   color: var(--sip-link);
-  cursor: pointer; border-radius: 4px;
+  cursor: pointer; border-radius: 6px;
   text-decoration: none;
+  transition: color 140ms ease;
 }
-.sip-link:hover:not(:disabled) { color: var(--sip-link-hover); text-decoration: underline; }
+.sip-link-sm { font-size: 13.5px; }
+.sip-link:hover:not(:disabled) { color: var(--sip-link-hover); }
 .sip-link:disabled { opacity: 0.5; cursor: not-allowed; }
 
 .sip-msg { margin: 0; font-size: 13.5px; line-height: 1.45; }
 .sip-msg-err { color: var(--sip-error); }
 .sip-msg-ok { color: var(--sip-ok); }
+.sip-msg-center { text-align: center; margin-bottom: 16px; }
 
-.sip-foot { margin: 24px 0 0; text-align: center; font-size: 14px; color: var(--sip-muted); }
+.sip-foot { margin: 26px 0 0; padding-top: 22px; border-top: 1px solid var(--sip-line); text-align: center; font-size: 14px; color: var(--sip-muted); }
+.sip-legal { margin: 18px 0 0; text-align: center; font-size: 12.5px; color: var(--sip-faint); }
 
 .sip-spinner {
   width: 16px; height: 16px; flex-shrink: 0;
   border-radius: 50%;
-  border: 2px solid rgba(255, 255, 255, 0.35);
+  border: 2px solid rgba(255, 255, 255, 0.3);
   border-top-color: #FFFFFF;
   animation: sip-spin 0.7s linear infinite;
 }
-@keyframes sip-spin { to { transform: rotate(360deg); } }
 
 .sip-verify-icon {
-  width: 52px; height: 52px; margin: 0 auto 16px;
-  display: grid; place-items: center; border-radius: 14px;
+  width: 48px; height: 48px; margin: 0 auto 18px;
+  display: grid; place-items: center; border-radius: 12px;
   background: rgba(99, 102, 241, 0.15); color: var(--sip-link);
+  box-shadow: inset 0 0 0 1px rgba(129, 140, 248, 0.25);
 }
-.sip-card > .sip-msg { margin-bottom: 14px; text-align: center; }
 .sip-back { display: inline-flex; align-items: center; gap: 6px; align-self: center; margin-top: 14px; }
 
+@keyframes sip-spin { to { transform: rotate(360deg); } }
+@keyframes sip-rise { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+@keyframes sip-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes sip-reveal { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
+
 @media (max-width: 479px) {
-  .sip-page { padding: 24px 16px; }
+  .sip-page { padding: 24px 16px; align-items: flex-start; padding-top: max(48px, 8vh); }
   .sip-card { padding: 24px; }
+  .sip-sub { margin-bottom: 24px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .sip-card, .sip-chip, .sip-reveal { animation: none; }
   .sip-spinner { animation-duration: 1.6s; }
 }
