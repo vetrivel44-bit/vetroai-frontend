@@ -890,6 +890,8 @@ export default function JobSearchPanel({ onClose }) {
   const noun = internMode ? { one: "internship", many: "internships", Many: "Internships" } : { one: "job", many: "jobs", Many: "Jobs" };
   // How many listings were dropped as expired/closed in the last search.
   const [hiddenClosed, setHiddenClosed] = useState(0);
+  // True when nothing was inside the radius and the nearest results are shown instead.
+  const [beyond, setBeyond] = useState(false);
   // Why the last search failed (server not set up, busy…), shown instead of "No jobs found".
   const [searchError, setSearchError] = useState("");
   const [saved, setSaved] = useState(() => { try { return JSON.parse(localStorage.getItem("vsj3_saved") || "[]"); } catch { return []; } });
@@ -962,14 +964,15 @@ export default function JobSearchPanel({ onClose }) {
     setNear(n => ({ ...n, status: "locating" }));
     navigator.geolocation.getCurrentPosition(async pos => {
       const { latitude: lat, longitude: lng } = pos.coords;
-      let place = "", area = "";
+      let place = "", area = "", country = "";
       try {
         const r = await fetch(`https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${lat}&longitude=${lng}&localityLanguage=en`);
         const d = await r.json();
         place = d.city || d.locality || d.principalSubdivision || "";
         area = d.locality && d.locality !== place ? `${d.locality}, ${place}` : place;
+        country = /^[A-Za-z]{2}$/.test(d.countryCode || "") ? d.countryCode.toLowerCase() : "";
       } catch { /* distance filtering still works without a place name */ }
-      const next = { ...near, on: true, status: "ready", lat, lng, place, area };
+      const next = { ...near, on: true, status: "ready", lat, lng, place, area, country };
       setNear(next);
       resolve(next);
     }, err => {
@@ -1014,10 +1017,13 @@ export default function JobSearchPanel({ onClose }) {
 
     const activeFilters = overrideFilters || filters;
     const wantInternships = activeFilters.experience === "intern" || isInternshipQuery(role);
-    // An internship search from the toggle alone still needs words for the API.
-    const roleText = role || (wantInternships ? "internship" : "");
+    // Internships need the word in the query too: a typed role alone mostly
+    // brings back full-time jobs, which are then all filtered out.
+    const roleText = wantInternships && !isInternshipQuery(role) ? `${role} internship`.trim() : role;
     const apiQuery = useNear && nr.place ? `${roleText || "jobs"} in ${nr.place}` : (roleText || "jobs");
-    const radiusParam = useNear ? `&radius=${nr.radius}` : "";
+    // JSearch looks in the US unless told the country, so near-me searches
+    // pass the country the user is in.
+    const radiusParam = useNear ? `&radius=${nr.radius}${nr.country ? `&country=${nr.country}` : ""}` : "";
     const fetchJobs = async (extra) => {
       // Through the backend, which holds the JSearch key (lib/jobsApi.js).
       const json = await searchJobs(`query=${encodeURIComponent(apiQuery)}&page=1&num_pages=1${radiusParam}${extra}`);
@@ -1026,37 +1032,47 @@ export default function JobSearchPanel({ onClose }) {
 
     // Try live API first
     try {
-      let data = await fetchJobs(searchParams({ internships: wantInternships, posted: activeFilters.posted }));
-      // Some internships are listed under other employment types; if the
-      // INTERN filter finds nothing, search without it and keep the ones that
-      // are internships by their title.
-      if (wantInternships && !data.length) data = await fetchJobs(searchParams({ posted: activeFilters.posted }));
-      if (data && data.length > 0) {
-        let parsedJobs = data.map((j, i) => normalizeJob(j, i));
+      const prep = (data) => {
+        let parsed = data.map((j, i) => normalizeJob(j, i));
         // Only listings that are still open — expired, closed or long-stale ones are dropped.
-        const open = parsedJobs.filter(j => !closedReason(j));
-        setHiddenClosed(parsedJobs.length - open.length);
-        parsedJobs = open;
-        if (wantInternships) parsedJobs = parsedJobs.filter(j => j.experienceLevel === "Internship");
-        parsedJobs = applyClientFilters(parsedJobs, { ...activeFilters, experience: wantInternships ? "" : activeFilters.experience });
+        const open = parsed.filter(j => !closedReason(j));
+        parsed = open;
+        if (wantInternships) parsed = parsed.filter(j => j.experienceLevel === "Internship");
+        parsed = applyClientFilters(parsed, { ...activeFilters, experience: wantInternships ? "" : activeFilters.experience });
         if (useNear) {
-          // Jobs with coordinates must fall inside the radius; ones without keep the API's own radius match.
-          parsedJobs = parsedJobs
-            .map(j => j.lat != null && j.lng != null
-              ? { ...j, distance: distanceKm(nr.lat, nr.lng, j.lat, j.lng), bearing: bearingDeg(nr.lat, nr.lng, j.lat, j.lng) }
-              : { ...j, distance: null, bearing: null })
-            .filter(j => j.distance == null || j.distance <= nr.radius)
-            .sort((a, b) => (a.distance ?? Infinity) - (b.distance ?? Infinity));
+          parsed = parsed.map(j => j.lat != null && j.lng != null
+            ? { ...j, distance: distanceKm(nr.lat, nr.lng, j.lat, j.lng), bearing: bearingDeg(nr.lat, nr.lng, j.lat, j.lng) }
+            : { ...j, distance: null, bearing: null });
         }
-        if (parsedJobs.length === 0) setNoMatch(true);
-        setJobs(parsedJobs);
-        setLoading(false); return;
-      } else {
-        setNoMatch(true);
-        setJobs([]);
-        setLoading(false); return;
+        return { all: parsed, closed: data.length - open.length };
+      };
+      let data = await fetchJobs(searchParams({ internships: wantInternships, posted: activeFilters.posted }));
+      let { all, closed } = prep(data);
+      // Many internships aren't tagged INTERN by the listings API; if the
+      // tagged search leaves too few, search without the tag as well and
+      // keep the ones that are internships by their title.
+      if (wantInternships && all.length < 5) {
+        const more = prep(await fetchJobs(searchParams({ posted: activeFilters.posted })));
+        const seen = new Set(all.map(j => j.id));
+        all = [...all, ...more.all.filter(j => !seen.has(j.id))];
+        closed += more.closed;
       }
+      setHiddenClosed(closed);
+      let parsedJobs = all;
+      let outside = false;
+      if (useNear) {
+        // Jobs with coordinates must fall inside the radius; ones without keep the API's own radius match.
+        parsedJobs = all.filter(j => j.distance == null || j.distance <= nr.radius);
+        // Nothing inside the radius: show the nearest ones rather than an empty page.
+        if (!parsedJobs.length && all.length) { parsedJobs = all; outside = true; }
+        parsedJobs = [...parsedJobs].sort((a, b) => (a.distance ?? Infinity) - (b.distance ?? Infinity));
+      }
+      setBeyond(outside);
+      if (parsedJobs.length === 0) setNoMatch(true);
+      setJobs(parsedJobs);
+      setLoading(false); return;
     } catch (err) {
+      setBeyond(false);
       setSearchError(err?.message || "Job listings could not be loaded.");
       setNoMatch(true);
       setJobs([]);
@@ -1474,7 +1490,8 @@ export default function JobSearchPanel({ onClose }) {
                 ) : <>
                   <div className="jsp-reshd2">
                     <div>
-                      <h2>{shown.length} {shown.length === 1 ? noun.one : noun.many} {resultNear ? "near you" : "found"}</h2>
+                      <h2>{shown.length} {shown.length === 1 ? noun.one : noun.many} {resultNear && !beyond ? "near you" : "found"}</h2>
+                      {resultNear && beyond && <p>None within {resultNear.radius} km, so the nearest are shown</p>}
                       {hiddenClosed > 0 && <p>{hiddenClosed} expired or closed listing{hiddenClosed === 1 ? "" : "s"} hidden</p>}
                     </div>
                     <div className="jsp-sortw">
