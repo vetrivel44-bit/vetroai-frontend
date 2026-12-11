@@ -208,7 +208,7 @@ export function describeAuthError(err) {
     case "auth/weak-password":
       return "Password is too weak — use at least 6 characters.";
     case "auth/google-account":
-      return "This account uses Google sign-in. Tap \"Continue with Google\" instead.";
+      return "This account uses Google sign-in. Use Continue with Google.";
     case "auth/invalid-credential":
     case "auth/wrong-password":
     case "auth/user-not-found":

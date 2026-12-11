@@ -12,7 +12,7 @@ import { signInWithGoogle, describeAuthError } from '../../lib/firebaseAuth.js';
  * `onLogin` is called with the Firebase User on success. The app's auth state
  * is driven by onAuthStateChanged, so this callback is only for UI feedback.
  */
-const GoogleLoginButton = ({ onLogin, onError, theme, disabled }) => {
+const GoogleLoginButton = ({ onLogin, onError, theme, disabled, className, spinner }) => {
   const [busy, setBusy] = useState(false);
 
   const handleClick = async () => {
@@ -31,6 +31,15 @@ const GoogleLoginButton = ({ onLogin, onError, theme, disabled }) => {
   };
 
   const dark = theme === 'dark';
+
+  if (className) {
+    return (
+      <button type="button" className={className} onClick={handleClick} disabled={busy || disabled} aria-busy={busy}>
+        {busy && spinner ? spinner : <GoogleMark />}
+        <span>{busy ? 'Signing in…' : 'Continue with Google'}</span>
+      </button>
+    );
+  }
 
   return (
     <button

@@ -29,7 +29,7 @@ const KATEX_OPTIONS = { strict: false };
 // The language-alias handling moved into that module with it — see its comment.
 const CodeHighlighter = React.lazy(() => import("./components/CodeHighlighter"));
 import "./App.css";
-import GoogleLoginButton from "./components/auth/GoogleLoginButton";
+import SignInPage from "./components/auth/SignInPage";
 import "./components/auth/AuthFormPro.css";
 import {
   watchIdToken, consumeRedirectResult, signOutUser, toUserInfo,
@@ -78,7 +78,6 @@ import StructuredResponseRenderer from "./components/structured/StructuredRespon
 
 const STRUCT_TYPE_RE = /"type"\s*:\s*"(location|route|chart|timeline|comparison_table|comparison|metrics|architecture|gallery|visual_gallery|collapsible|editor|results|onboarding|mcq)"/;
 const hasStructuredContent = (text) => !!text && STRUCT_TYPE_RE.test(text);
-import AuthHeroBird from "./components/AuthHeroBird";
 import ResearchActivity from "./components/ResearchActivity";
 import DeepSearchIntro, { DeepSearchExamples } from "./components/DeepSearchIntro";
 import { settleResearch } from "./lib/research";
@@ -9614,8 +9613,8 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
   // sign-in form before it answers makes returning users see a login flash and,
   // worse, start typing credentials they do not need.
   if (!user && !authReady) return (
-    <div className="auth-page-v3" style={{ display: "grid", placeItems: "center" }}>
-      <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 14 }}>
+    <div className="sip-page">
+      <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 14, color: "#9CA3AF" }}>
         <div
           style={{
             width: 28, height: 28, borderRadius: "50%",
@@ -9629,132 +9628,26 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
   );
 
   if (!user) return (
-    <div className="auth-page-v3">
-      {/* Hero side */}
-      <div className="auth-hero-side auth-hero-sky">
-        <div className="auth-hero-orb orb1" />
-        <div className="auth-hero-orb orb2" />
-        <div className="auth-hero-orb orb3" />
-        <AuthHeroBird />
-        <div className="auth-hero-content">
-          <div className="auth-hero-logo">
-            <VetroLogo width={160} />
-            <div className="logo-ver" style={{ marginTop: 6 }}>v2.3</div>
-          </div>
-          <h1 className="auth-hero-headline">Your AI study<br />companion.</h1>
-          <p className="auth-hero-sub">Smart answers, live web search, YouTube notes, image generation, code playground and more — all in one place.</p>
-          <div className="auth-hero-features">
-            {[[<Zap size={16} />,"Instant answers"],[<Globe size={16} />,"Live web search"],[<Play size={16} />,"YouTube notes"],[<Terminal size={16} />,"Code Playground"],[<Paintbrush size={16} />,"AI image gen"],[<Brain size={16} />,"Memory across chats"]].map(([ic,lb]) => (
-              <div key={lb} className="auth-hero-feat"><span>{ic}</span>{lb}</div>
-            ))}
-          </div>
-        </div>
-      </div>
-
-      {/* Form side */}
-      <div className="auth-form-side auth-form-pro">
-        <div className="auth-form-card">
-          {pendingVerify !== null ? (
-            <div className="auth-verify">
-              <div className="auth-verify-icon" aria-hidden="true"><MailCheck size={28} strokeWidth={1.8} /></div>
-              <h2 className="auth-verify-title">Check your email</h2>
-              <p className="auth-verify-sub">We sent a verification link to</p>
-              <div className="auth-verify-email">{pendingVerify || "your email"}</div>
-              <p className="auth-verify-hint">Open the link in that email to verify your account, then come back here to continue.</p>
-              {authNotice && <div className="auth-notice auth-notice-ok">{authNotice}</div>}
-              {authError && <div className="auth-notice auth-notice-err">{authError}</div>}
-              <button className="auth-submit-btn" type="button" onClick={handleCheckVerified} disabled={authLoading}>
-                {authLoading ? <><div className="auth-spin" />Checking…</> : "I've verified my email"}
-              </button>
-              <p className="auth-verify-resend">
-                Didn't get it? Check your spam folder, or{" "}
-                {resendIn > 0
-                  ? <span className="auth-verify-wait">resend in {resendIn}s</span>
-                  : <button type="button" onClick={handleResendVerification} disabled={authLoading}>resend the link</button>}
-              </p>
-              <button type="button" className="auth-verify-back" onClick={handleUseAnotherAccount} disabled={authLoading}>
-                <ArrowLeft size={15} /> Use a different email
-              </button>
-            </div>
-          ) : (<>
-          <div className="auth-form-header">
-            <div className="afp-brand"><VetroLogo width={128} /></div>
-            <h2 className="auth-form-title">{authMode === "login" ? "Welcome back" : "Create your account"}</h2>
-            <p className="auth-form-sub">{authMode === "login" ? "Sign in to continue your conversations." : "Free forever. Set up in under a minute."}</p>
-          </div>
-
-          <div className="afp-tabs" role="tablist" data-mode={authMode}>
-            <span className="afp-tab-pill" aria-hidden="true" />
-            {[["login", "Sign in"], ["signup", "Create account"]].map(([mode, label]) => (
-              <button key={mode} type="button" role="tab" aria-selected={authMode === mode}
-                className={`afp-tab${authMode === mode ? " on" : ""}`}
-                onClick={() => { if (authMode !== mode) { setAuthMode(mode); setAuthError(""); setAuthNotice(""); } }}>
-                {label}
-              </button>
-            ))}
-          </div>
-
-          {/* Google Sign In */}
-          {GOOGLE_SIGNIN_ENABLED ? (
-            <>
-              <div className="afp-google">
-                <GoogleLoginButton
-                  onLogin={handleGoogleLogin}
-                  onError={(message) => setAuthError(message)}
-                  theme="light"
-                  disabled={authLoading}
-                />
-              </div>
-              <div className="auth-divider-row"><span /><em>or continue with email</em><span /></div>
-            </>
-          ) : null}
-
-          <form onSubmit={handleAuthSubmit} className="afp-form">
-            {authMode === "signup" && (
-              <label className="afp-field">
-                <span className="afp-label">Full name</span>
-                <span className="afp-control">
-                  <User size={16} className="afp-icon" />
-                  <input className="auth-input" type="text" placeholder="Your name" autoComplete="name" value={authName} onChange={e => setAuthName(e.target.value)} required autoFocus />
-                </span>
-              </label>
-            )}
-            <label className="afp-field">
-              <span className="afp-label">Email</span>
-              <span className="afp-control">
-                <Mail size={16} className="afp-icon" />
-                <input className="auth-input" type="email" placeholder="you@example.com" autoComplete="email" value={authEmail} onChange={e => setAuthEmail(e.target.value)} required autoFocus={authMode === "login"} />
-              </span>
-            </label>
-            <label className="afp-field">
-              <span className="afp-label-row">
-                <span className="afp-label">Password</span>
-                {authMode === "login" && (
-                  <button type="button" className="auth-forgot-link" onClick={handleForgotPassword} disabled={authLoading}>Forgot password?</button>
-                )}
-              </span>
-              <span className="afp-control">
-                <Lock size={16} className="afp-icon" />
-                <input className="auth-input" type={showPass ? "text" : "password"} placeholder={authMode === "signup" ? "At least 8 characters" : "Your password"} autoComplete={authMode === "signup" ? "new-password" : "current-password"} value={authPassword} onChange={e => setAuthPassword(e.target.value)} required minLength={authMode === "signup" ? 8 : 1} />
-                <button type="button" className="afp-eye" onClick={() => setShowPass(v => !v)} aria-label={showPass ? "Hide password" : "Show password"}>
-                  {showPass ? <EyeOff size={16} /> : <Eye size={16} />}
-                </button>
-              </span>
-            </label>
-            {authNotice && <div className="auth-notice auth-notice-ok">{authNotice}</div>}
-            {authError && (
-              <div className={`auth-notice ${authError.includes("created") ? "auth-notice-ok" : "auth-notice-err"}`}>{authError}</div>
-            )}
-            <button className="auth-submit-btn" type="submit" disabled={authLoading}>
-              {authLoading ? <><div className="auth-spin" />Please wait…</> : <>{authMode === "login" ? "Sign in" : "Create account"}<ArrowRight size={16} /></>}
-            </button>
-          </form>
-
-          <p className="afp-legal">By continuing you agree to use VetroAI responsibly.</p>
-          </>)}
-        </div>
-      </div>
-    </div>
+    <SignInPage
+      logo={<VetroLogo width={164} />}
+      mode={authMode}
+      onModeChange={(mode) => { setAuthMode(mode); setAuthError(""); setAuthNotice(""); }}
+      name={authName} onNameChange={setAuthName}
+      email={authEmail} onEmailChange={setAuthEmail}
+      password={authPassword} onPasswordChange={setAuthPassword}
+      showPass={showPass} onToggleShowPass={() => setShowPass(v => !v)}
+      loading={authLoading} error={authError} notice={authNotice}
+      onSubmit={handleAuthSubmit}
+      onForgotPassword={handleForgotPassword}
+      onClearMessages={() => { setAuthError(""); setAuthNotice(""); }}
+      googleEnabled={GOOGLE_SIGNIN_ENABLED}
+      onGoogleLogin={handleGoogleLogin}
+      onGoogleError={(message) => setAuthError(message)}
+      verify={pendingVerify !== null ? {
+        email: pendingVerify, notice: authNotice, error: authError, resendIn,
+        onCheck: handleCheckVerified, onResend: handleResendVerification, onBack: handleUseAnotherAccount,
+      } : null}
+    />
   );
 
   // ── MAIN UI ────────────────────────────────────────────────────────────────────
