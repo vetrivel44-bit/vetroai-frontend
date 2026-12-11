@@ -1,0 +1,33 @@
+/* Left sign-in panel: cream with a faint dot grid. Put on the panel itself. */
+.pixel-sunrise-panel {
+  position: relative; overflow: hidden;
+  background-color: #F0EDE5;
+  background-image: radial-gradient(rgba(31, 30, 27, .10) 1px, transparent 1px);
+  background-size: 24px 24px;
+  background-position: 12px 12px;
+}
+
+/* 40 × 40 grid of 24px pixels, anchored bottom-left behind the content. */
+.pixel-sunrise {
+  position: absolute; left: 0; bottom: 0; z-index: 0;
+  width: 960px; height: 960px;
+  display: grid; grid-template-columns: repeat(40, 24px); grid-auto-rows: 24px;
+}
+.pixel-sunrise i {
+  display: block; background: var(--c);
+  transition: background-color 1.6s ease, transform 1.6s ease;
+}
+/* Flash instantly, shrink a little, then fade back over ~1.6s. */
+.pixel-sunrise i:hover {
+  background: #F59A5B; transform: scale(.78);
+  transition: none;
+}
+
+/* Content sits above the grid but lets hover through to it. */
+.pixel-sunrise-panel > .ps-layer { position: relative; z-index: 1; pointer-events: none; }
+.pixel-sunrise-panel .ps-layer a,
+.pixel-sunrise-panel .ps-layer button { pointer-events: auto; }
+
+@media (prefers-reduced-motion: reduce) {
+  .pixel-sunrise i, .pixel-sunrise i:hover { transition: none; }
+}
