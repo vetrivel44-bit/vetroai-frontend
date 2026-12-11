@@ -19,7 +19,7 @@ const PROVIDER_ALIASES = [
   [/claude[\s_-]*haiku[\s_-]*5\.5\b/i, "airouter"],
   [/claude|fable/i, "fable"],
   [/gemini|google/i, "gemini"],
-  [/^groq$/i, "groq"],
+  [/^groq$|^vetroai\s*fast$/i, "groq"],
   [/ai[\s_-]?router|deepseek|\bling\b|grok[\s_-]*4\.20\b|qwen|^vetro\s?ai$/i, "airouter"],
   [/cohere/i, "cohere"],
   [/sarvam/i, "sarvam"],
