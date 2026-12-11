@@ -885,7 +885,7 @@ const AIROUTER_PROVIDERS = new Set([AIROUTER_PROVIDER, LING_PROVIDER, GROK_420_P
 const SARVAM_105B_PROVIDER = "Sarvam 105B";
 // sarvam-105b-conversations: 105B tuned for quick back-and-forth chat.
 const SARVAM_105B_CHAT_PROVIDER = "Sarvam 105B Chat";
-const PROVIDERS = ["Auto", "GPT-5.6 Sol", "GPT-5.6 Terra", "GPT-5.6 Luna", "GPT-5.3 Codex", CLAUDE_FABLE_PROVIDER, VETROAI_PROVIDER, AIROUTER_PROVIDER, LING_PROVIDER, GROK_420_PROVIDER, HAIKU_55_PROVIDER, "Groq", "Gemini", SARVAM_105B_PROVIDER, SARVAM_105B_CHAT_PROVIDER];
+const PROVIDERS = ["Auto", "GPT-5.6 Sol", "GPT-5.6 Terra", "GPT-5.6 Luna", "GPT-5.3 Codex", CLAUDE_FABLE_PROVIDER, VETROAI_PROVIDER, AIROUTER_PROVIDER, LING_PROVIDER, GROK_420_PROVIDER, HAIKU_55_PROVIDER, "VetroAI Fast", "Gemini", SARVAM_105B_PROVIDER, SARVAM_105B_CHAT_PROVIDER];
 const CODE_GENERATION_RE = /\b(write|create|generate|build|implement|develop|debug|fix|refactor|optimi[sz]e|explain)\b[\s\S]{0,100}\b(code|function|class|method|script|program|algorithm|api|component|website|app|sql|query|regex|python|javascript|typescript|java|c\+\+|react|node|html|css)\b|\b(code|function|class|script|program|algorithm)\b[\s\S]{0,80}\b(in|using|for)\b/i;
 const shouldUseCodex = (query, mode) => mode === "debugger" || CODE_GENERATION_RE.test(query || "");
 // The voice for voice mode and Read aloud: OpenAI's tts-1 voices, spoken by AI
@@ -2034,8 +2034,9 @@ function ShareModal({ onClose, t, messages }) {
   const [cp, setCp] = useState(false);
 
   const url = useMemo(() => {
-    const d = btoa(encodeURIComponent(JSON.stringify(messages.slice(-10).map(m => ({ r: m.role, c: m.content?.slice(0, 200) })))));
-    return `${window.location.origin}${window.location.pathname}?share=${d.slice(0, 400)}`;
+    const compact = messages.slice(-20).map(m => `${m.role === "user" ? "U" : "A"}|${(m.content || "").slice(0, 500).replace(/\n/g, "⏎")}`).join("\n");
+    const encoded = btoa(unescape(encodeURIComponent(compact)));
+    return `${window.location.origin}${window.location.pathname}?share=${encodeURIComponent(encoded)}`;
   }, [messages]);
 
   const copy = () => {
@@ -5837,6 +5838,27 @@ export default function App() {
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const shareData = params.get("share");
+    if (!shareData) return;
+    try {
+      const decoded = decodeURIComponent(escape(atob(decodeURIComponent(shareData))));
+      const shared = decoded.split("\n").map(line => {
+        const role = line.startsWith("U|") ? "user" : "assistant";
+        const content = line.slice(2).replace(/⏎/g, "\n");
+        return { role, content };
+      }).filter(m => m.content);
+      if (shared.length) {
+        setMessages(shared);
+        addToast("Viewing a shared conversation", "info", 3000);
+      }
+    } catch { /* invalid share data */ }
+    params.delete("share");
+    const cleanUrl = window.location.pathname + (params.toString() ? `?${params}` : "");
+    window.history.replaceState({}, "", cleanUrl);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
     if (messages.length === 0 || !user || isIncognito) return;
     try {
       const content = messages[0]?.content || "Chat";
@@ -7034,7 +7056,7 @@ export default function App() {
   const MULTI_AI_MODELS = [
     { name: "VetroAI",    id: "vetroai",   color: "#3b82f6" },
     { name: "DeepSeek",   id: "airouter",  color: "#4d6bfe" },
-    { name: "Groq",       id: "groq",      color: "#10b981" },
+    { name: "VetroAI Fast", id: "groq",    color: "#10b981" },
     { name: "Gemini",     id: "gemini",    color: "#8b5cf6" },
     { name: "Web Search", id: "_web",      color: "#06b6d4", isWeb: true },
   ];
