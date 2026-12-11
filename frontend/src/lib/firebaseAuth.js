@@ -9,6 +9,9 @@ import {
   onIdTokenChanged,
   createUserWithEmailAndPassword,
   signInWithEmailAndPassword,
+  setPersistence,
+  browserLocalPersistence,
+  browserSessionPersistence,
   fetchSignInMethodsForEmail,
   sendPasswordResetEmail,
   sendEmailVerification,
@@ -92,10 +95,11 @@ export async function consumeRedirectResult() {
   }
 }
 
-/** Email + password sign-in. */
-export async function signInWithEmail(email, password) {
+/** Email + password sign-in. `remember` keeps the session across browser restarts. */
+export async function signInWithEmail(email, password, remember = true) {
   requireAuth();
   try {
+    await setPersistence(auth, remember ? browserLocalPersistence : browserSessionPersistence).catch(() => {});
     const { user } = await signInWithEmailAndPassword(auth, email, password);
     return user;
   } catch (err) {

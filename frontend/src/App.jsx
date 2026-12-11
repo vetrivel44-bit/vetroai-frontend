@@ -78,7 +78,7 @@ import StructuredResponseRenderer from "./components/structured/StructuredRespon
 
 const STRUCT_TYPE_RE = /"type"\s*:\s*"(location|route|chart|timeline|comparison_table|comparison|metrics|architecture|gallery|visual_gallery|collapsible|editor|results|onboarding|mcq)"/;
 const hasStructuredContent = (text) => !!text && STRUCT_TYPE_RE.test(text);
-import AuthHeroBird from "./components/AuthHeroBird";
+import PixelSunrise from "./components/PixelSunrise";
 import ResearchActivity from "./components/ResearchActivity";
 import DeepSearchIntro, { DeepSearchExamples } from "./components/DeepSearchIntro";
 import { settleResearch } from "./lib/research";
@@ -5018,6 +5018,7 @@ export default function App() {
   const [authError, setAuthError] = useState("");
   const [authLoading, setAuthLoading] = useState(false);
   const [showPass, setShowPass]   = useState(false);
+  const [keepSignedIn, setKeepSignedIn] = useState(false);
   // Email of a signed-up account still waiting on its verification link, or
   // null. While set, the auth screen shows "Verify your email" instead of the
   // form, and the account gets no access to the app.
@@ -5659,7 +5660,7 @@ export default function App() {
         await signUpWithEmail(email, authPassword, authName.trim());
         setResendIn(60);
       } else {
-        const signedIn = await signInWithEmail(email, authPassword);
+        const signedIn = await signInWithEmail(email, authPassword, keepSignedIn);
         if (!needsEmailVerification(signedIn)) addToast("Welcome back!", "success", 2500);
       }
       setAuthPassword("");
@@ -9630,24 +9631,28 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
 
   if (!user) return (
     <div className="auth-page-v3">
-      {/* Hero side */}
-      <div className="auth-hero-side auth-hero-sky">
-        <div className="auth-hero-orb orb1" />
-        <div className="auth-hero-orb orb2" />
-        <div className="auth-hero-orb orb3" />
-        <AuthHeroBird />
-        <div className="auth-hero-content">
-          <div className="auth-hero-logo">
-            <VetroLogo width={160} />
-            <div className="logo-ver" style={{ marginTop: 6 }}>v2.3</div>
-          </div>
-          <h1 className="auth-hero-headline">Your AI study<br />companion.</h1>
-          <p className="auth-hero-sub">Smart answers, live web search, YouTube notes, image generation, code playground and more — all in one place.</p>
-          <div className="auth-hero-features">
-            {[[<Zap size={16} />,"Instant answers"],[<Globe size={16} />,"Live web search"],[<Play size={16} />,"YouTube notes"],[<Terminal size={16} />,"Code Playground"],[<Paintbrush size={16} />,"AI image gen"],[<Brain size={16} />,"Memory across chats"]].map(([ic,lb]) => (
-              <div key={lb} className="auth-hero-feat"><span>{ic}</span>{lb}</div>
+      {/* Hero side: pixel sunrise, content on top */}
+      <div className="auth-hero-side auth-hero-sunrise pixel-sunrise-panel">
+        <PixelSunrise />
+        <div className="ps-layer ahs-top">
+          <VetroLogo width={170} />
+          <span className="ahs-ver">v2.3</span>
+        </div>
+        <div className="ps-layer ahs-main">
+          <h1 className="ahs-headline">Your AI study<br /><em>companion.</em></h1>
+          <p className="ahs-sub">Smart answers, live web search, YouTube notes, image generation and a code playground — with memory that carries across chats.</p>
+          <div className="ahs-pills">
+            {[[<Zap size={15} />,"Instant answers"],[<Globe size={15} />,"Live web search"],[<Play size={15} />,"YouTube notes"],[<Terminal size={15} />,"Code playground"],[<Paintbrush size={15} />,"AI image gen"],[<Brain size={15} />,"Memory across chats"]].map(([ic,lb]) => (
+              <span key={lb} className="ahs-pill">{ic}{lb}</span>
             ))}
           </div>
+        </div>
+        <div className="ps-layer ahs-foot">
+          <span>© 2026 VetroAI</span>
+          <a href="https://vetroai-frontend.pages.dev/privacy" target="_blank" rel="noopener noreferrer">Privacy</a>
+          <a href="https://vetroai-frontend.pages.dev/terms" target="_blank" rel="noopener noreferrer">Terms</a>
+          <a href="mailto:support@vetroai.app">Help</a>
+          <span className="ahs-hint">Hover the pixels</span>
         </div>
       </div>
 
@@ -9680,7 +9685,7 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
           <div className="auth-form-header">
             <div className="afp-brand"><VetroLogo width={128} /></div>
             <h2 className="auth-form-title">{authMode === "login" ? "Welcome back" : "Create your account"}</h2>
-            <p className="auth-form-sub">{authMode === "login" ? "Sign in to continue your conversations." : "Free forever. Set up in under a minute."}</p>
+            <p className="auth-form-sub">{authMode === "login" ? "Sign in to pick up right where you left off." : "Free forever. Set up in under a minute."}</p>
           </div>
 
           <div className="afp-tabs" role="tablist" data-mode={authMode}>
@@ -9705,7 +9710,7 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
                   disabled={authLoading}
                 />
               </div>
-              <div className="auth-divider-row"><span /><em>or continue with email</em><span /></div>
+              <div className="auth-divider-row"><span /><em>or with email</em><span /></div>
             </>
           ) : null}
 
@@ -9741,6 +9746,13 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
                 </button>
               </span>
             </label>
+            {authMode === "login" && (
+              <label className="afp-check">
+                <input type="checkbox" checked={keepSignedIn} onChange={e => setKeepSignedIn(e.target.checked)} />
+                <span className="afp-box" aria-hidden="true" />
+                Keep me signed in
+              </label>
+            )}
             {authNotice && <div className="auth-notice auth-notice-ok">{authNotice}</div>}
             {authError && (
               <div className={`auth-notice ${authError.includes("created") ? "auth-notice-ok" : "auth-notice-err"}`}>{authError}</div>
@@ -9750,7 +9762,7 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
             </button>
           </form>
 
-          <p className="afp-legal">By continuing you agree to use VetroAI responsibly.</p>
+          <p className="afp-legal">By continuing you agree to VetroAI’s <a href="https://vetroai-frontend.pages.dev/terms" target="_blank" rel="noopener noreferrer">Terms</a> and <a href="https://vetroai-frontend.pages.dev/privacy" target="_blank" rel="noopener noreferrer">Privacy Policy</a>.</p>
           </>)}
         </div>
       </div>
