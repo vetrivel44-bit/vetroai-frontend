@@ -14,7 +14,6 @@ import {
   sendEmailVerification,
   updateProfile,
   signOut,
-  fetchSignInMethodsForEmail,
 } from "firebase/auth";
 import { auth } from "../firebase.js";
 
