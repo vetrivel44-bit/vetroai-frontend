@@ -614,6 +614,24 @@ export const PLUGIN_CATALOG = [
     commands: [command("eli5", "Explain something simply", "Explain simply: {args}")],
     connectors: [],
   },
+  {
+    id: "source-tutor",
+    // Also switched on by the composer's "Only from my files" toggle
+    // (App.jsx), whether or not it's installed.
+    name: "From My Sources",
+    tagline: "Answers only from your PDFs, slides and videos",
+    description: "Study from your own material: answers come only from the files or YouTube video you give, with the page or timestamp for each point.",
+    category: "Learning",
+    icon: "notes",
+    color: "#0f766e",
+    aliases: ["sources", "my sources", "from my sources", "my notes"],
+    keywords: ["pdf", "notes", "textbook", "slides", "lecture", "transcript", "cite", "page", "grounded", "only from", "syllabus"],
+    triggers: ["from my notes", "from the pdf", "according to the pdf", "from the video", "from my slides", "from this file"],
+    skills: [skill("grounded", "Answer from the sources", "Only what the material says, with page and time citations.",
+      "Answer only from the material the user attached or linked (files, slides, a video transcript). Don't add facts from general knowledge; if the material doesn't cover the question, say so plainly and name the closest part it does cover. After each point, cite where it comes from: [p. N] for a page (the text marks pages as [Page N]), [m:ss] for a video time (the transcript marks times as [m:ss]), or the file name when there are several. Quote short definitions and numbers exactly.")],
+    commands: [command("sources", "Answer only from the attached files or video", "Answer only from my attached material, with page or timestamp citations: {args}")],
+    connectors: [],
+  },
 
   // ── Creative, travel, career ────────────────────────────────────────────
   {

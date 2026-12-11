@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { Check, ChevronDown, Mic, MicOff, X } from "lucide-react";
+import { Check, ChevronDown, HelpCircle, Lightbulb, Mic, MicOff, Sparkles, X } from "lucide-react";
 import "./VoiceMode.css";
 
 // OpenAI's tts-1 voices, spoken by AI Router on the backend (/api/tts): fast,
@@ -15,6 +15,24 @@ const VOICES = [
   { id: "onyx", name: "Onyx", note: "Deep and relaxed", accent: "Natural" },
 ];
 
+// Tutor shortcuts: each sends one of these as the person's next turn.
+const TUTOR_ASKS = {
+  simpler: "Explain that again more simply, with an everyday comparison. Keep it short: I'm listening, not reading.",
+  example: "Give me one short, concrete example of that.",
+  check: "Ask me one short question to check I understood that. Wait for my answer, then tell me if I'm right and why.",
+};
+
+// A reply as plain spoken text for the caption: no code, links or markdown.
+function captionText(markdown, max = 280) {
+  const plain = String(markdown || "")
+    .replace(/```[\s\S]*?(```|$)/g, " ")
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/[#>*_`|~]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return plain.length > max ? `${plain.slice(0, max).replace(/\s+\S*$/, "")}…` : plain;
+}
+
 /**
  * Full-screen voice conversation, kept deliberately quiet: a small soft
  * shape that moves differently while listening, thinking and speaking, one
@@ -23,6 +41,7 @@ const VOICES = [
 export default function VoiceMode({
   listening, hearing, speaking, thinking, muted,
   voice, onVoiceChange, onOrb, onMute, onClose,
+  caption = "", onTutor,
 }) {
   const [picking, setPicking] = useState(false);
   const current = VOICES.find((v) => v.id === voice) || VOICES[0];
@@ -68,7 +87,19 @@ export default function VoiceMode({
           <i /><i /><i />
         </button>
         <p className="vm-line" aria-live="polite">{line}</p>
+        {caption && (state === "speaking" || state === "listening" || state === "idle") && (
+          <p className="vm-caption">{captionText(caption)}</p>
+        )}
       </main>
+
+      {/* Tutor shortcuts, once there's something to build on. */}
+      {onTutor && caption && !thinking && (
+        <nav className="vm-tutor" aria-label="Tutor shortcuts">
+          <button type="button" onClick={() => onTutor(TUTOR_ASKS.simpler)}><Sparkles size={15} /> Simpler</button>
+          <button type="button" onClick={() => onTutor(TUTOR_ASKS.example)}><Lightbulb size={15} /> Example</button>
+          <button type="button" onClick={() => onTutor(TUTOR_ASKS.check)}><HelpCircle size={15} /> Check me</button>
+        </nav>
+      )}
 
       <footer className="vm-controls">
         <button type="button" className={`vm-btn${muted ? " is-on" : ""}`} onClick={onMute} aria-pressed={muted} aria-label={muted ? "Turn microphone on" : "Turn microphone off"} title={muted ? "Unmute" : "Mute"}>

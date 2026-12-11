@@ -82,6 +82,21 @@
 @keyframes vmEllipsis { 0% { content: ""; } 25% { content: "."; } 50% { content: ".."; } 75% { content: "..."; } }
 
 /* ── Controls ────────────────────────────────────────────── */
+/* Live caption of the reply, and the tutor shortcuts above the controls. */
+.vm-caption {
+  margin: 0; max-width: 520px; padding: 0 8px; text-align: center;
+  font-size: 15px; line-height: 1.55; color: var(--vm-ink); opacity: .78;
+  display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden;
+}
+.vm-tutor { display: flex; justify-content: center; flex-wrap: wrap; gap: 8px; margin-bottom: 18px; }
+.vm-tutor button {
+  display: inline-flex; align-items: center; gap: 6px;
+  min-height: 38px; padding: 0 14px !important; border-radius: 999px;
+  border: 1px solid var(--vm-line) !important; font-size: 14px;
+  transition: background .15s ease;
+}
+.vm-tutor button:hover { background: var(--vm-hover) !important; }
+.vm-tutor svg { color: var(--vm-accent); }
 .vm-controls { display: flex; align-items: center; justify-content: center; gap: 20px; }
 .vm-btn {
   display: grid; place-items: center; width: 52px; height: 52px; border-radius: 50%;
