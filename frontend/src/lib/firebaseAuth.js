@@ -9,10 +9,12 @@ import {
   onIdTokenChanged,
   createUserWithEmailAndPassword,
   signInWithEmailAndPassword,
+  fetchSignInMethodsForEmail,
   sendPasswordResetEmail,
   sendEmailVerification,
   updateProfile,
   signOut,
+  fetchSignInMethodsForEmail,
 } from "firebase/auth";
 import { auth } from "../firebase.js";
 
@@ -94,8 +96,20 @@ export async function consumeRedirectResult() {
 /** Email + password sign-in. */
 export async function signInWithEmail(email, password) {
   requireAuth();
-  const { user } = await signInWithEmailAndPassword(auth, email, password);
-  return user;
+  try {
+    const { user } = await signInWithEmailAndPassword(auth, email, password);
+    return user;
+  } catch (err) {
+    if (err?.code === "auth/invalid-credential" || err?.code === "auth/wrong-password" || err?.code === "auth/user-not-found") {
+      try {
+        const methods = await fetchSignInMethodsForEmail(auth, email);
+        if (methods.includes("google.com") && !methods.includes("password")) {
+          throw Object.assign(new Error("google-account"), { code: "auth/google-account" });
+        }
+      } catch (e) { if (e.code === "auth/google-account") throw e; }
+    }
+    throw err;
+  }
 }
 
 /**
@@ -194,6 +208,8 @@ export function describeAuthError(err) {
       return "That doesn't look like a valid email address.";
     case "auth/weak-password":
       return "Password is too weak — use at least 6 characters.";
+    case "auth/google-account":
+      return "This account uses Google sign-in. Tap \"Continue with Google\" instead.";
     case "auth/invalid-credential":
     case "auth/wrong-password":
     case "auth/user-not-found":

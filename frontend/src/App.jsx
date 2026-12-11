@@ -2119,7 +2119,7 @@ function ShareModal({ onClose, t, messages }) {
             </div>
 
             <p className="claude-modal-policy-note">
-              Don't share personal information or third-party content without permission, and see our <a href="#" onClick={(e) => e.preventDefault()}>Usage Policy</a>.
+              Don't share personal information or third-party content without permission, and see our <a href="https://vetroai-frontend.pages.dev/privacy" target="_blank" rel="noopener noreferrer">Usage Policy</a>.
             </p>
 
             <div className="claude-modal-footer">
@@ -5238,7 +5238,9 @@ export default function App() {
   const [copiedAiIdx, setCopiedAiIdx]       = useState(null);
   const [copiedUserIdx, setCopiedUserIdx]   = useState(null);
   const [selectedMode, setSelectedMode]     = useState(MODES[0].id);
-  const [selectedProvider, setSelectedProvider] = useState("Auto");
+  const [selectedProvider, setSelectedProvider] = useState(() => {
+    try { return localStorage.getItem("vetroai_provider") || "Auto"; } catch { return "Auto"; }
+  });
   const isYtMode     = selectedMode === "youtube";
   const isWebMode    = selectedMode === "research" || selectedMode === "web_search";
   const isDeepSearch = selectedMode === "deep_search";
@@ -6458,6 +6460,8 @@ export default function App() {
         if (showSysPrompt)  { setShowSysPrompt(false); return; }
         if (showShare)      { setShowShare(false); return; }
         if (showBookmarks)  { setShowBookmarks(false); return; }
+        if (showSpaces)     { setShowSpaces(false); return; }
+        if (showArtifactsGallery) { setShowArtifactsGallery(false); return; }
         if (isSidebarOpen)  { setIsSidebarOpen(false); return; }
         if (isVoiceOpen)    { closeVoice(); return; }
         if (chatSearchOpen) { setChatSearchOpen(false); setChatSearchQuery(""); return; }
@@ -7595,7 +7599,7 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
       realtimeNotice: null,
       nearby: nearbyCard,
       // "Using Live Sports" above the reply.
-      usedPlugins: requestPlugins.map((id) => getPlugin(id)?.name).filter(Boolean),
+      usedPlugins: requestPlugins.filter((id) => id !== "code-runner").map((id) => getPlugin(id)?.name).filter(Boolean),
     };
     putMessages([...hist, emptyAssistantMsg]);
 
@@ -9156,7 +9160,7 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
                 {showModelPicker && <WorkspacePopup
                   currentProvider={selectedProvider}
                   currentEffort={selectedEffort}
-                  onSelectProvider={setSelectedProvider}
+                  onSelectProvider={(p) => { setSelectedProvider(p); try { localStorage.setItem("vetroai_provider", p); } catch {} }}
                   onSelectEffort={setSelectedEffort}
                   onClose={() => setShowModelPicker(false)}
                 />}

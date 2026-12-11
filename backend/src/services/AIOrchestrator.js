@@ -1788,7 +1788,7 @@ How to use them:
 
   providerLabel(name) {
     const labels = {
-      chatgpt: "ChatGPT", fable: "Claude Fable 5", airouter: "AI Router", groq: "Groq",
+      chatgpt: "ChatGPT", fable: "Claude Fable 5", airouter: "AI Router", groq: "VetroAI Fast",
       gemini: "Gemini", cohere: "Cohere", sarvam: "Sarvam",
     };
     return labels[name] || name || "The AI model";
