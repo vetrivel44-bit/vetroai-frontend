@@ -35,7 +35,12 @@ export function parseQuiz(code) {
     if (options.length < 2) throw new Error(`question ${i + 1} needs at least 2 options`);
     const answer = answerIndex(q.answer ?? q.correct, options);
     if (!(answer >= 0 && answer < options.length)) throw new Error(`question ${i + 1} has no valid answer`);
-    return { question: text(q.question), options, answer, explanation: text(q.explanation), example: text(q.example) };
+    // "marks": what the question is worth, when the quiz is out of marks.
+    const marks = Number(q.marks);
+    return {
+      question: text(q.question), options, answer, explanation: text(q.explanation), example: text(q.example),
+      ...(marks > 0 && marks <= 100 ? { marks } : {}),
+    };
   });
   return { title: text(Array.isArray(data) ? "" : data.title) || "Quick quiz", questions };
 }
@@ -44,12 +49,18 @@ export function parseQuiz(code) {
 export function scoreQuiz(quiz, picks) {
   const mistakes = [];
   let score = 0;
+  let marks = 0;
+  const marked = quiz.questions.some((q) => q.marks);
   quiz.questions.forEach((q, i) => {
-    if (picks[i] === q.answer) score++;
+    if (picks[i] === q.answer) { score++; marks += q.marks || 1; }
     else mistakes.push({ index: i, picked: picks[i] ?? null, ...q });
   });
   const total = quiz.questions.length;
-  return { score, total, percent: total ? Math.round((score / total) * 100) : 0, mistakes };
+  const result = { score, total, percent: total ? Math.round((score / total) * 100) : 0, mistakes };
+  if (!marked) return result;
+  // Out of marks: the percent follows the marks, not the question count.
+  const totalMarks = quiz.questions.reduce((sum, q) => sum + (q.marks || 1), 0);
+  return { ...result, marks, totalMarks, percent: Math.round((marks / totalMarks) * 100) };
 }
 
 export function verdict(percent) {
