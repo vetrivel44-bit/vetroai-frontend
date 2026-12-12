@@ -68,6 +68,9 @@ module.exports = {
     airouterGrokModel:   getEnv("AIROUTER_GROK_MODEL",   "spacexai/grok-4.20-non-reasoning"),
     airouterHaikuModel:  getEnv("AIROUTER_HAIKU_MODEL",  "anthropic/claude-haiku-5.5"),
     airouterQwenModel:   getEnv("AIROUTER_QWEN_MODEL",   "alibaba/qwen3.7-flash"),
+    // Reads pictures when a turn carrying images comes to AI Router (second
+    // after Gemini): Claude Haiku 5.5, about $0.10 in / $0.50 out per million.
+    airouterVisionModel: getEnv("AIROUTER_VISION_MODEL", "anthropic/claude-haiku-5.5"),
     // The only image generator: Gemini 3.1 Flash Lite Image (Nano Banana 2 Lite).
     airouterImageModel:  getEnv("AIROUTER_IMAGE_MODEL",  "google/gemini-3.1-flash-lite-image"),
     // Voice Mode's speech, on the same key: Voxtral Mini TTS through AI Router.

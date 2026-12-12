@@ -25,14 +25,16 @@ const council = require("./councilService");
 const { PICTURES_IN_CHAT, ABOUT_PICTURES } = require("../config/aboutVetroAI");
 
 // Adapters that read a message's `images` field, so they can be handed a
-// screenshot (see geminiAdapter.js / cohereAdapter.js). Order is preference:
-// Gemini leads, Cohere takes over when Gemini isn't configured or fails, and
-// Groq (its Qwen vision model, config.groqVisionModel) after that, so an
-// image question still has somewhere to go when Cohere is busy or down.
+// screenshot (see geminiAdapter.js / airouterAdapter.js / cohereAdapter.js).
+// Order is preference: Gemini leads; AI Router (Claude Haiku 5.5,
+// config.airouterVisionModel: better and cheaper than Cohere's vision model)
+// takes over when Gemini isn't configured or fails; then Cohere, which runs
+// on its own servers and so still answers if AI Router is down; then Groq
+// (its Qwen vision model, config.groqVisionModel).
 // Kept in one place because the primary pick, the retry budget and the
 // fallback walk all read it — letting them drift silently shrinks the budget
 // below the chain length, so the loop exits before trying the last provider.
-const VISION_PROVIDERS = ["gemini", "cohere", "groq"];
+const VISION_PROVIDERS = ["gemini", "airouter", "cohere", "groq"];
 // Ceiling on provider hops for one request. See where it's used for why it
 // isn't simply the configured-provider count.
 const MAX_FALLBACK_ATTEMPTS = 5;
@@ -794,8 +796,8 @@ How to use them:
     }
 
     // A request carrying an image can only go to a provider whose adapter reads
-    // the `images` field: Gemini, or Cohere on its vision model (see
-    // geminiAdapter.js / cohereAdapter.js). Everything else is text-only and
+    // the `images` field: Gemini, AI Router on Claude Haiku, Cohere or Groq on
+    // their vision models (see VISION_PROVIDERS). Everything else is text-only and
     // would describe a picture it never received. That covers screen control's
     // per-step screenshot and a normal chat turn whose images landed here
     // because Puter ran out of credits mid-analysis.

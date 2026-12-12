@@ -226,15 +226,37 @@ async function send(body, { stream, timeoutMs, model: wantedModel = defaultModel
   return res;
 }
 
+// Pictures attached to a message (`images: [{ mimeType, data }]`).
+const imagesOf = (m) => (Array.isArray(m?.images) ? m.images.filter((img) => img?.data && img?.mimeType) : []);
+const carriesImages = (messages) => messages.some((m) => imagesOf(m).length > 0);
+function visionModel() {
+  return config.airouterVisionModel || config.airouterHaikuModel || HAIKU_MODEL;
+}
+// The OpenAI-style message AI Router reads: text plus image_url parts. The
+// custom `images` key never goes upstream.
+function toOpenAIMessage(m) {
+  const images = imagesOf(m);
+  if (!images.length) {
+    const { images: _drop, ...rest } = m;
+    return rest;
+  }
+  const parts = [];
+  if (m.content) parts.push({ type: "text", text: String(m.content) });
+  for (const img of images) parts.push({ type: "image_url", image_url: { url: `data:${img.mimeType};base64,${img.data}` } });
+  return { role: m.role, content: parts };
+}
+
 async function generateStream(messages, options = {}) {
   // airouterModel is set only when this provider was picked by name; a
-  // fallback from another provider gets the default model.
+  // fallback from another provider gets the default model. A turn with
+  // pictures always goes to the vision model: the others are text-only.
   const { temperature, maxTokens, airouterModel, signal } = options;
   try {
     const startedAt = Date.now();
-    const model = airouterModel || defaultModel();
+    const vision = carriesImages(messages);
+    const model = vision ? visionModel() : (airouterModel || defaultModel());
     const res = await send({
-      messages,
+      messages: messages.map(toOpenAIMessage),
       temperature: temperature ?? config.airouterTemperature ?? 0.7,
       max_tokens: maxTokens ?? config.airouterMaxTokens ?? 8192,
     }, { stream: true, timeoutMs: startTimeoutMs(), model, signal });
@@ -287,6 +309,8 @@ function reasoningAlwaysOn() {
 }
 
 module.exports = {
+  visionModel,
+  toOpenAIMessage,
   generateStream,
   // How long the orchestrator waits for a reply to start, and for the next
   // chunk once it has (see above). Same as this adapter's own start limit.
