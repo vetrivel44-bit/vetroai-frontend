@@ -58,7 +58,8 @@ import { renderVisualBlock } from "./lib/visualBlocks";
 import { ReplyContext, findChoices } from "./lib/choices";
 import ChoicePanel from "./components/chat/visuals/ChoicePanel";
 import QuizSetupPanel from "./components/chat/visuals/QuizSetupPanel";
-import { quizSettingsText, shouldAskQuizSettings } from "./lib/quizSetup";
+import { coverageText, quizSettingsText, shouldAskQuizSettings, wantsQuiz } from "./lib/quizSetup";
+import { shrinkImage } from "./lib/shrinkImage";
 import { OpenBlockContext, openFenceTail, isStillStreaming } from "./lib/visualStream";
 import { applyToSession, canContinueInBackground } from "./lib/backgroundReplies";
 import { setSyncUid, persistList, persistPref, readLocalList, mergeLists, persistDeletion, rememberTombstones, compactLocalSessions } from "./lib/userStore";
@@ -7683,9 +7684,11 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
       if (validFiles.length !== filesData.length) {
         console.warn("[UPLOAD] Dropped", filesData.length - validFiles.length, "non-File entries from filesData");
       }
-      validFiles.forEach(f => fd.append("files", f));
+      // Photos go smaller (lib/shrinkImage.js): ten full-size ones were too
+      // big for the model and the reply failed.
+      (await Promise.all(validFiles.map(shrinkImage))).forEach(f => fd.append("files", f));
     } else if (filesData && (filesData instanceof File || filesData instanceof Blob)) {
-      fd.append("files", filesData);
+      fd.append("files", await shrinkImage(filesData));
     } else if (filesData) {
       console.warn("[UPLOAD] filesData is not a File/Blob:", typeof filesData, filesData);
     }
@@ -8828,7 +8831,11 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
     setQuizSetupOpen(false);
     // The chosen settings go to the model with the message (quizBrief, read
     // when the request is made); the bubble keeps what the person typed.
-    const quizBrief = quizSettings ? quizSettingsText(quizSettings) : "";
+    // A quiz from files made without the panel (settings typed) still has
+    // to cover every photo and everything in them.
+    const quizBrief = quizSettings
+      ? quizSettingsText({ ...quizSettings, photoCount: selFiles.length })
+      : selFiles.length && !prefill && wantsQuiz(text, draftPlugins) ? `Quiz: ${coverageText(selFiles.length)}` : "";
     // Of those, the ones whose answer should come as a file: chips, and a
     // command that makes one (/sheet, not /formula).
     const filePlugins = [...new Set([...(prefill ? [] : composerPlugins), ...(slash?.file ? [slash.pluginId] : [])])];

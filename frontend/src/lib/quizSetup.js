@@ -47,7 +47,16 @@ export function marksPlan(marks) {
   return { total, each, full, rest, questions: full + (rest ? 1 : 0) };
 }
 
-export function quizSettingsText({ difficulty, marks }) {
+// What the quiz must cover: every photo/file and everything in them.
+export function coverageText(photoCount = 0, questions = 0) {
+  const n = Math.max(0, Math.round(Number(photoCount) || 0));
+  const spread = n > 1
+    ? `There are ${n} attached photos/files: read every one of them, and spread the questions over all ${n} in order, at least one from each${questions && questions < n ? " (put two photos' points in one question where needed)" : ""}. `
+    : "";
+  return `${spread}Cover each and everything in them: every topic, heading, definition, key fact, number, date, formula, diagram and example shown. Don't miss any part, don't repeat a point while another part is still untested, and never ask about something they don't show.`;
+}
+
+export function quizSettingsText({ difficulty, marks, photoCount = 0 }) {
   const level = DIFFICULTIES.find((d) => d.id === difficulty) || DIFFICULTIES[1];
   const plan = marksPlan(marks);
   const split = plan.rest
@@ -60,7 +69,7 @@ export function quizSettingsText({ difficulty, marks }) {
     mixed: "mixed: start easy and get harder",
   }[level.id];
   return `Quiz settings: difficulty ${level.label} (${how}); total ${plan.total} marks = ${split}. `
-    + `Make exactly ${plan.questions} questions, based only on what is in the attached photos/files (read them carefully; never ask about something they don't show). `
+    + `Make exactly ${plan.questions} questions, based only on what is in the attached photos/files. ${coverageText(photoCount, plan.questions)} `
     + "Reply with one short line, then one ```quiz block of strict JSON (the app plays and scores it; never show the questions or answers outside it): "
     + '{"title":"...","questions":[{"question":"...","options":["...","...","...","..."],"answer":"B","marks":2,"explanation":"...","example":"..."}]} '
     + '— exactly 4 options, "answer" is the letter of the correct one (vary it), "marks" is that question\'s marks, "explanation" says simply why it is right.';
