@@ -104,7 +104,7 @@ const KINDS = [
   { re: /\b(schools?)\b/i, tags: [["amenity", "school"]], label: "School" },
   { re: /\b(colleges?|universit(y|ies))\b/i, tags: [["amenity", "college"], ["amenity", "university"]], label: "College" },
   { re: /\b(co-?working( spaces?)?)\b/i, tags: [["amenity", "coworking_space"], ["office", "coworking"]], label: "Coworking" },
-  { re: /\b(wedding halls?|function halls?|marriage halls?|event (halls?|venues?)|banquet( halls?)?|kalyana mandapams?|convention (halls?|centres?|centers?))\b/i, tags: [["amenity", "events_venue"], ["amenity", "conference_centre"]], label: "Event venue" },
+  { re: /\b(wedding halls?|function halls?|marriage halls?|(?<!taj )mahals?|event (halls?|venues?)|banquet( halls?)?|kalyana mandapams?|convention (halls?|centres?|centers?))\b/i, tags: [["amenity", "events_venue"], ["amenity", "conference_centre"]], label: "Event venue" },
   { re: /\b(bus( stops?| stations?| stands?| depots?)?)\b/i, tags: [["highway", "bus_stop"], ["amenity", "bus_station"]], label: "Bus stop" },
   // Metro stations are railway stations that OpenStreetMap marks as metro
   // (station=subway/light_rail, or "Metro" in the name or network).

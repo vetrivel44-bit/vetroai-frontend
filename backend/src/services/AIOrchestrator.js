@@ -11,7 +11,7 @@ const { clockLine, describeClock, detectClockQuestion, timeZoneForPlace } = requ
 const { buildAstrologyContext } = require("./astrologyContext");
 const { LIVE_INFO_PATTERNS, needsLiveInfo, isAboutSelf, isSmallTalk, isFollowUpRequest, plainReading } = require("./liveInfoIntent");
 const { decideSearch, searchQueryForTurn } = require("./searchIntentService");
-const { GROUNDING_RULE, SEARCH_ANSWER_STYLE, SEARCH_ANSWER_STYLE_SHORT, FOLLOW_UP_NOTE, leansOnContext, searchQueryFor, stripGalleryBlocks } = require("./searchGrounding");
+const { GROUNDING_RULE, SEARCH_ANSWER_STYLE, SEARCH_ANSWER_STYLE_SHORT, FOLLOW_UP_NOTE, leansOnContext, searchQueryFor, stripGalleryBlocks, withLocalTerms } = require("./searchGrounding");
 const { ABOUT_VETROAI } = require("../config/aboutVetroAI");
 const { READING_THE_USER, thisMessageNote } = require("../config/readingTheUser");
 const { TEACHING, teachingNeed, teachingNote } = require("../config/teaching");
@@ -1041,7 +1041,7 @@ How to use them:
           // The service enforces its own deadline and returns partial evidence
           // rather than throwing, so the outer race only guards a hung socket.
           searchRes = await withTimeout(
-            performAgenticSearch(searchQuery, {
+            performAgenticSearch(withLocalTerms(searchQuery), {
               ...researchProfile(params.effort),
               clock: params.clock,
               deadlineMs: RESEARCH_DEADLINE_MS,
@@ -1072,7 +1072,7 @@ How to use them:
           browsed = true;
         } else {
           // Deep and Max search wider and read more pages (searchEffort.js).
-          searchRes = await withTimeout(searchWeb(searchQuery, { clock: params.clock, effort: params.effort }), webSearchProfile(params.effort).timeoutMs + 2000, "Search timeout");
+          searchRes = await withTimeout(searchWeb(withLocalTerms(searchQuery), { clock: params.clock, effort: params.effort }), webSearchProfile(params.effort).timeoutMs + 2000, "Search timeout");
         }
         webContext = searchRes.context;
         compactContext = searchRes.compactContext || null;

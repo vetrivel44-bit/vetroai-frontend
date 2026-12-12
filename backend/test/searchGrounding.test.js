@@ -75,3 +75,11 @@ test("search answers are worked out, not hedged or handed back to the user", asy
   assert.doesNotMatch(sys, /say so rather than silently picking/);
   assert.match(sys, /give the right one/);
 });
+
+test("a mahal is searched as a marriage hall, not corrected to a mall", () => {
+  const { withLocalTerms } = require("../src/services/searchGrounding");
+  assert.match(withLocalTerms("biggest mahal in Salem"), /marriage hall/);
+  assert.equal(withLocalTerms("Taj Mahal history"), "Taj Mahal history");
+  assert.equal(withLocalTerms("best marriage mahal in Salem"), "best marriage mahal in Salem");
+  assert.equal(withLocalTerms("biggest mall in Salem"), "biggest mall in Salem");
+});
