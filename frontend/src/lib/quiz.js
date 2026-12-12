@@ -4,7 +4,8 @@
 //
 // {"title": "Photosynthesis", "questions": [
 //   {"question": "…", "options": ["…", "…", "…", "…"], "answer": "B",
-//    "marks": 1, "explanation": "why, in simple words", "example": "…"},
+//    "marks": 1, "explanation": "why, in simple words", "example": "…",
+//    "remember": "an easy way to never forget it (a mnemonic, a picture, a word trick)"},
 //   {"type": "blank", "question": "The ____ nerve supplies the diaphragm.",
 //    "answer": "phrenic", "accept": ["phrenic nerve"], "marks": 1, "explanation": "…"}]}
 //
@@ -80,7 +81,10 @@ export function isRight(q, pick) {
 }
 
 function parseQuestion(q, i) {
-  const base = { question: text(q?.question), explanation: text(q?.explanation), example: text(q?.example) };
+  // "remember": a memory trick, shown with a mistake at the end so a hard
+  // word or fact sticks (medical students asked for it).
+  const remember = text(q?.remember ?? q?.mnemonic ?? q?.memoryTip ?? q?.memory_tip);
+  const base = { question: text(q?.question), explanation: text(q?.explanation), example: text(q?.example), ...(remember ? { remember } : {}) };
   if (!base.question) throw new Error(`question ${i + 1} has no text`);
   const marks = Number(q.marks);
   const marked = marks > 0 && marks <= 100 ? { marks } : {};

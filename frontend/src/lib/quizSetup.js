@@ -79,8 +79,11 @@ export function coverageText(photoCount = 0, questions = 0) {
 // Spelling has to be perfect: medical students lose marks for it.
 export const SPELLING_RULE = "Spelling must be perfect: spell every term exactly as standard textbooks do (for medicine: Gray's Anatomy, Guyton, Robbins, KD Tripathi) and as the photos show; check each word before writing it. If a photo itself has a spelling mistake, use the correct spelling.";
 
-const MCQ_FORMAT = '{"question":"...","options":["...","...","...","..."],"answer":"B","marks":1,"explanation":"..."}';
-const BLANK_FORMAT = '{"type":"blank","question":"The ____ nerve supplies the diaphragm.","answer":"phrenic","accept":["phrenic nerve"],"marks":1,"explanation":"..."}';
+// Shown with each wrong answer at the end, so a hard word or fact sticks.
+export const REMEMBER_RULE = 'Every question whose answer is hard to remember or spell (a medical term, name, nerve, muscle, drug, dose, value, list or sequence) gets "remember": one short, easy way to never forget it — a well-known mnemonic (e.g. "C3, 4, 5 keeps the diaphragm alive"), a word-root or spelling trick (e.g. "PHRENic: phren = diaphragm, starts with PH"), a vivid picture or a rhyme. Only real, standard mnemonics, never one with a wrong fact; one sentence.';
+
+const MCQ_FORMAT = '{"question":"...","options":["...","...","...","..."],"answer":"B","marks":1,"explanation":"...","remember":"..."}';
+const BLANK_FORMAT = '{"type":"blank","question":"The ____ nerve supplies the diaphragm.","answer":"phrenic","accept":["phrenic nerve"],"marks":1,"explanation":"...","remember":"C3, 4, 5 keeps the diaphragm alive"}';
 
 function formatText(type, questions) {
   const kinds = {
@@ -92,7 +95,7 @@ function formatText(type, questions) {
   const brief = questions > 10
     ? '"explanation": one short simple sentence on why. Leave out "example" so the whole quiz fits.'
     : '"explanation": why it is right, in simple words; "example" (optional): an everyday example that makes it click.';
-  return `${kinds} ${brief}`;
+  return `${kinds} ${brief} ${REMEMBER_RULE}`;
 }
 
 export function quizSettingsText({ difficulty, marks, type = "both", photoCount = 0 }) {

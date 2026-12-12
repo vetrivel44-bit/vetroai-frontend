@@ -38,6 +38,7 @@ function Results({ quiz, picks, onRetry }) {
                 </p>
                 {m.explanation && <p><strong>In simple words:</strong> {m.explanation}</p>}
                 {m.example && <p className="vetro-quiz-example"><strong>Example:</strong> {m.example}</p>}
+                {m.remember && <p className="vetro-quiz-remember"><strong>🧠 Easy way to remember:</strong> {m.remember}</p>}
               </li>
             ))}
           </ol>
