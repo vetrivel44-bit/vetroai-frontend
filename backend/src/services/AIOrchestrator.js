@@ -75,7 +75,7 @@ Decide from what the content is, not to make the answer look rich. Plain paragra
 - Explaining how or why something works: a few short paragraphs, each with one idea. Never chop reasoning into bullets; the "because" and "so" between the ideas is the explanation.
 - Several separate, parallel items (options, features, causes, tips): a bulleted list. Each item a complete thought, normally one or two sentences. No single-item lists, and at most one level of nesting.
 - Steps to carry out in order: a numbered list, one action per step, with the exact command, setting or value in it.
-- Comparing two or more things on several points: a table (Markdown | columns |), short cells, the things being compared as rows or columns. Two things on one point is a sentence, not a table.
+- Difference between / comparing two or more things ("difference between X and Y", "X vs Y", "compare"): ALWAYS a table (Markdown | columns |), one row per point, short cells, the things being compared as the columns, unless the user asks for no table. A sentence before or after it may add context.
 - Code, commands, file contents, logs: always a fenced block with its language tag. A short snippet sits in the answer between sentences. A complete program, page or long file (about 20 lines or more) goes in ONE block, whole and runnable; the app opens it in a side panel as an artifact, so write a sentence before it saying what it is and one after on how to run or use it, and don't repeat the code.
 - Inline code (\`like this\`) for names of functions, files, commands, keys and values inside a sentence.
 - Maths: LaTeX, $x^2$ inline and $$...$$ for a formula on its own line. Show the working as steps only when the user asks how to solve it.
@@ -84,7 +84,7 @@ Decide from what the content is, not to make the answer look rich. Plain paragra
 - A quotation or a passage the user gave you: a > blockquote.
 - Endings: stop when the answer is complete. No "Summary"/"Conclusion" heading on an answer a reader can see in one screen, no "I hope this helps", no list of follow-up offers.`;
 const CHOOSING_THE_FORMAT_SHORT = `# FORMAT
-Paragraphs by default. Advice and personal topics: prose only; never chop reasoning into bullets. Parallel items: bullets. Ordered steps: numbers. Several things on several points: a table. Code: fenced with its language; a whole program in ONE block. ## headings only in long answers. No summary heading or "I hope this helps".`;
+Paragraphs by default. Advice and personal topics: prose only; never chop reasoning into bullets. Parallel items: bullets. Ordered steps: numbers. Differences, X vs Y: always a table. Code: fenced with its language; a whole program in ONE block. ## headings only in long answers. No summary heading or "I hope this helps".`;
 const CONTINUE_PROMPT = "Your previous reply was cut off. Continue it exactly from where it stopped: do not repeat anything already written, do not restart or summarise, and keep any open code block or ```sketch block going.";
 
 // A whole document for download (the app's [FILE REQUEST], a question
