@@ -57,3 +57,17 @@ test("question type comes from the message or the panel, and the brief asks for 
   assert.match(quizSettingsText({ difficulty: "easy", marks: 5, type: "mcq" }), /Every question is multiple choice/);
   assert.match(typedQuizBrief("hard fill in the blanks, 20 marks", 4), /fill in the blank/);
 });
+
+test("a hard answer comes with an easy way to remember it, shown with the mistake", async () => {
+  const { REMEMBER_RULE } = await import("../src/lib/quizSetup.js");
+  const quiz = parseQuiz(JSON.stringify({ questions: [
+    { type: "blank", question: "The ____ nerve supplies the diaphragm.", answer: "phrenic", remember: "C3, 4, 5 keeps the diaphragm alive." },
+    { question: "x?", options: ["a", "b"], answer: "A", mnemonic: "A comes first." },
+  ] }));
+  assert.equal(quiz.questions[0].remember, "C3, 4, 5 keeps the diaphragm alive.");
+  assert.equal(quiz.questions[1].remember, "A comes first.", "a mnemonic field is read too");
+  assert.equal(scoreQuiz(quiz, ["frenic", 0]).mistakes[0].remember, "C3, 4, 5 keeps the diaphragm alive.");
+  assert.match(quizSettingsText({ difficulty: "hard", marks: 20, type: "both" }), /"remember"/);
+  assert.match(REMEMBER_RULE, /never one with a wrong fact/);
+  assert.match(typedQuizBrief("hard quiz 10 marks", 2), /"remember"/);
+});

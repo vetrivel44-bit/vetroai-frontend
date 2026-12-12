@@ -247,3 +247,5 @@
 .vetro-quiz-spell { color: var(--q-bad); font-weight: 600; }
 .vetro-qs-chip.is-type { flex: 1 1 100px; }
 @media (max-width: 760px) { .vetro-qs-chip.is-type { flex: 1 1 calc(33% - 6px); } }
+/* A memory trick for a missed answer. */
+.vetro-quiz-remember { margin-top: 6px !important; padding: 8px 10px; border-radius: 8px; border-left: 3px solid #8B6CEF; background: rgba(139, 108, 239, 0.12); }
