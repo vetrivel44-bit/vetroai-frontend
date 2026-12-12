@@ -5,7 +5,7 @@ const geminiAdapter = require("../providers/geminiAdapter");
 const chatgptAdapter = require("../providers/chatgptAdapter");
 const fableAdapter = require("../providers/fableAdapter");
 const airouterAdapter = require("../providers/airouterAdapter");
-const cohereAdapter = require("../providers/cohereAdapter");
+const mistralAdapter = require("../providers/mistralAdapter");
 const sarvamAdapter = require("../providers/sarvamAdapter");
 const { decideProvider } = require("./deciderService");
 const { classifyComplexity } = require("./queryComplexity");
@@ -21,7 +21,7 @@ const PROVIDER_ALIASES = [
   [/gemini|google/i, "gemini"],
   [/^groq$|^vetroai\s*fast$/i, "groq"],
   [/ai[\s_-]?router|deepseek|\bling\b|grok[\s_-]*4\.20\b|qwen|^vetro\s?ai$/i, "airouter"],
-  [/cohere/i, "cohere"],
+  [/mistral/i, "mistral"],
   [/sarvam/i, "sarvam"],
 ];
 
@@ -40,9 +40,9 @@ const SEARCH_MODES = new Set(["web_search", "research", "deep_search"]);
 // What a message costs on each provider, cheapest first (0). Easy messages in
 // Auto go to the cheapest healthy one (smartRoute → getBestProvider with
 // preferCheap). Groq: free tier. AI Router (DeepSeek Flash), Gemini, Sarvam:
-// low-cost. Cohere: last resort. ChatGPT and Fable (Claude): premium, kept
+// low-cost. Mistral: last resort. ChatGPT and Fable (Claude): premium, kept
 // for the work that needs them. Update this when a provider's price changes.
-const COST_TIER = { groq: 0, airouter: 1, gemini: 1, sarvam: 1, cohere: 2, chatgpt: 3, fable: 3 };
+const COST_TIER = { groq: 0, airouter: 1, gemini: 1, sarvam: 1, mistral: 2, chatgpt: 3, fable: 3 };
 const costTier = (name) => COST_TIER[name] ?? 2;
 
 class ProviderManager {
@@ -58,7 +58,7 @@ class ProviderManager {
         isSuspended: false,
         lastFailure: 0,
         cooldown: 20000,
-        fallbacks: ["airouter", "groq", "gemini", "cohere"],
+        fallbacks: ["airouter", "groq", "gemini", "mistral"],
       },
       fable: {
         adapter: fableAdapter,
@@ -70,7 +70,7 @@ class ProviderManager {
         isSuspended: false,
         lastFailure: 0,
         cooldown: 20000,
-        fallbacks: ["airouter", "chatgpt", "groq", "gemini", "cohere"],
+        fallbacks: ["airouter", "chatgpt", "groq", "gemini", "mistral"],
       },
       airouter: {
         adapter: airouterAdapter,
@@ -82,7 +82,7 @@ class ProviderManager {
         isSuspended: false,
         lastFailure: 0,
         cooldown: 20000,
-        fallbacks: ["fable", "chatgpt", "groq", "gemini", "cohere"],
+        fallbacks: ["fable", "chatgpt", "groq", "gemini", "mistral"],
       },
       groq: {
         adapter: groqAdapter,
@@ -97,7 +97,7 @@ class ProviderManager {
         isSuspended: false,
         lastFailure: 0,
         cooldown: 20000,
-        fallbacks: ["airouter", "chatgpt", "gemini", "cohere"],
+        fallbacks: ["airouter", "chatgpt", "gemini", "mistral"],
       },
       gemini: {
         adapter: geminiAdapter,
@@ -109,7 +109,7 @@ class ProviderManager {
         isSuspended: false,
         lastFailure: 0,
         cooldown: 20000,
-        fallbacks: ["airouter", "groq", "cohere"],
+        fallbacks: ["airouter", "groq", "mistral"],
       },
       sarvam: {
         adapter: sarvamAdapter,
@@ -123,10 +123,10 @@ class ProviderManager {
         isSuspended: false,
         lastFailure: 0,
         cooldown: 20000,
-        fallbacks: ["airouter", "groq", "gemini", "cohere"],
+        fallbacks: ["airouter", "groq", "gemini", "mistral"],
       },
-      cohere: {
-        adapter: cohereAdapter,
+      mistral: {
+        adapter: mistralAdapter,
         // Deliberately the lowest weight so it's never auto-picked as the
         // primary provider — it only steps in once every other configured
         // provider above has failed or run out of credits.
@@ -156,7 +156,7 @@ class ProviderManager {
       fable: Boolean(config.fableRapidApiKey),
       groq: Boolean(config.groqApiKey),
       gemini: Boolean(config.geminiApiKey),
-      cohere: Boolean(config.cohereApiKey),
+      mistral: Boolean(config.mistralApiKey),
       sarvam: Boolean(config.sarvamApiKey),
     };
     return configured[providerName] === true;
@@ -277,7 +277,7 @@ class ProviderManager {
 
   getFallbackProvider(failedProvider, excludedProviders = []) {
     const p = this.providers[failedProvider];
-    const fallbackList = (p && p.fallbacks) ? p.fallbacks : ["airouter", "gemini", "groq", "cohere"];
+    const fallbackList = (p && p.fallbacks) ? p.fallbacks : ["airouter", "gemini", "groq", "mistral"];
     const excluded = new Set([failedProvider, ...excludedProviders]);
 
     // Auto-expire cooled-down suspensions first

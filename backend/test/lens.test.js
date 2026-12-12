@@ -33,15 +33,15 @@ test("the vision models are tried in order until one reads it", async () => {
   const result = await readAndTranslate({
     image: PHOTO,
     target: "en",
-    providers: ["gemini", "cohere", "groq"],
+    providers: ["gemini", "mistral", "groq"],
     ask: async (name) => {
       asked.push(name);
       if (name === "gemini") throw new Error("busy");
-      if (name === "cohere") return "sorry";
+      if (name === "mistral") return "sorry";
       return '{"language":"Hindi","text":"धूम्रपान निषेध","translation":"No smoking","explanation":"Smoking is not allowed here."}';
     },
   });
-  assert.deepEqual(asked, ["gemini", "cohere", "groq"]);
+  assert.deepEqual(asked, ["gemini", "mistral", "groq"]);
   assert.equal(result.translation, "No smoking");
   assert.equal(result.targetName, "English");
 });

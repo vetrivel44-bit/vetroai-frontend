@@ -11,7 +11,7 @@ const providerKeys = {
   groq: "groqApiKey",
   sarvam: "sarvamApiKey",
   gemini: "geminiApiKey",
-  cohere: "cohereApiKey",
+  mistral: "mistralApiKey",
 };
 
 function configureOnly(providerName) {

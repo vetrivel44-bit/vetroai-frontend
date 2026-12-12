@@ -4,7 +4,7 @@
 // the text in it, translated into the person's language, and what it means
 // for them (prices, warnings, what to fill in).
 //
-// Read by the models that can see images (Gemini, then Claude Haiku on AI Router, then Cohere's and Groq's
+// Read by the models that can see images (Gemini, then Claude Haiku on AI Router, then Mistral's and Groq's
 // vision models, whichever are configured), asked for plain JSON and checked
 // here. A photo with no readable text is described instead.
 

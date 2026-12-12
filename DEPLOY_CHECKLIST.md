@@ -13,13 +13,11 @@ Set these on the Render service (Environment → Environment Variables):
 
 | Variable | Value | Notes |
 |---|---|---|
-| `COHERE_API_KEY` | your key | **Required** for the fallback to exist at all. Without it Cohere is simply "unconfigured" and the chain ends where it did before. |
-| `COHERE_MODEL` | `command-r-plus-08-2024` | Optional, this is the default. |
-| `COHERE_VISION_MODEL` | `command-a-vision-07-2025` | Optional, this is the default. Change it if your account exposes a different vision model. |
+| `MISTRAL_API_KEY` | your key | **Required** for the last-resort fallback to exist at all (Mistral replaced Cohere). Without it Mistral is simply "unconfigured" and the chain ends where it did before. Get one at console.mistral.ai. |
+| `MISTRAL_MODEL` | `mistral-small-latest` | Optional, this is the default. It reads text and images. |
 
-The key you pasted in chat is in `backend/.env` locally, which is gitignored and
-was never committed. **Rotate it** in the Cohere dashboard — it has been in a
-chat transcript.
+`COHERE_API_KEY`, `COHERE_MODEL` and `COHERE_VISION_MODEL` are no longer read:
+delete them from Render.
 
 Then deploy: push `main`, or hit the Render deploy hook, or click Manual Deploy.
 
@@ -71,8 +69,8 @@ removing that needs a certificate (~$100–400/yr).
   run against live YouTube — the dev container blocks it. **Verify with the curl
   above.** If YouTube rate-limits the server IP it will just keep returning
   `success:false`.
-- **`command-a-vision-07-2025` is unverified on your account** for the same
-  reason. If Cohere rejects the name, set `COHERE_VISION_MODEL` — no code change.
+- **`mistral-small-latest` is unverified on your account** for the same
+  reason. If Mistral rejects the name, set `MISTRAL_MODEL` — no code change.
 - **Screen control accuracy is unproven.** The coordinate pipeline is verified
   end to end (the marker lands at 0px offset), but whether Gemini picks *good*
   coordinates from a real screenshot has never been tested — that needs a real

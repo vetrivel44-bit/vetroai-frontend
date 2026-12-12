@@ -34,7 +34,7 @@ test("Claude Fable 5 cannot fall through to Puter image analysis", () => {
 
 test("Claude Fable 5 backend requests go through the normal provider fallback chain", () => {
   // A dedicated "strictFable" no-fallback carve-out used to stop a Fable
-  // request from ever trying another provider — including Cohere — when
+  // request from ever trying another provider — including Mistral — when
   // Fable itself was out of quota. That's gone: an explicit "fable" pick now
   // goes through providerManager.getBestProvider/getFallbackProvider like
   // any other provider selection, so it can still get an answer.
