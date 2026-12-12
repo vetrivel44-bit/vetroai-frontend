@@ -47,3 +47,13 @@ test("a quiz out of marks is scored in marks", () => {
   assert.equal(r.percent, 40);
   assert.equal(scoreQuiz(parseQuiz('{"questions":[{"question":"a","options":["1","2"],"answer":"A"}]}'), [0]).totalMarks, undefined);
 });
+
+test("a quiz from many photos must cover every photo and everything in them", async () => {
+  const { coverageText } = await import("../src/lib/quizSetup.js");
+  const brief = quizSettingsText({ difficulty: "medium", marks: 20, photoCount: 10 });
+  assert.match(brief, /10 attached photos\/files: read every one/);
+  assert.match(brief, /at least one from each/);
+  assert.match(brief, /Cover each and everything/);
+  assert.match(coverageText(10, 5), /two photos' points in one question/);
+  assert.doesNotMatch(coverageText(1), /attached photos/);
+});

@@ -10,9 +10,14 @@ const { normalizePluginIds, normalizePluginContext } = require("../config/plugin
 if (!config.groqApiKey) {
   logger.warn("chatController.init", { note: "GROQ_API_KEY not set — chat requests will fail." });
 }
-// Each image rides along as base64 in the request body, so a whole album would
-// bloat every fallback attempt. Enough for a normal "look at these" turn.
-const MAX_VISION_IMAGES = 4;
+// Each image rides along as base64 in the request body. The app lets people
+// attach 10 (and shrinks photos first), so all 10 are read: with 4, a quiz
+// from 10 pages quietly left 6 out.
+const MAX_VISION_IMAGES = 10;
+// The image-reading model refuses one picture over ~5 MB (as base64), and a
+// whole request over ~30 MB; a photo from an old copy of the app that wasn't
+// shrunk is left out and said so, instead of the whole reply failing.
+const MAX_IMAGE_BASE64 = 5 * 1024 * 1024;
 
 const groq = config.groqApiKey ? new Groq({ apiKey: config.groqApiKey }) : null;
 const airouterAvailable = () => Boolean(config.airouterApiKey);
@@ -208,6 +213,33 @@ async function callAirouterChat({ messages, temperature = 0.4, maxTokens = 120 }
   return airouterAdapter.complete(messages, { temperature, maxTokens });
 }
 
+// The pictures go on the user's message for the model to read (chat()).
+function attachImages(lastUser, imageFiles, mode) {
+  const limit = mode === "computer_use" ? 1 : MAX_VISION_IMAGES;
+  const encoded = imageFiles.slice(0, limit).map((file) => ({
+    mimeType: file.mimetype,
+    data: file.buffer.toString("base64"),
+  }));
+  lastUser.images = encoded.filter((img) => img.data.length <= MAX_IMAGE_BASE64);
+  const tooBig = encoded.length - lastUser.images.length;
+  const notes = [];
+  if (imageFiles.length > limit) {
+    // Said plainly so the reply can't claim to have looked at all of them.
+    notes.push(`ONLY THE FIRST ${limit} OF ${imageFiles.length} ATTACHED IMAGES WERE SENT TO YOU. Say so rather than describing the ones you did not receive.`);
+  }
+  if (tooBig) {
+    logger.warn("chat.images.tooBig", { count: tooBig });
+    notes.push(`${tooBig} ATTACHED IMAGE${tooBig === 1 ? " WAS" : "S WERE"} TOO LARGE TO READ AND NOT SENT TO YOU. Tell the user to send ${tooBig === 1 ? "it" : "them"} again (a screenshot or a smaller photo works).`);
+  }
+  if (lastUser.images.length > 1) {
+    // With several pictures, models often answered about the first one only.
+    notes.push(`${lastUser.images.length} IMAGES ARE ATTACHED, in the order the user added them (Image 1 to Image ${lastUser.images.length}). Look at every one of them carefully and use all of them in your answer; nothing in any image may be skipped. When it helps, say which image you mean.`);
+  }
+  if (!lastUser.images.length) delete lastUser.images;
+  if (notes.length) lastUser.content = `${lastUser.content || ""}\n\n${notes.map((n) => `[${n}]`).join("\n")}`.trim();
+  return lastUser;
+}
+
 // ── MAIN CHAT HANDLER ─────────────────────────────────────────────────────────
 async function chat(req, res) {
   const reqId = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
@@ -289,17 +321,8 @@ async function chat(req, res) {
   if (imageFiles.length) {
     const lastUser = [...messages].reverse().find((m) => m.role === "user");
     if (lastUser) {
-      // One screenshot per screen-control step; a few for a normal chat turn,
-      // capped because each one is inlined as base64 in the request body.
-      const limit = mode === "computer_use" ? 1 : MAX_VISION_IMAGES;
-      lastUser.images = imageFiles.slice(0, limit).map((file) => ({
-        mimeType: file.mimetype,
-        data: file.buffer.toString("base64"),
-      }));
-      if (imageFiles.length > limit) {
-        // Said plainly so the reply can't claim to have looked at all of them.
-        lastUser.content = `${lastUser.content || ""}\n\n[ONLY THE FIRST ${limit} OF ${imageFiles.length} ATTACHED IMAGES WERE SENT TO YOU. Say so rather than describing the ones you did not receive.]`.trim();
-      }
+      // One screenshot per screen-control step; up to 10 for a chat turn.
+      attachImages(lastUser, imageFiles, mode);
     }
   }
 
@@ -627,4 +650,4 @@ async function screenIntent(req, res) {
   return successResponse(res, "Screen decision", { screen: decision.screen, by: decision.by });
 }
 
-module.exports = { chat, generateTitle, followUps, flashcards, getHealth, medicalAnswer, textToSpeech, getAttachmentContext, normalizeMessages, searchIntent, screenIntent };
+module.exports = { chat, attachImages, generateTitle, followUps, flashcards, getHealth, medicalAnswer, textToSpeech, getAttachmentContext, normalizeMessages, searchIntent, screenIntent };

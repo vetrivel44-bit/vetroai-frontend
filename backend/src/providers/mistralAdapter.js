@@ -13,10 +13,14 @@ const MODEL = "mistral-small-latest";
 
 const imagesOf = (m) => (Array.isArray(m?.images) ? m.images.filter((img) => img?.data && img?.mimeType) : []);
 
+// Mistral reads at most 8 pictures in one request; more and it refuses the
+// whole request.
+const MAX_IMAGES = 8;
+
 // Pictures (`images: [{mimeType, data}]`, see chatController) become
 // Mistral's content parts; its image_url is the data URL itself.
 function toContent(message) {
-  const images = imagesOf(message);
+  const images = imagesOf(message).slice(0, MAX_IMAGES);
   if (!images.length) return message.content;
   const parts = [];
   if (message.content) parts.push({ type: "text", text: String(message.content) });
