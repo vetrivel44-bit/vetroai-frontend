@@ -29,6 +29,17 @@ function model() {
 }
 
 async function generateStream(messages, options = {}) {
+  // No key of its own: the same Mistral Small through AI Router's key.
+  if (!config.mistralApiKey && config.airouterApiKey) {
+    const airouter = require("./airouterAdapter");
+    return airouter.generateStream(messages, {
+      temperature: options.temperature,
+      maxTokens: options.maxTokens ?? 4096,
+      signal: options.signal,
+      airouterModel: config.airouterMistralModel || "mistral/mistral-small",
+      keepModel: true,
+    });
+  }
   if (!config.mistralApiKey) {
     throw new ApiError(500, "Mistral API key not configured.");
   }

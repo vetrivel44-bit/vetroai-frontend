@@ -250,11 +250,13 @@ async function generateStream(messages, options = {}) {
   // airouterModel is set only when this provider was picked by name; a
   // fallback from another provider gets the default model. A turn with
   // pictures always goes to the vision model: the others are text-only.
-  const { temperature, maxTokens, airouterModel, signal } = options;
+  // `keepModel` (Mistral through AI Router): the given model reads the
+  // pictures itself.
+  const { temperature, maxTokens, airouterModel, signal, keepModel } = options;
   try {
     const startedAt = Date.now();
     const vision = carriesImages(messages);
-    const model = vision ? visionModel() : (airouterModel || defaultModel());
+    const model = vision && !(keepModel && airouterModel) ? visionModel() : (airouterModel || defaultModel());
     const res = await send({
       messages: messages.map(toOpenAIMessage),
       temperature: temperature ?? config.airouterTemperature ?? 0.7,

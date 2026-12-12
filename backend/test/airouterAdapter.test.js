@@ -271,3 +271,17 @@ test("a text turn keeps the picked model and sends no images key", withFetch([OK
   assert.equal(calls[0].body.model, "inclusionai/ling-3.0-flash");
   assert.ok(!("images" in calls[0].body.messages[0]));
 }));
+
+test("without its own key, Mistral Small goes through AI Router and reads the picture itself", withFetch([OK], async (calls) => {
+  const mistral = require("../src/providers/mistralAdapter");
+  const savedKey = config.mistralApiKey;
+  config.mistralApiKey = "";
+  try {
+    await mistral.generateStream([{ role: "user", content: "What is this?", images: [{ mimeType: "image/png", data: "AAAA" }] }]);
+  } finally {
+    config.mistralApiKey = savedKey;
+  }
+  assert.equal(calls[0].url, "https://api.airouter.in/v1/chat/completions");
+  assert.equal(calls[0].body.model, "mistral/mistral-small", "not swapped for the Haiku vision model");
+  assert.deepEqual(calls[0].body.messages[0].content[1], { type: "image_url", image_url: { url: "data:image/png;base64,AAAA" } });
+}));
