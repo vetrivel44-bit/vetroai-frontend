@@ -68,6 +68,10 @@ function displayName(modelId) {
   if (/haiku/i.test(id)) return "Claude Haiku 5.5";
   if (/qwen/i.test(id)) return "VetroAI";
   if (/gemini-2\.5-flash-lite/i.test(id)) return "Gemini 2.5 Flash Lite";
+  if (/gpt-oss-20b/i.test(id)) return "GPT-OSS 20B";
+  if (/glm-4\.7-flashx/i.test(id)) return "GLM-4.7 FlashX";
+  if (/gpt-4\.1-nano/i.test(id)) return "GPT-4.1 Nano";
+  if (/mistral/i.test(id)) return "Mistral Small";
   return "DeepSeek V4.1 Flash";
 }
 

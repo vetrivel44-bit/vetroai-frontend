@@ -67,12 +67,16 @@ test("a picked model that times out is tried again, never swapped for another mo
 test("Auto still moves on to another model when one times out", async (t) => {
   const calls = [];
   withAdapters(t, {
-    airouter: { generateStream: async (_m, options) => { calls.push(`airouter:${options?.airouterModel}`); throw new Error("Stream generation timeout"); } },
-    groq: { generateStream: async () => { calls.push("groq"); return say("Fallback answer."); } },
+    airouter: { generateStream: async (_m, options) => {
+      calls.push(options?.airouterModel);
+      if (calls.length === 1) throw new Error("Stream generation timeout");
+      return say("Fallback answer.");
+    } },
+    groq: { generateStream: async () => { calls.push("groq"); return say("Groq should not be asked."); } },
   });
   const r = await ask("Auto", "Explain how tides work");
   assert.equal(r.ok, true);
-  assert.deepEqual(calls, ["airouter:anthropic/claude-haiku-5.5", "groq"], "AI Router (Claude Haiku) is tried first in Auto, then the fallback");
+  assert.deepEqual(calls, ["openai/gpt-oss-20b", "zai/glm-4.7-flashx"], "Auto stays on AI Router: GPT-OSS 20B, then GLM-4.7 FlashX");
   assert.equal(shownAnswer(r.events), "Fallback answer.");
 });
 
