@@ -283,9 +283,9 @@ async function chat(req, res) {
   // images attached — so they have to survive for any mode, not just
   // computer_use, or the fallback answers about a picture it cannot see.
   //
-  // The gemini and cohere adapters read this field; the rest are text-only,
-  // which is why AIOrchestrator routes an image-carrying request to one of
-  // those two.
+  // The gemini, airouter (Claude Haiku), cohere and groq adapters read this
+  // field; the rest are text-only, which is why AIOrchestrator routes an
+  // image-carrying request to one of those (VISION_PROVIDERS).
   if (imageFiles.length) {
     const lastUser = [...messages].reverse().find((m) => m.role === "user");
     if (lastUser) {

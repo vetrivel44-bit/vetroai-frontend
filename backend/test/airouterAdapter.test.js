@@ -250,3 +250,24 @@ test("Claude Haiku 5.5 is sent to AI Router", withFetch([OK], async (calls) => {
   assert.equal(calls[0].body.model, "anthropic/claude-haiku-5.5");
   assert.equal(airouter.displayName(airouter.HAIKU_MODEL), "Claude Haiku 5.5");
 }));
+
+test("a turn with a picture goes to Claude Haiku 5.5 as image_url parts", withFetch([OK], async (calls) => {
+  await airouter.generateStream([
+    { role: "system", content: "Be brief." },
+    { role: "user", content: "What does this say?", images: [{ mimeType: "image/png", data: "AAAA" }] },
+  ], { airouterModel: "deepseek/deepseek-v4.1-flash" });
+  const body = calls[0].body;
+  assert.equal(body.model, "anthropic/claude-haiku-5.5", "a text-only model never gets the picture");
+  assert.equal(body.messages[0].content, "Be brief.");
+  assert.deepEqual(body.messages[1].content, [
+    { type: "text", text: "What does this say?" },
+    { type: "image_url", image_url: { url: "data:image/png;base64,AAAA" } },
+  ]);
+  assert.ok(body.messages.every((m) => !("images" in m)), "the custom images key stays on the server");
+}));
+
+test("a text turn keeps the picked model and sends no images key", withFetch([OK], async (calls) => {
+  await airouter.generateStream([{ role: "user", content: "hi", images: [] }], { airouterModel: "inclusionai/ling-3.0-flash" });
+  assert.equal(calls[0].body.model, "inclusionai/ling-3.0-flash");
+  assert.ok(!("images" in calls[0].body.messages[0]));
+}));

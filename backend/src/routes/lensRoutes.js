@@ -14,7 +14,7 @@ const logger = require("../utils/logger");
 const router = express.Router();
 
 // The vision models, best first: the same order chat uses for pictures.
-const VISION_ORDER = ["gemini", "cohere", "groq"];
+const VISION_ORDER = ["gemini", "airouter", "cohere", "groq"];
 
 const lensLimiter = rateLimit({
   windowMs: 60 * 1000,

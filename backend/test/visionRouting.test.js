@@ -26,27 +26,28 @@ function configureOnly(names) {
 
 // An image-carrying request must never land on a text-only adapter: those
 // ignore the `images` field entirely, so the model would describe a picture it
-// never received. Only gemini and cohere read it.
+// never received. Only gemini, airouter (Claude Haiku), cohere and groq read it.
 test("the vision fallback walk offers only image-capable providers", () => {
   configureOnly(["airouter", "groq", "gemini", "cohere"]);
   const attempted = new Set(["gemini"]);
-  assert.equal(orchestrator.nextFallback("gemini", attempted, true), "cohere");
+  assert.equal(orchestrator.nextFallback("gemini", attempted, true), "airouter");
 });
 
-test("after gemini and cohere, an image goes to groq's vision model", () => {
+test("after gemini, AI Router (Claude Haiku) reads the image, then cohere, then groq", () => {
   configureOnly(["airouter", "groq", "gemini", "cohere"]);
-  assert.equal(orchestrator.nextFallback("cohere", new Set(["gemini", "cohere"]), true), "groq");
+  assert.equal(orchestrator.nextFallback("airouter", new Set(["gemini", "airouter"]), true), "cohere");
+  assert.equal(orchestrator.nextFallback("cohere", new Set(["gemini", "airouter", "cohere"]), true), "groq");
 });
 
 test("the vision walk ends rather than handing an image to a text-only provider", () => {
   configureOnly(["airouter", "groq", "gemini", "cohere"]);
-  const attempted = new Set(["gemini", "cohere", "groq"]);
+  const attempted = new Set(["gemini", "airouter", "cohere", "groq"]);
   assert.equal(orchestrator.nextFallback("groq", attempted, true), null);
 });
 
-test("cohere alone can carry a vision request when gemini is unconfigured", () => {
-  configureOnly(["airouter", "groq", "cohere"]);
-  assert.equal(orchestrator.nextFallback("airouter", new Set(), true), "cohere");
+test("cohere can carry a vision request when gemini and AI Router are unconfigured", () => {
+  configureOnly(["groq", "cohere"]);
+  assert.equal(orchestrator.nextFallback("groq", new Set(), true), "cohere");
 });
 
 // The non-vision walk is unchanged, including spending the last attempt on
