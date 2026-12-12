@@ -41,7 +41,7 @@ const COUNCIL_SIZE = 3;
 // "airouter" is its default model), so AI Router's other models can stand
 // in too. Claude Fable and ChatGPT (paid per request) are left out unless
 // LLM_COUNCIL_MEMBERS names them.
-const MEMBER_ORDER = ["groq", "gemini", "cohere", "airouter", "airouter:Ling 3.0 Flash", "airouter:VetroAI", "sarvam", "airouter:Grok 4.20"];
+const MEMBER_ORDER = ["groq", "gemini", "mistral", "airouter", "airouter:Ling 3.0 Flash", "airouter:VetroAI", "sarvam", "airouter:Grok 4.20"];
 
 const SKIP_MODES = new Set(["computer_use", "research", "deep_search", "multi_ai"]);
 

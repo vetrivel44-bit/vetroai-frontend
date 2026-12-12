@@ -174,22 +174,22 @@ test("picked again after failing or timing out, Sarvam is tried first again", ()
 });
 
 test("Auto still skips a Sarvam that is failing", () => {
-  const saved = { sarvam: config.sarvamApiKey, cohere: config.cohereApiKey };
+  const saved = { sarvam: config.sarvamApiKey, mistral: config.mistralApiKey };
   config.sarvamApiKey = "test-key";
-  config.cohereApiKey = "test-key";
+  config.mistralApiKey = "test-key";
   const sarvamState = providerManager.providers.sarvam;
   try {
     providerManager.suspendProvider("sarvam", "Configuration problem: bad_model", 30 * 60 * 1000);
     assert.notEqual(providerManager.getBestProvider("chat", "Auto"), "sarvam");
   } finally {
     config.sarvamApiKey = saved.sarvam;
-    config.cohereApiKey = saved.cohere;
+    config.mistralApiKey = saved.mistral;
     sarvamState.isSuspended = false;
     sarvamState.consecutiveErrors = 0;
   }
 });
 
-// /api/chat with Sarvam picked, Sarvam's replies scripted one per call. Cohere
+// /api/chat with Sarvam picked, Sarvam's replies scripted one per call. Mistral
 // is configured too, so a test can see that no other model was asked.
 async function chatWithSarvam(t, replies, extraBody = {}) {
   const orchestrator = require("../src/services/AIOrchestrator");
@@ -200,11 +200,11 @@ async function chatWithSarvam(t, replies, extraBody = {}) {
   await new Promise((resolve) => server.once("listening", resolve));
   const baseUrl = `http://127.0.0.1:${server.address().port}`;
 
-  const saved = { sarvam: config.sarvamApiKey, cohere: config.cohereApiKey };
+  const saved = { sarvam: config.sarvamApiKey, mistral: config.mistralApiKey };
   const realFetch = global.fetch;
   const calls = { sarvam: 0, other: [], bodies: [] };
   config.sarvamApiKey = "test-key";
-  config.cohereApiKey = "test-key";
+  config.mistralApiKey = "test-key";
   sarvam.resetReplacements();
   global.fetch = async (url, init) => {
     const href = String(url);
@@ -217,7 +217,7 @@ async function chatWithSarvam(t, replies, extraBody = {}) {
   t.after(() => {
     global.fetch = realFetch;
     config.sarvamApiKey = saved.sarvam;
-    config.cohereApiKey = saved.cohere;
+    config.mistralApiKey = saved.mistral;
     orchestrator.setPickedAloneRetryDelay(1000);
     const s = providerManager.providers.sarvam;
     s.isSuspended = false;
@@ -425,24 +425,24 @@ test("a long answer that keeps reaching its token limit is continued until it's 
 test("Auto: a long answer that breaks off part-way is continued by the next model, not erased", async (t) => {
   const orchestrator = require("../src/services/AIOrchestrator");
   const saved = {};
-  for (const key of ["chatgptApiKey", "groqApiKey", "agnesApiKey", "airouterApiKey", "geminiApiKey", "fableRapidApiKey", "sarvamApiKey", "cohereApiKey"]) saved[key] = config[key];
+  for (const key of ["chatgptApiKey", "groqApiKey", "agnesApiKey", "airouterApiKey", "geminiApiKey", "fableRapidApiKey", "sarvamApiKey", "mistralApiKey"]) saved[key] = config[key];
   for (const key of Object.keys(saved)) config[key] = "";
   config.sarvamApiKey = "test-key";
-  config.cohereApiKey = "test-key";
+  config.mistralApiKey = "test-key";
   sarvam.resetReplacements();
   const realFetch = global.fetch;
   const opening = `The history of Chennai is long. ${"It grew as a port. ".repeat(20)}`;
   const bodies = [];
   global.fetch = async (url, init) => {
     const href = String(url);
-    if (!/api\.sarvam\.ai|api\.cohere\.ai/.test(href)) throw new Error(`unexpected request to ${href}`);
+    if (!/api\.sarvam\.ai|api\.mistral\.ai/.test(href)) throw new Error(`unexpected request to ${href}`);
     bodies.push(JSON.parse(init.body));
     return bodies.length === 1 ? breaksOffAfter(opening)() : sarvamSays("Today it is a major city.")();
   };
   t.after(() => {
     global.fetch = realFetch;
     Object.assign(config, saved);
-    for (const name of ["sarvam", "cohere"]) {
+    for (const name of ["sarvam", "mistral"]) {
       const p = providerManager.providers[name];
       if (p) { p.isSuspended = false; p.consecutiveErrors = 0; }
     }

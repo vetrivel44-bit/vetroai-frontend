@@ -25,16 +25,16 @@ const council = require("./councilService");
 const { PICTURES_IN_CHAT, ABOUT_PICTURES } = require("../config/aboutVetroAI");
 
 // Adapters that read a message's `images` field, so they can be handed a
-// screenshot (see geminiAdapter.js / airouterAdapter.js / cohereAdapter.js).
+// screenshot (see geminiAdapter.js / airouterAdapter.js / mistralAdapter.js).
 // Order is preference: Gemini leads; AI Router (Claude Haiku 5.5,
-// config.airouterVisionModel: better and cheaper than Cohere's vision model)
-// takes over when Gemini isn't configured or fails; then Cohere, which runs
+// config.airouterVisionModel: a strong, cheap image reader)
+// takes over when Gemini isn't configured or fails; then Mistral, which runs
 // on its own servers and so still answers if AI Router is down; then Groq
 // (its Qwen vision model, config.groqVisionModel).
 // Kept in one place because the primary pick, the retry budget and the
 // fallback walk all read it — letting them drift silently shrinks the budget
 // below the chain length, so the loop exits before trying the last provider.
-const VISION_PROVIDERS = ["gemini", "airouter", "cohere", "groq"];
+const VISION_PROVIDERS = ["gemini", "airouter", "mistral", "groq"];
 // Ceiling on provider hops for one request. See where it's used for why it
 // isn't simply the configured-provider count.
 const MAX_FALLBACK_ATTEMPTS = 5;
@@ -796,7 +796,7 @@ How to use them:
     }
 
     // A request carrying an image can only go to a provider whose adapter reads
-    // the `images` field: Gemini, AI Router on Claude Haiku, Cohere or Groq on
+    // the `images` field: Gemini, AI Router on Claude Haiku, Mistral or Groq on
     // their vision models (see VISION_PROVIDERS). Everything else is text-only and
     // would describe a picture it never received. That covers screen control's
     // per-step screenshot and a normal chat turn whose images landed here
@@ -857,12 +857,12 @@ How to use them:
     const pickedAlone = !voiceMode && !needsVision && currentProviderName
       && providerManager.pickedAlone(preferredProvider) === currentProviderName
       ? currentProviderName : null;
-    // Bounded, but not at the old 3: Cohere is every provider's last-resort
+    // Bounded, but not at the old 3: Mistral is every provider's last-resort
     // fallback, and a request has to be able to reach it once the others are
     // out of credits. Walking all 8 unbounded meant a full outage could hold
     // the user for 4-5 minutes (each hop can burn the per-attempt timeout plus
     // backoff) before showing anything, so the tail is capped here and
-    // `nextFallback` spends the final attempt on Cohere — bounded latency
+    // `nextFallback` spends the final attempt on Mistral — bounded latency
     // without giving up the "always answers" property.
     const maxAttempts = voiceMode ? (providerManager.isConfigured("airouter") ? 1 : 0)
       : pickedAlone ? PICKED_ALONE_TRIES
@@ -881,7 +881,7 @@ How to use them:
       this.sendVetroEvent(
         res,
         "error",
-        "Screen control needs a Gemini or Cohere API key configured on the backend — those are the providers here that can read the screenshot each step."
+        "Screen control needs a Gemini or Mistral API key configured on the backend — those are the providers here that can read the screenshot each step."
       );
       return false;
     }
@@ -1648,8 +1648,8 @@ How to use them:
   // failed provider's regular fallback list — that list is mostly text-only
   // models, which would be guessing at what's on screen.
   //
-  // `isLastAttempt` spends the final hop on Cohere: the retry budget is capped
-  // so a bad day can't hold the user for minutes, but Cohere is the universal
+  // `isLastAttempt` spends the final hop on Mistral: the retry budget is capped
+  // so a bad day can't hold the user for minutes, but Mistral is the universal
   // last resort, and a cap that stopped short of it would reintroduce exactly
   // the "no answer because everything else is out of credits" case it exists
   // to prevent.
@@ -1661,9 +1661,9 @@ How to use them:
       ) || null;
     }
     if (isLastAttempt
-      && !attemptedProviders.has("cohere")
-      && providerManager.isConfigured("cohere")) {
-      return "cohere";
+      && !attemptedProviders.has("mistral")
+      && providerManager.isConfigured("mistral")) {
+      return "mistral";
     }
     return providerManager.getFallbackProvider(failedProvider, [...attemptedProviders]);
   }
@@ -1791,7 +1791,7 @@ How to use them:
   providerLabel(name) {
     const labels = {
       chatgpt: "ChatGPT", fable: "Claude Fable 5", airouter: "AI Router", groq: "VetroAI Fast",
-      gemini: "Gemini", cohere: "Cohere", sarvam: "Sarvam",
+      gemini: "Gemini", mistral: "Mistral", sarvam: "Sarvam",
     };
     return labels[name] || name || "The AI model";
   }

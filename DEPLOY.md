@@ -151,7 +151,7 @@ jobs and courses use more than one.
 | `GROQ_MODEL` | `openai/gpt-oss-120b` | Chat, when Groq is picked or reached as a fallback. If it is still set to `llama-3.3-70b-versatile` on Render, remove it or change it. |
 | `GROQ_TITLE_MODEL` | `qwen/qwen3.8-27b` | Chat titles, with reasoning off, so they don't use the chat model's limit. |
 | `GROQ_FOLLOWUP_MODEL` | `qwen/qwen3.8-27b` | Suggested follow-up questions, the same way. |
-| `GROQ_VISION_MODEL` | `qwen/qwen3.8-27b` | Reading images when Cohere can't: the third vision provider after Gemini and Cohere. Only a model that reads images ever stands in for it. |
+| `GROQ_VISION_MODEL` | `qwen/qwen3.8-27b` | Reading images when the others can't: the last vision provider, after Gemini, Claude Haiku (AI Router) and Mistral. Only a model that reads images ever stands in for it. |
 | `GROQ_COURSE_MODELS` | `openai/gpt-oss-120b,qwen/qwen3.8-27b` | Courses written on Groq: chapters alternate between these, one at a time on each, so two models write about twice as fast as one. |
 | `GROQ_REQUEST_TOKEN_BUDGET` | `7800` | The most a single Groq request sends (prompt plus reply). Raise it for an account with higher limits. |
 

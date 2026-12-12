@@ -8316,7 +8316,7 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
             if (!isPuterCreditsError(puterErr)) throw puterErr;
             // Puter is out of credits/usage for this model — don't fail the chat,
             // fall through to the backend request below (which has its own
-            // provider fallback chain, down to Cohere) instead of surfacing this.
+            // provider fallback chain, down to Mistral) instead of surfacing this.
             puterCreditsExhaustedRef.current.add(effectivePuterProvider);
             addDebugLog("Puter.creditsExhausted", { reqId, provider: effectivePuterProvider, error: puterErr?.message, reason: classifyPuterFailure(puterErr) });
             ui.addToast(puterFailureToast(effectivePuterProvider, puterErr), "info", 4000);

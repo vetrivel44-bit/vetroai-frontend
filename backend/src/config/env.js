@@ -34,7 +34,7 @@ module.exports = {
     // strong enough that suggestions read the answer instead of a template.
     groqFollowUpModel:   getEnv("GROQ_FOLLOWUP_MODEL",  "qwen/qwen3.8-27b"),
     groqTitleModel:      getEnv("GROQ_TITLE_MODEL",     "qwen/qwen3.8-27b"),
-    // Groq's image-reading model: a second vision provider after Cohere.
+    // Groq's image-reading model: the last vision provider, after Mistral.
     groqVisionModel:     getEnv("GROQ_VISION_MODEL",    "qwen/qwen3.8-27b"),
     // A course on Groq alternates its chapters between these, two at once:
     // each model has its own per-minute limit, so two write twice as fast.
@@ -51,13 +51,11 @@ module.exports = {
     // The same key reads aloud (Bulbul, the Premium voices) and types out
     // Indian-language dictation (Saaras).
     sarvamSttModel:      getEnv("SARVAM_STT_MODEL",      "saaras:v3"),
-    // Cohere — universal last-resort fallback (see ProviderManager fallbacks).
-    // Uses Cohere's OpenAI-compatible endpoint so it streams standard SSE chunks.
-    cohereApiKey:        getEnv("COHERE_API_KEY",        ""),
-    cohereModel:         getEnv("COHERE_MODEL",          "command-r-plus-08-2024"),
-    // Multimodal sibling, used automatically when a request carries an image
-    // (computer mode's screenshots) — the text model above can't read one.
-    cohereVisionModel:   getEnv("COHERE_VISION_MODEL",   "command-a-vision-07-2025"),
+    // Mistral — universal last-resort fallback (see ProviderManager fallbacks),
+    // on its own servers. Mistral Small reads text and images, so one model
+    // covers both; about $0.10–0.15 in / $0.30–0.60 out per million tokens.
+    mistralApiKey:       getEnv("MISTRAL_API_KEY",       ""),
+    mistralModel:        getEnv("MISTRAL_MODEL",         "mistral-small-latest"),
     // Agnes AI — video generation only (videoController); no longer a chat model.
     agnesApiKey:         getEnv("AGNES_API_KEY",         ""),
     // AI Router (airouter.in) — OpenAI-compatible. VetroAI uses DeepSeek V4.1 Flash, Ling 3.0 Flash, Grok 4.20 Non-Reasoning and Qwen 3.7 Flash (shown as "VetroAI") there.
@@ -91,7 +89,7 @@ module.exports = {
     thinkingEnabled:     getEnv("THINKING_ENABLED", "true") !== "false",
     // The council (services/councilService.js): hard questions are answered
     // by a few other models first. "off" turns it off; LLM_COUNCIL_MEMBERS
-    // ("groq,gemini,cohere") picks who sits on it.
+    // ("groq,gemini,mistral") picks who sits on it.
     councilEnabled:      getEnv("LLM_COUNCIL", "on") !== "off",
     // Auto mode sends easy messages (small talk, short simple questions) to
     // the cheapest healthy model and skips the routing decider for them

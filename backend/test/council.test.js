@@ -56,7 +56,7 @@ test("a long message is not a reason by itself", () => {
 });
 
 test("members are the available models other than the writer, free ones first", () => {
-  assert.deepEqual(council.pickMembers({ available: ["airouter", "groq", "gemini", "cohere", "fable"], chair: "airouter" }), ["groq", "gemini", "cohere"]);
+  assert.deepEqual(council.pickMembers({ available: ["airouter", "groq", "gemini", "mistral", "fable"], chair: "airouter" }), ["groq", "gemini", "mistral"]);
   assert.deepEqual(council.pickMembers({ available: ["groq", "gemini"], chair: "groq" }), ["gemini"]);
   assert.deepEqual(council.pickMembers({ available: ["groq"], chair: "groq" }), [], "nobody else: no council");
   assert.deepEqual(council.pickMembers({ available: ["groq", "fable", "gemini"], chair: "gemini", order: "fable, groq" }), ["fable", "groq"], "LLM_COUNCIL_MEMBERS");
@@ -79,19 +79,19 @@ test("members get a short brief, the search results and the last few turns", () 
 test("the council asks everyone at once and copes with a failure and a timeout", async () => {
   const updates = [];
   const result = await council.runCouncil({
-    members: ["groq", "gemini", "cohere"],
+    members: ["groq", "gemini", "mistral"],
     labelFor: (seat) => seat.provider.toUpperCase(),
     messages: [],
     timeoutMs: 80,
     ask: async ({ provider }) => {
       if (provider === "gemini") throw new Error("busy");
-      if (provider === "cohere") return new Promise(() => {});
+      if (provider === "mistral") return new Promise(() => {});
       return "<think>hmm</think>Go with the fixed rate.";
     },
     onUpdate: (snapshot) => updates.push(snapshot),
   });
   assert.equal(result.phase, "done");
-  assert.deepEqual(result.members.map((m) => [m.name, m.status]), [["GROQ", "answered"], ["GEMINI", "failed"], ["COHERE", "failed"]]);
+  assert.deepEqual(result.members.map((m) => [m.name, m.status]), [["GROQ", "answered"], ["GEMINI", "failed"], ["MISTRAL", "failed"]]);
   assert.equal(result.members[0].answer, "Go with the fixed rate.", "reasoning tags are dropped");
   assert.equal(updates[0].phase, "asking");
   assert.ok(updates[0].members.every((m) => m.status === "asking"));
@@ -99,8 +99,8 @@ test("the council asks everyone at once and copes with a failure and a timeout",
 });
 
 test("a model that can't answer is replaced by the next one in line", async () => {
-  const seats = council.pickSeats({ available: ["groq", "gemini", "cohere", "airouter"], chair: "gemini", modelOf: (s) => (s.provider === "airouter" ? `m-${s.variant || "default"}` : "") });
-  assert.deepEqual(seats.slice(0, 4).map((s) => `${s.provider}:${s.variant}`), ["groq:", "cohere:", "airouter:", "airouter:Ling 3.0 Flash"]);
+  const seats = council.pickSeats({ available: ["groq", "gemini", "mistral", "airouter"], chair: "gemini", modelOf: (s) => (s.provider === "airouter" ? `m-${s.variant || "default"}` : "") });
+  assert.deepEqual(seats.slice(0, 4).map((s) => `${s.provider}:${s.variant}`), ["groq:", "mistral:", "airouter:", "airouter:Ling 3.0 Flash"]);
   const asked = [];
   const result = await council.runCouncil({
     seats,
@@ -109,16 +109,16 @@ test("a model that can't answer is replaced by the next one in line", async () =
     timeoutMs: 60,
     ask: async (seat) => {
       asked.push(seat.variant || seat.provider);
-      if (seat.provider === "cohere") throw new Error("quota");
+      if (seat.provider === "mistral") throw new Error("quota");
       if (seat.provider === "airouter" && !seat.variant) return new Promise(() => {}); // too slow
       return `${seat.variant || seat.provider}: fixed rate.`;
     },
   });
   assert.deepEqual(result.members.map((m) => [m.name, m.status, m.standsInFor || null]), [
     ["groq", "answered", null],
-    ["cohere", "failed", null],
+    ["mistral", "failed", null],
     ["airouter", "failed", null],
-    ["Ling 3.0 Flash", "answered", "cohere"],
+    ["Ling 3.0 Flash", "answered", "mistral"],
     ["VetroAI", "answered", "airouter"],
   ]);
   assert.equal(result.members.filter((m) => m.status === "answered").length, 3, "still three answers");
@@ -127,7 +127,7 @@ test("a model that can't answer is replaced by the next one in line", async () =
 
 test("stand-ins stop when the council's time is up", async () => {
   const result = await council.runCouncil({
-    members: ["groq", "gemini", "cohere", "sarvam"],
+    members: ["groq", "gemini", "mistral", "sarvam"],
     size: 1,
     totalMs: 50,
     timeoutMs: 40,
@@ -186,7 +186,7 @@ test("the writer's notes hold every answer, and say never to mention them", () =
   const brief = council.chairBrief({ members: [
     { name: "Groq", status: "answered", answer: "Fixed rate, because rates may rise." },
     { name: "Gemini", status: "failed", answer: "" },
-    { name: "Cohere", status: "answered", answer: "Floating rate is cheaper today. ".repeat(80) },
+    { name: "Mistral", status: "answered", answer: "Floating rate is cheaper today. ".repeat(80) },
   ] }, { tight: true });
   assert.match(brief, /COUNCIL NOTES/);
   assert.match(brief, /2 other AI models/);
