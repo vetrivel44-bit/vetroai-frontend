@@ -59,6 +59,18 @@ function searchQueryFor(question, history = []) {
   return `${anchor.content.trim().replace(/\s+/g, " ").slice(0, 200)} — ${q}`;
 }
 
+// Local words a search engine "corrects" into something else: "biggest mahal
+// in Salem" came back as the biggest mall. In India a mahal is usually a
+// marriage hall (Kalyana Mahal), so the search says so, unless the message
+// is plainly about a palace.
+const MAHAL = /\bmahals?\b/i;
+const PALACE = /\b(taj|palace|palaces|fort|king|queen|maharaja|nawab|mughal|history|historic|heritage|built|architecture|monument)\b/i;
+function withLocalTerms(query) {
+  const q = String(query || "");
+  if (!MAHAL.test(q) || PALACE.test(q) || /marriage|wedding|kalyana|function hall/i.test(q)) return q;
+  return `${q} marriage hall (kalyana mahal)`;
+}
+
 // The ```json {"type": "visual_gallery", …} ``` blocks the app appends to replies.
 const GALLERY_BLOCK = /```json[^\n]*\n(?:(?!```)[\s\S])*?"type"\s*:\s*"visual_gallery"(?:(?!```)[\s\S])*```\n?/g;
 
@@ -67,4 +79,4 @@ function stripGalleryBlocks(text) {
   return typeof text === "string" ? text.replace(GALLERY_BLOCK, "").trim() : text;
 }
 
-module.exports = { GROUNDING_RULE, SEARCH_ANSWER_STYLE, SEARCH_ANSWER_STYLE_SHORT, FOLLOW_UP_NOTE, leansOnContext, searchQueryFor, stripGalleryBlocks };
+module.exports = { withLocalTerms, GROUNDING_RULE, SEARCH_ANSWER_STYLE, SEARCH_ANSWER_STYLE_SHORT, FOLLOW_UP_NOTE, leansOnContext, searchQueryFor, stripGalleryBlocks };
