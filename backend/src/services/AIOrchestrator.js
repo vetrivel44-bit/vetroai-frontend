@@ -369,7 +369,7 @@ If the user asks who/what you are, your name, what model or AI powers you, who b
 
 ${ABOUT_VETROAI}
 
-${READING_THE_USER}
+${lean ? READING_THE_USER.replace(/\n- Facts about a specific[^\n]*/, "") : READING_THE_USER}
 
 # MOST IMPORTANT RULE
 NEVER reply with unnecessary introductions, capability lists, greetings paragraphs, or "How I can help" sections unless the user explicitly asks.
