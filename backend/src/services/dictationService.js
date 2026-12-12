@@ -17,6 +17,10 @@
 // or it isn't sure, the clip is heard again in that language and the more
 // confident reading wins.
 //
+// First choice now: OpenAI's GPT Transcribe through AI Router (see below),
+// one fast request for every language. Everything after this describes the
+// fallback, used when it fails or isn't set up.
+//
 // Indian languages go to Sarvam (Saaras, made for them) when SARVAM_API_KEY
 // is set: when the person picked Tamil, Hindi, Telugu, Kannada, Malayalam,
 // Bengali, Marathi, Gujarati or Punjabi, when the language they type in is
@@ -145,7 +149,7 @@ function groqClient() {
 }
 
 /** Can recordings be typed out here? (A Groq or Sarvam key is set, or a test stands in.) */
-let available = () => !!config.groqApiKey || sarvamAvailable();
+let available = () => !!config.groqApiKey || sarvamAvailable() || gptAvailable();
 const dictationAvailable = () => available();
 
 // ── Sarvam (Indian languages) ───────────────────────────────────────────────
@@ -221,6 +225,93 @@ function sarvamFirst({ forced, hints }) {
  */
 const sarvamAfter = ({ detected, sureness, hints = [] }) => isIndian(detected)
   || (detected === "en" && hints.some(isIndian) && sureness !== null && sureness < FAIRLY_SURE_LOGPROB);
+
+// ── GPT Transcribe (first choice, every language) ───────────────────────────
+//
+// OpenAI's GPT Transcribe, through AI Router on its key: one request, so it is
+// fast, and it writes every language, including two mixed in one sentence
+// (Tanglish, Hinglish). The person's languages go along as a hint. Whisper and
+// Sarvam below stay as the fallback when it fails or isn't set up.
+
+const gptModel = () => (/^(off|none|false)$/i.test(config.dictationGptModel || "") ? "" : (config.dictationGptModel || "openai/gpt-transcribe"));
+const gptConfigured = () => !!config.airouterApiKey && !!gptModel();
+let gptAvailable = gptConfigured;
+// A short voice message answers in a second or two; a long recording gets
+// longer. Short enough that the fallback still finishes inside the app's wait.
+const gptTimeoutMs = (bytes) => Math.min(60000, 15000 + Math.round((bytes || 0) / 100000) * 1000);
+
+/** "The speaker may use Tamil and English." from the person's languages. */
+function languageHint(codes) {
+  const names = codes.map((c) => LANGUAGES[c]).filter(Boolean).map((n) => n.replace(/\b\w/g, (ch) => ch.toUpperCase()));
+  if (!names.length) return "";
+  const list = names.length === 1 ? names[0] : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+  return `The speaker may use ${list}, possibly mixed in one sentence. Write each word in the language and script it was spoken in.`;
+}
+
+/** Sends the audio to GPT Transcribe; resolves to its reply ({ text, language? }). Tests replace it. */
+let recogniseGpt = async ({ buffer, filename, type, language, hints = [] }) => {
+  const key = String(config.airouterApiKey || "").trim().replace(/^["']|["']$/g, "").replace(/^Bearer\s+/i, "");
+  const form = new FormData();
+  form.append("file", new Blob([buffer], { type }), filename);
+  form.append("model", gptModel());
+  form.append("response_format", "json");
+  if (language) form.append("language", language);
+  const hint = languageHint(language ? [language] : hints);
+  if (hint) form.append("prompt", hint);
+  const base = String(config.airouterBaseUrl || "https://api.airouter.in/v1").replace(/\/+$/, "");
+  const res = await fetch(`${base}/audio/transcriptions`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${key}`, "x-api-key": key },
+    body: form,
+    signal: AbortSignal.timeout(gptTimeoutMs(buffer.length)),
+  });
+  if (!res.ok) {
+    const err = new Error(`GPT Transcribe returned ${res.status}: ${(await res.text().catch(() => "")).slice(0, 200)}`);
+    err.status = res.status;
+    throw err;
+  }
+  return res.json();
+};
+
+// The language of a transcript from its script, for the app to remember:
+// Tamil script → ta. Latin text is left to the person's languages.
+const SCRIPTS = [
+  [/[\u0B80-\u0BFF]/, "ta"], [/[\u0C00-\u0C7F]/, "te"], [/[\u0C80-\u0CFF]/, "kn"], [/[\u0D00-\u0D7F]/, "ml"],
+  [/[\u0980-\u09FF]/, "bn"], [/[\u0A80-\u0AFF]/, "gu"], [/[\u0A00-\u0A7F]/, "pa"], [/[\u0D80-\u0DFF]/, "si"],
+  [/[\u0900-\u097F]/, "hi"], [/[\u0600-\u06FF]/, "ar"], [/[\u0590-\u05FF]/, "he"], [/[\u0E00-\u0E7F]/, "th"],
+  [/[\u3040-\u30FF]/, "ja"], [/[\uAC00-\uD7AF]/, "ko"], [/[\u4E00-\u9FFF]/, "zh"], [/[\u0400-\u04FF]/, "ru"],
+  [/[\u0370-\u03FF]/, "el"], [/[\u10A0-\u10FF]/, "ka"], [/[\u0530-\u058F]/, "hy"], [/[\u1200-\u137F]/, "am"],
+  [/[\u1780-\u17FF]/, "km"], [/[\u0E80-\u0EFF]/, "lo"], [/[\u1000-\u109F]/, "my"],
+];
+function languageOfText(text, hints = []) {
+  const t = String(text || "");
+  for (const [re, code] of SCRIPTS) {
+    if (!re.test(t)) continue;
+    // Shared scripts: the person's own language wins (Marathi, Nepali in
+    // Devanagari; Urdu, Persian in Arabic; Ukrainian in Cyrillic).
+    const same = hints.find((h) => SCRIPTS.find(([r]) => r.test(sampleOf(h)))?.[1] === code);
+    return same || code;
+  }
+  return /[a-z]/i.test(t) ? (hints.find((h) => !SCRIPTS.some(([r]) => r.test(sampleOf(h)))) || "en") : null;
+}
+// A letter in each script language's script, to tell which hints share one.
+const SAMPLE = { ta: "அ", te: "అ", kn: "ಅ", ml: "അ", bn: "অ", as: "অ", gu: "અ", pa: "ਅ", si: "අ", hi: "अ", mr: "अ", ne: "अ", sa: "अ", ar: "ا", ur: "ا", fa: "ا", ps: "ا", sd: "ا", he: "א", yi: "א", th: "ก", ja: "あ", ko: "가", zh: "中", yue: "中", ru: "д", uk: "д", be: "д", bg: "д", sr: "д", mk: "д", kk: "д", mn: "д", tg: "д", tt: "д", ba: "д", el: "α", ka: "ა", hy: "ա", am: "አ", km: "ក", lo: "ກ", my: "က" };
+const sampleOf = (code) => SAMPLE[code] || "";
+
+/** GPT Transcribe's reading as { text, language, duration }, or null so the fallback reads it. */
+async function hearGpt({ buffer, filename, type, language, hints }) {
+  if (!gptAvailable()) return null;
+  const startedAt = Date.now();
+  try {
+    const reply = await recogniseGpt({ buffer, filename, type, language, hints });
+    const text = String(reply?.text || "").replace(/\s+/g, " ").trim();
+    logger.info("dictation.gpt", { ms: Date.now() - startedAt, chars: text.length });
+    return { text, language: language || languageCode(reply?.language) || languageOfText(text, hints), duration: Number(reply?.duration) || null };
+  } catch (err) {
+    logger.warn("dictation.gpt.failed", { error: err?.message, status: err?.status, ms: Date.now() - startedAt });
+    return null;
+  }
+}
 
 // The model, then the others in case Groq retires one.
 const modelsToTry = () => [...new Set([config.dictationAsrModel, "whisper-large-v3", "whisper-large-v3-turbo"].filter(Boolean))];
@@ -357,7 +448,11 @@ async function transcribeDictation({ buffer, mimetype, language, hints } = {}) {
   const filename = `dictation.${EXTENSIONS[type]}`;
   const hinted = parseHints(hints);
 
-  // An Indian language picked, or the one they type in: Sarvam first.
+  // GPT Transcribe first: one fast request for any language.
+  const gpt = await hearGpt({ buffer, filename, type, language: forced, hints: hinted });
+  if (gpt) return finish(gpt, "gpt-transcribe");
+
+  // Fallback: an Indian language picked, or the one they type in: Sarvam first.
   const indian = sarvamFirst({ forced, hints: hinted });
   if (indian !== null) {
     const heard = await hearSarvam({ buffer, filename, type, language: indian || undefined });
@@ -413,7 +508,13 @@ module.exports = {
   MAX_BYTES,
   sarvamFirst,
   sarvamAfter,
-  // Tests stand in for Whisper and Sarvam.
+  languageOfText,
+  languageHint,
+  // Tests stand in for GPT Transcribe, Whisper and Sarvam.
+  setGptRecogniser: (fn) => {
+    recogniseGpt = fn || recogniseGpt;
+    gptAvailable = fn ? () => true : gptConfigured;
+  },
   setRecogniser: (fn) => { recognise = fn; available = () => true; },
   setSarvamRecogniser: (fn) => {
     const previous = { recognise: recogniseSarvam, available: sarvamAvailable };
