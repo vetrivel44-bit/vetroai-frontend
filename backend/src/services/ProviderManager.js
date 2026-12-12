@@ -156,7 +156,7 @@ class ProviderManager {
       fable: Boolean(config.fableRapidApiKey),
       groq: Boolean(config.groqApiKey),
       gemini: Boolean(config.geminiApiKey),
-      mistral: Boolean(config.mistralApiKey),
+      mistral: Boolean(config.mistralApiKey || config.airouterApiKey),
       sarvam: Boolean(config.sarvamApiKey),
     };
     return configured[providerName] === true;

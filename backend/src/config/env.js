@@ -56,6 +56,10 @@ module.exports = {
     // covers both; about $0.10–0.15 in / $0.30–0.60 out per million tokens.
     mistralApiKey:       getEnv("MISTRAL_API_KEY",       ""),
     mistralModel:        getEnv("MISTRAL_MODEL",         "mistral-small-latest"),
+    // Without MISTRAL_API_KEY, Mistral Small is reached through AI Router on
+    // its key (if AI Router names it differently, the closest id in its model
+    // list is used).
+    airouterMistralModel: getEnv("AIROUTER_MISTRAL_MODEL", "mistral/mistral-small"),
     // Agnes AI — video generation only (videoController); no longer a chat model.
     agnesApiKey:         getEnv("AGNES_API_KEY",         ""),
     // AI Router (airouter.in) — OpenAI-compatible. VetroAI uses DeepSeek V4.1 Flash, Ling 3.0 Flash, Grok 4.20 Non-Reasoning and Qwen 3.7 Flash (shown as "VetroAI") there.

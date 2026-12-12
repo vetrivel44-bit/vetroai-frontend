@@ -13,7 +13,7 @@ Set these on the Render service (Environment → Environment Variables):
 
 | Variable | Value | Notes |
 |---|---|---|
-| `MISTRAL_API_KEY` | your key | **Required** for the last-resort fallback to exist at all (Mistral replaced Cohere). Without it Mistral is simply "unconfigured" and the chain ends where it did before. Get one at console.mistral.ai. |
+| `MISTRAL_API_KEY` | optional | Mistral Small is the last-resort fallback (it replaced Cohere). With no key it runs through AI Router on `AIROUTER_API_KEY` (`AIROUTER_MISTRAL_MODEL`, default `mistral/mistral-small`). A key of its own (console.mistral.ai) sends it to Mistral directly, so it still answers when AI Router is down. |
 | `MISTRAL_MODEL` | `mistral-small-latest` | Optional, this is the default. It reads text and images. |
 
 `COHERE_API_KEY`, `COHERE_MODEL` and `COHERE_VISION_MODEL` are no longer read:
