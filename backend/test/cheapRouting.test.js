@@ -63,14 +63,15 @@ function withProviders(configured, fn) {
 test("an easy message in Auto goes to the cheapest healthy provider", () =>
   withProviders(["fable", "chatgpt", "airouter", "groq"], async () => {
     config.cheapRouting = true;
-    assert.equal(await providerManager.smartRoute("normal", "auto", "hi"), "groq");
-    // Groq down: the next cheapest, not the premium ones.
-    providerManager.providers.groq.isSuspended = true;
-    providerManager.providers.groq.lastFailure = Date.now();
+    // AI Router first: on Auto it answers with Claude Haiku 5.5, cheap and strong.
+    assert.equal(await providerManager.smartRoute("normal", "auto", "hi"), "airouter");
+    // AI Router down: the next cheapest, not the premium ones.
+    providerManager.providers.airouter.isSuspended = true;
+    providerManager.providers.airouter.lastFailure = Date.now();
     try {
-      assert.equal(await providerManager.smartRoute("normal", "auto", "what is photosynthesis"), "airouter");
+      assert.equal(await providerManager.smartRoute("normal", "auto", "what is photosynthesis"), "groq");
     } finally {
-      providerManager.providers.groq.isSuspended = false;
+      providerManager.providers.airouter.isSuspended = false;
     }
   }));
 

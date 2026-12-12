@@ -39,10 +39,13 @@ const SEARCH_MODES = new Set(["web_search", "research", "deep_search"]);
 
 // What a message costs on each provider, cheapest first (0). Easy messages in
 // Auto go to the cheapest healthy one (smartRoute → getBestProvider with
-// preferCheap). Groq: free tier. AI Router (DeepSeek Flash), Gemini, Sarvam:
-// low-cost. Mistral: last resort. ChatGPT and Fable (Claude): premium, kept
-// for the work that needs them. Update this when a provider's price changes.
-const COST_TIER = { groq: 0, airouter: 1, gemini: 1, sarvam: 1, mistral: 2, chatgpt: 3, fable: 3 };
+// preferCheap). AI Router first: on Auto it answers with Claude Haiku 5.5
+// (config.airouterAutoModel), a few hundredths of a cent a message and far
+// better than Groq's free tier, whose small prompt budget means a cut-down
+// prompt. Groq, Gemini, Sarvam: next. Mistral: last resort. ChatGPT and Fable
+// (Claude): premium, kept for the work that needs them. Update this when a
+// provider's price changes.
+const COST_TIER = { airouter: 0, groq: 1, gemini: 1, sarvam: 1, mistral: 2, chatgpt: 3, fable: 3 };
 const costTier = (name) => COST_TIER[name] ?? 2;
 
 class ProviderManager {

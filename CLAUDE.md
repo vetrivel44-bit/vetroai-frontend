@@ -86,6 +86,10 @@ Run `cd backend && npm install && node --test`.
 
 ## AI Router
 
+- On Auto, AI Router answers with Claude Haiku 5.5 (`AIROUTER_AUTO_MODEL`),
+  and easy messages go to AI Router first (`COST_TIER` in
+  `ProviderManager.js`): the owner wants every account to get strong answers
+  at low cost. Groq's free tier is the next fallback.
 - Models that always think first (`reasoningAlwaysOn`, AI Router) get at
   least 16k tokens per reply (thinking counts against max_tokens), and an
   all-thinking reply is retried with double the room before failing.

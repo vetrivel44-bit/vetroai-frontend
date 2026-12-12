@@ -781,6 +781,13 @@ How to use them:
   async processRequest(reqId, params, res) {
     const { messages, mode, provider: preferredProvider, memories } = params;
     let { options } = params;
+    // On Auto, every user gets the same strong, cheap model whenever AI Router
+    // answers (picked first for easy messages, or as a fallback): Claude
+    // Haiku 5.5 rather than DeepSeek, which thinks at length first.
+    const onAuto = !preferredProvider || ["auto", "undefined"].includes(String(preferredProvider).toLowerCase());
+    if (onAuto && !options?.airouterModel && config.airouterAutoModel) {
+      options = { ...(options || {}), airouterModel: config.airouterAutoModel };
+    }
     const voiceMode = params.voiceMode === true;
     const userQuery = messages[messages.length - 1]?.content || "";
 
