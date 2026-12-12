@@ -58,7 +58,7 @@ import { renderVisualBlock } from "./lib/visualBlocks";
 import { ReplyContext, findChoices } from "./lib/choices";
 import ChoicePanel from "./components/chat/visuals/ChoicePanel";
 import QuizSetupPanel from "./components/chat/visuals/QuizSetupPanel";
-import { coverageText, quizSettingsText, shouldAskQuizSettings, wantsQuiz } from "./lib/quizSetup";
+import { QUIZ_MAX_TOKENS, askedType, quizSettingsText, shouldAskQuizSettings, typedQuizBrief, wantsQuiz } from "./lib/quizSetup";
 import { shrinkImage } from "./lib/shrinkImage";
 import { OpenBlockContext, openFenceTail, isStillStreaming } from "./lib/visualStream";
 import { applyToSession, canContinueInBackground } from "./lib/backgroundReplies";
@@ -7471,7 +7471,10 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
     const effortConfig = EFFORT_LEVELS.find((item) => item.id === turnEffort) || EFFORT_LEVELS[1];
     // A whole document (a question paper's answers) needs room at any effort:
     // Medium's 4k tokens made a long paper run through many short parts.
-    const effectiveMaxTokens = Math.max(maxTokens, effortConfig.maxTokens, wantsSlides(userQuery) ? SLIDES_MAX_TOKENS : 0, documentTurn ? DOCUMENT_MAX_TOKENS : 0);
+    // A long quiz (20 questions with explanations) didn't fit in 4k tokens:
+    // it was cut off and broke. It gets the room to finish in one go.
+    const quizTurn = Boolean(lastUserMessage?.quizBrief) || wantsQuiz(userQuery);
+    const effectiveMaxTokens = Math.max(maxTokens, effortConfig.maxTokens, wantsSlides(userQuery) ? SLIDES_MAX_TOKENS : 0, documentTurn ? DOCUMENT_MAX_TOKENS : 0, quizTurn ? QUIZ_MAX_TOKENS : 0);
     fd.append("temperature", String(temperature));
     fd.append("maxTokens", String(effectiveMaxTokens));
     fd.append("effort", turnEffort);
@@ -8835,7 +8838,7 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
     // to cover every photo and everything in them.
     const quizBrief = quizSettings
       ? quizSettingsText({ ...quizSettings, photoCount: selFiles.length })
-      : selFiles.length && !prefill && wantsQuiz(text, draftPlugins) ? `Quiz: ${coverageText(selFiles.length)}` : "";
+      : selFiles.length && !prefill && wantsQuiz(text, draftPlugins) ? typedQuizBrief(text, selFiles.length) : "";
     // Of those, the ones whose answer should come as a file: chips, and a
     // command that makes one (/sheet, not /formula).
     const filePlugins = [...new Set([...(prefill ? [] : composerPlugins), ...(slash?.file ? [slash.pluginId] : [])])];
@@ -9179,7 +9182,7 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
       <>
         {renderChoicePanel()}
         {quizSetupOpen && selFiles.length > 0 && !isLoading && (
-          <QuizSetupPanel onMake={(settings) => sendMessage(null, undefined, settings)} onClose={() => { quizSetupSkipRef.current = true; setQuizSetupOpen(false); }} />
+          <QuizSetupPanel initialType={askedType(input) || "both"} onMake={(settings) => sendMessage(null, undefined, settings)} onClose={() => { quizSetupSkipRef.current = true; setQuizSetupOpen(false); }} />
         )}
         {lockModelPerChat && messages.length > 0 && (
           <div className="claude-banner">

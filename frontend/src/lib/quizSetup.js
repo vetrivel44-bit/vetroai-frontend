@@ -10,12 +10,32 @@ export const DIFFICULTIES = [
   { id: "mixed", label: "Mixed", hint: "Easy to hard" },
 ];
 
+export const QUESTION_TYPES = [
+  { id: "both", label: "Both", hint: "MCQ + blanks" },
+  { id: "mcq", label: "MCQ", hint: "Pick one of four" },
+  { id: "blank", label: "Blanks", hint: "Exact spelling" },
+];
+
+// The type the message asks for, if it says.
+export function askedType(text) {
+  const s = String(text || "");
+  const blanks = /\bfill(?:[-\s]+in)?(?:[-\s]+the)?[-\s]+blanks?\b|\bblanks\b|\bspellings?\b/i.test(s);
+  const mcq = /\bmcqs?\b|\bmultiple[-\s]choice\b|\boptions\b/i.test(s);
+  if (blanks && mcq) return "both";
+  if (blanks) return "blank";
+  if (mcq) return "mcq";
+  return null;
+}
+
+// Room for the longest quiz (20 questions with explanations) to finish.
+export const QUIZ_MAX_TOKENS = 16000;
+
 export const MARK_CHOICES = [5, 10, 20, 25, 50, 100];
 export const MAX_MARKS = 100;
 // At most this many questions; bigger totals give each question more marks.
 const MAX_QUESTIONS = 20;
 
-const QUIZ_WORDS = /\b(quiz(?:zes)?|mcqs?|multiple[-\s]choice|test me|test paper|question paper|practice (?:questions|test)|mock test)\b/i;
+const QUIZ_WORDS = /\b(quiz(?:zes)?|mcqs?|multiple[-\s]choice|test me|test paper|question paper|practice (?:questions|test)|mock test|fill(?:[-\s]+in)?(?:[-\s]+the)?[-\s]+blanks?)\b/i;
 
 // The message asks for a quiz (by word, or with the Quiz Me plugin).
 export function wantsQuiz(text, plugins = []) {
@@ -56,7 +76,26 @@ export function coverageText(photoCount = 0, questions = 0) {
   return `${spread}Cover each and everything in them: every topic, heading, definition, key fact, number, date, formula, diagram and example shown. Don't miss any part, don't repeat a point while another part is still untested, and never ask about something they don't show.`;
 }
 
-export function quizSettingsText({ difficulty, marks, photoCount = 0 }) {
+// Spelling has to be perfect: medical students lose marks for it.
+export const SPELLING_RULE = "Spelling must be perfect: spell every term exactly as standard textbooks do (for medicine: Gray's Anatomy, Guyton, Robbins, KD Tripathi) and as the photos show; check each word before writing it. If a photo itself has a spelling mistake, use the correct spelling.";
+
+const MCQ_FORMAT = '{"question":"...","options":["...","...","...","..."],"answer":"B","marks":1,"explanation":"..."}';
+const BLANK_FORMAT = '{"type":"blank","question":"The ____ nerve supplies the diaphragm.","answer":"phrenic","accept":["phrenic nerve"],"marks":1,"explanation":"..."}';
+
+function formatText(type, questions) {
+  const kinds = {
+    mcq: `Every question is multiple choice: ${MCQ_FORMAT} with exactly 4 options and "answer" the letter of the correct one (vary it).`,
+    blank: `Every question is fill in the blank: ${BLANK_FORMAT}. The question is a sentence from the material with ____ where one key term goes (1-3 words: a name, structure, drug, value or term, never an obvious word); "answer" is that term spelt exactly right; "accept" lists only other standard spellings or forms (e.g. "haemoglobin" for "hemoglobin"), or is left out. The person types the answer and is marked on spelling, so there must be only one correct term.`,
+    both: `Mix the two kinds about half and half. Multiple choice: ${MCQ_FORMAT} with exactly 4 options and "answer" the letter of the correct one (vary it). Fill in the blank: ${BLANK_FORMAT}: a sentence from the material with ____ where one key term goes (1-3 words, never an obvious word), "answer" that term spelt exactly right, "accept" only other standard spellings (or left out); the person types it and is marked on spelling.`,
+  }[type] || "";
+  // A long quiz has to finish: short explanations, no examples.
+  const brief = questions > 10
+    ? '"explanation": one short simple sentence on why. Leave out "example" so the whole quiz fits.'
+    : '"explanation": why it is right, in simple words; "example" (optional): an everyday example that makes it click.';
+  return `${kinds} ${brief}`;
+}
+
+export function quizSettingsText({ difficulty, marks, type = "both", photoCount = 0 }) {
   const level = DIFFICULTIES.find((d) => d.id === difficulty) || DIFFICULTIES[1];
   const plan = marksPlan(marks);
   const split = plan.rest
@@ -70,7 +109,16 @@ export function quizSettingsText({ difficulty, marks, photoCount = 0 }) {
   }[level.id];
   return `Quiz settings: difficulty ${level.label} (${how}); total ${plan.total} marks = ${split}. `
     + `Make exactly ${plan.questions} questions, based only on what is in the attached photos/files. ${coverageText(photoCount, plan.questions)} `
+    + `${SPELLING_RULE} `
     + "Reply with one short line, then one ```quiz block of strict JSON (the app plays and scores it; never show the questions or answers outside it): "
-    + '{"title":"...","questions":[{"question":"...","options":["...","...","...","..."],"answer":"B","marks":2,"explanation":"...","example":"..."}]} '
-    + '— exactly 4 options, "answer" is the letter of the correct one (vary it), "marks" is that question\'s marks, "explanation" says simply why it is right.';
+    + `{"title":"...","questions":[...]}, where each question gives its marks in "marks". ${formatText(type, plan.questions)}`;
+}
+
+// A quiz from files whose settings were typed in the message (no panel): it
+// still covers everything, spells perfectly and uses the kinds asked for.
+export function typedQuizBrief(text, photoCount = 0) {
+  const asked = Number((String(text || "").match(/\b(\d{1,3})\s*(?:-\s*)?(?:marks?|questions?|qs?|mcqs?)\b/i) || [])[1]) || 0;
+  return `Quiz: ${coverageText(photoCount, asked)} ${SPELLING_RULE} `
+    + "Reply with one short line, then one ```quiz block of strict JSON: {\"title\":\"...\",\"questions\":[...]}. "
+    + formatText(askedType(text) || "mcq", asked);
 }
