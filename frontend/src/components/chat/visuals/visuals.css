@@ -237,3 +237,13 @@
 /* Taller than a clarifying question, so "Make quiz" stays in view on a phone. */
 .vetro-choice-panel.vetro-quiz-setup { max-height: 80vh; }
 .vetro-quiz-setup .vetro-qs-foot { position: sticky; bottom: -12px; margin: 0 -12px -12px; padding: 10px 12px 12px; background: inherit; border-top: 1px solid var(--border, rgba(31, 30, 29, 0.08)); }
+
+/* Fill in the blank: typed, spelling counts (no browser autocorrect). */
+.vetro-quiz-blank { margin: 4px 0 6px; }
+.vetro-quiz-input { width: 100%; box-sizing: border-box; padding: 12px 14px; border-radius: 12px; font: inherit; font-size: 16px; color: var(--ink, #1F1E1D); background: var(--bg, #F6F3ED); border: 1.5px solid var(--border-med, rgba(31, 30, 29, 0.13)); outline: none; }
+.vetro-quiz-input:focus { border-color: var(--q-accent); }
+.vetro-quiz-input.is-correct { border-color: var(--q-good); background: var(--q-good-soft); }
+.vetro-quiz-input.is-wrong { border-color: var(--q-bad); background: var(--q-bad-soft); }
+.vetro-quiz-spell { color: var(--q-bad); font-weight: 600; }
+.vetro-qs-chip.is-type { flex: 1 1 100px; }
+@media (max-width: 760px) { .vetro-qs-chip.is-type { flex: 1 1 calc(33% - 6px); } }

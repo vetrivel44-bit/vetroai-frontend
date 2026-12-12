@@ -1,9 +1,9 @@
-import React, { useContext, useMemo, useState } from "react";
+import React, { useContext, useMemo, useRef, useState } from "react";
 import { HelpCircle, RotateCcw, Trophy } from "lucide-react";
 import { VisualFallback, VisualPending } from "./VisualCard";
 import { OpenBlockContext, isStillStreaming } from "../../../lib/visualStream";
 import "./visuals.css";
-import { LETTERS, parseQuiz, scoreQuiz, verdict } from "../../../lib/quiz";
+import { LETTERS, checkBlank, isBlank, parseQuiz, questionsSoFar, scoreQuiz, verdict } from "../../../lib/quiz";
 
 // A ```quiz block: a KBC-style multiple-choice test, one question at a time.
 // Pick an option, lock it in, see if it was right, move on. The last screen
@@ -30,9 +30,12 @@ function Results({ quiz, picks, onRetry }) {
               <li key={m.index}>
                 <p className="vetro-quiz-mq">Q{m.index + 1}. {m.question}{m.marks ? ` (${m.marks} mark${m.marks === 1 ? "" : "s"})` : ""}</p>
                 <p className="vetro-quiz-wrong">
-                  Your answer: {m.picked == null ? "—" : `${LETTERS[m.picked]}. ${m.options[m.picked]}`}
+                  Your answer: {m.picked == null || m.picked === "" ? "—" : isBlank(m) ? m.picked : `${LETTERS[m.picked]}. ${m.options[m.picked]}`}
+                  {m.spelling && <span className="vetro-quiz-spell"> · spelling mistake</span>}
                 </p>
-                <p className="vetro-quiz-right">Correct answer: {LETTERS[m.answer]}. {m.options[m.answer]}</p>
+                <p className="vetro-quiz-right">
+                  {isBlank(m) ? <>Correct spelling: <strong>{m.answer}</strong></> : <>Correct answer: {LETTERS[m.answer]}. {m.options[m.answer]}</>}
+                </p>
                 {m.explanation && <p><strong>In simple words:</strong> {m.explanation}</p>}
                 {m.example && <p className="vetro-quiz-example"><strong>Example:</strong> {m.example}</p>}
               </li>
@@ -56,8 +59,13 @@ export default function QuizBlock({ code, fallback }) {
   const [picks, setPicks] = useState([]);
   const [choice, setChoice] = useState(null);
   const [locked, setLocked] = useState(false);
+  const inputRef = useRef(null);
 
-  if (pending) return <VisualPending icon={HelpCircle} label="Preparing your quiz…" />;
+  // A long quiz takes a while to write: the count shows it is moving.
+  if (pending) {
+    const n = questionsSoFar(code);
+    return <VisualPending icon={HelpCircle} label={n ? `Preparing your quiz… ${n} question${n === 1 ? "" : "s"} written` : "Preparing your quiz…"} />;
+  }
   if (parsed?.error) return <VisualFallback what="quiz" error={parsed.error} fallback={fallback} />;
 
   const { quiz } = parsed;
@@ -65,8 +73,13 @@ export default function QuizBlock({ code, fallback }) {
   const done = step >= total;
   const q = quiz.questions[step];
 
+  const blank = isBlank(q);
+  const typedEmpty = blank && !String(choice ?? "").trim();
+  const result = blank && locked ? checkBlank(q, choice) : null;
+  const right = locked && (blank ? result.correct : choice === q.answer);
+
   const lock = () => {
-    if (choice == null) return;
+    if (choice == null || typedEmpty) return;
     setLocked(true);
     setPicks((p) => { const n = [...p]; n[step] = choice; return n; });
   };
@@ -78,6 +91,7 @@ export default function QuizBlock({ code, fallback }) {
       window.dispatchEvent(new CustomEvent("vetro:quiz-result", { detail: { title: quiz.title, score, total } }));
     }
     setStep((s) => s + 1); setChoice(null); setLocked(false);
+    setTimeout(() => inputRef.current?.focus({ preventScroll: true }), 0);
   };
   const retry = () => { setStep(0); setPicks([]); setChoice(null); setLocked(false); };
 
@@ -97,6 +111,21 @@ export default function QuizBlock({ code, fallback }) {
             <span className="vetro-quiz-bar"><span style={{ width: `${(step / total) * 100}%` }} /></span>
           </div>
           <div className="vetro-quiz-question">{q.question}</div>
+          {blank ? (
+            <form className="vetro-quiz-blank" onSubmit={(e) => { e.preventDefault(); if (locked) next(); else lock(); }}>
+              <input
+                ref={inputRef}
+                className={`vetro-quiz-input${locked ? (right ? " is-correct" : " is-wrong") : ""}`}
+                value={choice ?? ""}
+                onChange={(e) => setChoice(e.target.value)}
+                disabled={locked}
+                placeholder="Type your answer — spelling counts"
+                aria-label="Your answer"
+                autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false}
+                enterKeyHint="done"
+              />
+            </form>
+          ) : (
           <div className="vetro-quiz-options" role="radiogroup" aria-label="Answer options">
             {q.options.map((opt, i) => (
               <button
@@ -113,15 +142,19 @@ export default function QuizBlock({ code, fallback }) {
               </button>
             ))}
           </div>
+          )}
           {locked && (
-            <p className={`vetro-quiz-feedback ${choice === q.answer ? "is-correct" : "is-wrong"}`}>
-              {choice === q.answer ? "Correct! 🎉" : `Not quite — the answer is ${LETTERS[q.answer]}. We’ll explain it at the end.`}
+            <p className={`vetro-quiz-feedback ${right ? "is-correct" : "is-wrong"}`}>
+              {right ? "Correct! 🎉"
+                : blank && result.spelling ? <>Spelling mistake — it is spelt <strong>{q.answer}</strong>.</>
+                : blank ? <>Not quite — the answer is <strong>{q.answer}</strong>. We’ll explain it at the end.</>
+                : `Not quite — the answer is ${LETTERS[q.answer]}. We’ll explain it at the end.`}
             </p>
           )}
           <div className="vetro-quiz-actions">
             {locked
               ? <button type="button" className="vetro-quiz-btn is-primary" onClick={next}>{step + 1 === total ? "See my score" : "Next question"}</button>
-              : <button type="button" className="vetro-quiz-btn is-primary" disabled={choice == null} onClick={lock}>Lock answer</button>}
+              : <button type="button" className="vetro-quiz-btn is-primary" disabled={choice == null || typedEmpty} onClick={lock}>Lock answer</button>}
           </div>
         </>
       )}
