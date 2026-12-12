@@ -125,6 +125,10 @@ module.exports = {
     // into the message box. The full Whisper model, for its accuracy across
     // languages (dictationService.js).
     dictationAsrModel:     getEnv("DICTATION_ASR_MODEL",      "whisper-large-v3"),
+    // Voice typing's first choice: OpenAI's GPT Transcribe through AI Router
+    // (its key): one quick request, any language, mixed languages in one
+    // sentence, ~$0.0045 a minute. "off" goes back to Whisper and Sarvam.
+    dictationGptModel:     getEnv("DICTATION_GPT_MODEL",      "openai/gpt-transcribe"),
     googleClientId:      getEnv("VITE_GOOGLE_CLIENT_ID", "592184427551-7hs7t358m2k3vn60amdv8vnm8b26oprt.apps.googleusercontent.com"),
     // Firebase Authentication is what the frontend signs in against, so the
     // bearer tokens this API receives are Firebase ID tokens. Verifying one
