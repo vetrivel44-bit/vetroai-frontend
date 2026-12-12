@@ -57,6 +57,8 @@ import { VISUALS_PROMPT } from "./lib/visualsPrompt";
 import { renderVisualBlock } from "./lib/visualBlocks";
 import { ReplyContext, findChoices } from "./lib/choices";
 import ChoicePanel from "./components/chat/visuals/ChoicePanel";
+import QuizSetupPanel from "./components/chat/visuals/QuizSetupPanel";
+import { quizSettingsText, shouldAskQuizSettings } from "./lib/quizSetup";
 import { OpenBlockContext, openFenceTail, isStillStreaming } from "./lib/visualStream";
 import { applyToSession, canContinueInBackground } from "./lib/backgroundReplies";
 import { setSyncUid, persistList, persistPref, readLocalList, mergeLists, persistDeletion, rememberTombstones, compactLocalSessions } from "./lib/userStore";
@@ -5440,6 +5442,10 @@ export default function App() {
   // user: the Study screen's plan, streak and weak topics come from them.
   const [studyPlans, setStudyPlans]         = useState([]);
   const [quizResults, setQuizResults]       = useState([]);
+  // A quiz from photos or files waits for its settings (QuizSetupPanel);
+  // closed with ✕, the next send goes as typed.
+  const [quizSetupOpen, setQuizSetupOpen]   = useState(false);
+  const quizSetupSkipRef                    = useRef(false);
   const quizResultsRef                      = useRef([]);
   const [showStudy, setShowStudy]           = useState(false);
   // "Only from my files": answers come only from the attached files or the
@@ -7418,6 +7424,14 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
       }
     }
 
+    // A quiz from photos or files, with the difficulty and marks the person
+    // chose (QuizSetupPanel): the model gets them after the message.
+    const quizBrief = hist[hist.length - 1]?.quizBrief;
+    if (!humanizing && quizBrief) {
+      userQuery = `${userQuery}\n\n${quizBrief}`;
+      sendHist = [...sendHist.slice(0, -1), { ...sendHist[sendHist.length - 1], content: userQuery }];
+    }
+
     // Hand-drawn diagrams ("draw the heart") go to Sarvam 105B only on Auto. A
     // model picked in the picker draws them itself — forcing Sarvam meant
     // picking a stronger model (Grok, GPT, Claude) never changed the drawing.
@@ -8792,7 +8806,7 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
       .catch((err) => swap(pending, { ...pending, isPending: false, isImageGen: false, content: `${words}\n\n_Couldn't make the picture: ${err.message}_`.trim() }));
   }, [messages, isLoading]);
 
-  const sendMessage = async (e, prefill) => {
+  const sendMessage = async (e, prefill, quizSettings) => {
     e?.preventDefault();
     setPluginMention((previous) => ({ ...previous, open: false, query: "", start: -1, index: 0 }));
     const typed = (prefill || input).trim();
@@ -8804,6 +8818,17 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
     // The plugins this message uses by name: the chips in the box, and the
     // command's plugin. Kept on the user message, so a retry uses them too.
     const draftPlugins = [...new Set([...(prefill ? [] : composerPlugins), ...(slash ? [slash.pluginId] : [])])];
+    // "Make a quiz from these photos": first ask how tough and how many
+    // marks (lib/quizSetup.js). The message and files stay in the box.
+    if (!quizSettings && !prefill && !quizSetupSkipRef.current && shouldAskQuizSettings({ text, plugins: draftPlugins, fileCount: selFiles.length })) {
+      setQuizSetupOpen(true);
+      return;
+    }
+    quizSetupSkipRef.current = false;
+    setQuizSetupOpen(false);
+    // The chosen settings go to the model with the message (quizBrief, read
+    // when the request is made); the bubble keeps what the person typed.
+    const quizBrief = quizSettings ? quizSettingsText(quizSettings) : "";
     // Of those, the ones whose answer should come as a file: chips, and a
     // command that makes one (/sheet, not /formula).
     const filePlugins = [...new Set([...(prefill ? [] : composerPlugins), ...(slash?.file ? [slash.pluginId] : [])])];
@@ -9005,7 +9030,7 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
       const source = sourceMeta(f);
       return { name: f.name, size: f.size, preview: source ? null : (preview || null), ...(thumb && thumb !== preview && !source ? { thumb } : {}), ...(text ? { text } : {}), ...(source ? { source } : {}) };
     })) : null;
-    const userMsg = { role: "user", content: text, files: fileAttachments, timestamp: ts, sentAt: Date.now(), ...(draftPlugins.length ? { plugins: draftPlugins } : {}), ...(filePlugins.length ? { filePlugins } : {}), ...(groundedMode ? { grounded: true } : {}) };
+    const userMsg = { role: "user", content: text, files: fileAttachments, timestamp: ts, sentAt: Date.now(), ...(draftPlugins.length ? { plugins: draftPlugins } : {}), ...(filePlugins.length ? { filePlugins } : {}), ...(groundedMode ? { grounded: true } : {}), ...(quizBrief ? { quizBrief } : {}) };
     rememberTurnFiles(userMsg, filesToSend);
     const hist = [...messages, userMsg];
     setMessages(hist); setInput("");
@@ -9146,6 +9171,9 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
     return (
       <>
         {renderChoicePanel()}
+        {quizSetupOpen && selFiles.length > 0 && !isLoading && (
+          <QuizSetupPanel onMake={(settings) => sendMessage(null, undefined, settings)} onClose={() => { quizSetupSkipRef.current = true; setQuizSetupOpen(false); }} />
+        )}
         {lockModelPerChat && messages.length > 0 && (
           <div className="claude-banner">
             <span>This chat is locked to <strong>{currentMode.name}</strong>.</span>

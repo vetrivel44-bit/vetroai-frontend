@@ -12,14 +12,14 @@ import { LETTERS, parseQuiz, scoreQuiz, verdict } from "../../../lib/quiz";
 // since the source would give the answers away.
 
 function Results({ quiz, picks, onRetry }) {
-  const { score, total, percent, mistakes } = scoreQuiz(quiz, picks);
+  const { score, total, percent, mistakes, marks, totalMarks } = scoreQuiz(quiz, picks);
   return (
     <div className="vetro-quiz-results">
       <div className="vetro-quiz-score">
         <Trophy size={28} />
         <div>
-          <strong>{score} / {total}</strong>
-          <span>{percent}% · {verdict(percent)}</span>
+          <strong>{totalMarks ? `${marks} / ${totalMarks} marks` : `${score} / ${total}`}</strong>
+          <span>{totalMarks ? `${score} of ${total} right · ` : ""}{percent}% · {verdict(percent)}</span>
         </div>
       </div>
       {mistakes.length > 0 && (
@@ -28,7 +28,7 @@ function Results({ quiz, picks, onRetry }) {
           <ol className="vetro-quiz-mistakes">
             {mistakes.map((m) => (
               <li key={m.index}>
-                <p className="vetro-quiz-mq">Q{m.index + 1}. {m.question}</p>
+                <p className="vetro-quiz-mq">Q{m.index + 1}. {m.question}{m.marks ? ` (${m.marks} mark${m.marks === 1 ? "" : "s"})` : ""}</p>
                 <p className="vetro-quiz-wrong">
                   Your answer: {m.picked == null ? "—" : `${LETTERS[m.picked]}. ${m.options[m.picked]}`}
                 </p>
@@ -93,7 +93,7 @@ export default function QuizBlock({ code, fallback }) {
       {done ? <Results quiz={quiz} picks={picks} onRetry={retry} /> : (
         <>
           <div className="vetro-quiz-progress">
-            <span>Question {step + 1} of {total}</span>
+            <span>Question {step + 1} of {total}{q.marks ? ` · ${q.marks} mark${q.marks === 1 ? "" : "s"}` : ""}</span>
             <span className="vetro-quiz-bar"><span style={{ width: `${(step / total) * 100}%` }} /></span>
           </div>
           <div className="vetro-quiz-question">{q.question}</div>

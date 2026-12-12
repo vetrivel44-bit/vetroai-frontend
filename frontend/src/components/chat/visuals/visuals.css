@@ -220,3 +220,20 @@
 .vref-next:hover, .vref-next:focus-visible { background: var(--bg-hover, rgba(127, 127, 127, .1)); outline: none; }
 .vref-wait, .vref-sketch-label { display: flex; align-items: center; gap: 6px; margin: 8px 0; font-size: 12.5px; color: var(--ink-3, #8a847b); }
 .vref-sketch-label { margin-top: 2px; font-weight: 600; }
+
+/* Quiz settings (QuizSetupPanel): how tough, how many marks. */
+.vetro-qs-label { margin: 4px 2px 8px; font-size: 13px; font-weight: 600; color: var(--ink-2, #4A4744); }
+.vetro-qs-row { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+.vetro-qs-chip { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; min-width: 0; flex: 1 1 120px; padding: 8px 12px; border-radius: 12px; font: inherit; text-align: left; cursor: pointer; color: var(--ink, #1F1E1D); background: var(--bg, #F6F3ED); border: 1px solid var(--border-med, rgba(31, 30, 29, 0.13)); }
+.vetro-qs-chip strong { font-size: 14px; font-weight: 600; }
+.vetro-qs-chip span { font-size: 12px; color: var(--ink-3, #78746E); }
+.vetro-qs-chip.is-small { flex: 0 0 auto; align-items: center; min-width: 52px; padding: 8px 10px; }
+.vetro-qs-chip.is-picked, .vetro-qs-custom.is-picked { border-color: var(--q-accent); background: var(--q-accent-soft); }
+.vetro-qs-chip.is-picked strong { color: var(--q-accent); }
+.vetro-qs-custom { width: 76px; padding: 8px 10px; border-radius: 12px; font: inherit; font-size: 14px; color: var(--ink, #1F1E1D); background: var(--bg, #F6F3ED); border: 1px solid var(--border-med, rgba(31, 30, 29, 0.13)); }
+.vetro-qs-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.vetro-qs-plan { font-size: 13px; color: var(--ink-3, #78746E); }
+@media (max-width: 760px) { .vetro-qs-chip:not(.is-small) { flex: 1 1 calc(50% - 4px); } }
+/* Taller than a clarifying question, so "Make quiz" stays in view on a phone. */
+.vetro-choice-panel.vetro-quiz-setup { max-height: 80vh; }
+.vetro-quiz-setup .vetro-qs-foot { position: sticky; bottom: -12px; margin: 0 -12px -12px; padding: 10px 12px 12px; background: inherit; border-top: 1px solid var(--border, rgba(31, 30, 29, 0.08)); }
