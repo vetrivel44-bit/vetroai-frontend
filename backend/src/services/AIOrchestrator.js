@@ -781,13 +781,15 @@ How to use them:
   async processRequest(reqId, params, res) {
     const { messages, mode, provider: preferredProvider, memories } = params;
     let { options } = params;
-    // On Auto, every user gets the same strong, cheap model whenever AI Router
-    // answers (picked first for easy messages, or as a fallback): Claude
-    // Haiku 5.5 rather than DeepSeek, which thinks at length first.
+    // Auto answers only from AI Router, walking config.airouterAutoModels in
+    // order (GPT-OSS 20B, then GLM-4.7 FlashX, then GPT-4.1 Nano). Pictures go
+    // to AI Router's vision model. A model picked in the picker is unchanged.
     const onAuto = !preferredProvider || ["auto", "undefined"].includes(String(preferredProvider).toLowerCase());
-    if (onAuto && !options?.airouterModel && config.airouterAutoModel) {
-      options = { ...(options || {}), airouterModel: config.airouterAutoModel };
-    }
+    const autoModels = onAuto && params.voiceMode !== true && mode !== "computer_use" && providerManager.isConfigured("airouter")
+      ? (config.airouterAutoModels || []).filter(Boolean) : [];
+    const autoOnRouter = autoModels.length > 0;
+    let autoIndex = 0;
+    if (autoOnRouter) options = { ...(options || {}), airouterModel: autoModels[0] };
     const voiceMode = params.voiceMode === true;
     const userQuery = messages[messages.length - 1]?.content || "";
 
@@ -834,7 +836,10 @@ How to use them:
     // Smart routing: the Perplexity Decider picks the best provider for the
     // query when the user is on Auto. Falls back to weight-based routing.
     let currentProviderName;
-    if (needsVision) {
+    if (autoOnRouter) {
+      currentProviderName = "airouter";
+      this.sendVetroEvent(res, "decider", { provider: currentProviderName });
+    } else if (needsVision) {
       currentProviderName = configuredVisionProvider;
     } else if (voiceMode) {
       currentProviderName = providerManager.isConfigured("airouter") ? "airouter" : null;
@@ -872,6 +877,7 @@ How to use them:
     // `nextFallback` spends the final attempt on Mistral — bounded latency
     // without giving up the "always answers" property.
     const maxAttempts = voiceMode ? (providerManager.isConfigured("airouter") ? 1 : 0)
+      : autoOnRouter ? (needsVision ? 2 : autoModels.length)
       : pickedAlone ? PICKED_ALONE_TRIES
       : needsVision
       ? VISION_PROVIDERS.filter((name) => providerManager.isConfigured(name)).length
@@ -1307,7 +1313,8 @@ How to use them:
       // AI Router serves several models: a seat names one (pickSeats).
       const airouterModelOf = (seat) => (seat.provider === "airouter" ? airouterAdapter.modelFor(seat.variant || "AI Router") || airouterAdapter.modelFor("AI Router") : "");
       const seats = council.pickSeats({
-        available: providerManager.getAvailableProviders(),
+        // Auto sits only AI Router's models.
+        available: autoOnRouter ? ["airouter"] : providerManager.getAvailableProviders(),
         chair: currentProviderName,
         chairModel: currentProviderName === "airouter" ? options?.airouterModel || airouterAdapter.modelFor("AI Router") : "",
         order: config.councilMembers,
@@ -1498,7 +1505,7 @@ How to use them:
         // AI Router serves several models: name the one that answered, so the
         // reply shows DeepSeek's or Ling's logo rather than a generic one.
         const answeredBy = currentProviderName === "airouter"
-          ? airouterAdapter.displayName(voiceMode ? VOICE_MODE_AIROUTER_MODEL : options?.airouterModel)
+          ? airouterAdapter.displayName(voiceMode ? VOICE_MODE_AIROUTER_MODEL : needsVision ? airouterAdapter.visionModel() : options?.airouterModel)
           : this.providerLabel(currentProviderName);
         if (res.locals) res.locals.answeredBy = answeredBy;
         this.sendVetroEvent(res, "model", answeredBy);
@@ -1561,7 +1568,13 @@ How to use them:
           // attempts is already incremented for the current hop, so this is
           // true while choosing the provider for the final allowed attempt.
           const isLastAttempt = attempts === maxAttempts - 1;
-          const nextProvider = this.nextFallback(currentProviderName, attemptedProviders, needsVision, isLastAttempt, voiceMode);
+          // Auto stays on AI Router: the next model in the list (a picture
+          // is tried again on the vision model).
+          if (autoOnRouter && !needsVision) autoIndex += 1;
+          if (autoOnRouter) options = { ...options, airouterModel: needsVision ? options.airouterModel : autoModels[autoIndex] };
+          const nextProvider = autoOnRouter
+            ? (needsVision || autoModels[autoIndex] ? "airouter" : null)
+            : this.nextFallback(currentProviderName, attemptedProviders, needsVision, isLastAttempt, voiceMode);
           if (!nextProvider) {
             // Every image-capable provider failed: let the client read the
             // image itself (NO_VISION) rather than giving up on the turn.
@@ -1581,6 +1594,7 @@ How to use them:
           if (needsVision) {
             friendlyMsg = `${this.providerLabel(currentProviderName)} is unavailable. Switching to ${this.providerLabel(nextProvider)}, which can also read the image…`;
           }
+          if (autoOnRouter && !needsVision) friendlyMsg = `${airouterAdapter.displayName(autoModels[autoIndex - 1])} didn't answer. Trying ${airouterAdapter.displayName(autoModels[autoIndex])}…`;
 
           // A long answer that broke off part-way is kept: the next model
           // continues it rather than erasing it and starting again.

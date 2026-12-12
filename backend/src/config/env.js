@@ -70,10 +70,11 @@ module.exports = {
     airouterGrokModel:   getEnv("AIROUTER_GROK_MODEL",   "spacexai/grok-4.20-non-reasoning"),
     airouterHaikuModel:  getEnv("AIROUTER_HAIKU_MODEL",  "anthropic/claude-haiku-5.5"),
     airouterQwenModel:   getEnv("AIROUTER_QWEN_MODEL",   "alibaba/qwen3.7-flash"),
-    // The model Auto uses on AI Router (and when another provider falls back
-    // to it): Claude Haiku 5.5, strong and cheap (~$0.10 in / $0.50 out per
-    // million tokens), with the full prompt Groq's small budget can't take.
-    airouterAutoModel:   getEnv("AIROUTER_AUTO_MODEL",   "anthropic/claude-haiku-5.5"),
+    // Auto answers only from AI Router, with these models in order: the first
+    // that answers wins, the next is tried when one fails (the owner's choice).
+    // Pictures on Auto go to AI Router's vision model (airouterVisionModel).
+    airouterAutoModels:  getEnv("AIROUTER_AUTO_MODELS",  "openai/gpt-oss-20b,zai/glm-4.7-flashx,openai/gpt-4.1-nano")
+      .split(",").map((m) => m.trim()).filter(Boolean),
     // Reads pictures when a turn carrying images comes to AI Router (second
     // after Gemini): Claude Haiku 5.5, about $0.10 in / $0.50 out per million.
     airouterVisionModel: getEnv("AIROUTER_VISION_MODEL", "anthropic/claude-haiku-5.5"),

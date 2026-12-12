@@ -152,11 +152,16 @@ test("when the reader leaves during the research, no report is written", async (
 test("Groq writes from the compact research, with a lean prompt that fits its request cap", async (t) => {
   const seen = {};
   withProviders(t, {
-    groq: { generateStream: async (messages) => { seen.groq = messages[0].content; throw new Error("503 overloaded"); } },
+    groq: { generateStream: async (messages) => { seen.groq = messages[0].content; return streamOf(['data: {"choices":[{"delta":{"content":"Report [1]."}}]}']); } },
     airouter: { generateStream: async (messages) => { seen.airouter = messages[0].content; return streamOf(['data: {"choices":[{"delta":{"content":"Report [1]."}}]}']); } },
   });
   const res = { write: () => {}, end: () => {}, writableEnded: false };
+  // Groq picked by name (Auto stays on AI Router).
   await orchestrator.processRequest("t_groq", {
+    messages: [{ role: "user", content: "How do solar and wind costs compare in 2026?" }], mode: "deep_search", provider: "Groq", options: { maxTokens: 2048 },
+  }, res);
+  // On Auto, AI Router writes the report from the full research.
+  await orchestrator.processRequest("t_auto", {
     messages: [{ role: "user", content: "How do solar and wind costs compare in 2026?" }], mode: "deep_search", options: { maxTokens: 2048 },
   }, res);
 
@@ -164,7 +169,7 @@ test("Groq writes from the compact research, with a lean prompt that fits its re
   assert.doesNotMatch(seen.groq, /RESEARCH CONTEXT/);
   assert.doesNotMatch(seen.groq, /RICH VISUALIZATION INTENT SYSTEM/);
   assert.match(seen.groq, /RESEARCH REPORT/, "the report brief stays");
-  assert.match(seen.airouter, /RESEARCH CONTEXT with \[1\] … \[15\]/, "the next writer gets everything again");
+  assert.match(seen.airouter, /RESEARCH CONTEXT with \[1\] … \[15\]/, "AI Router gets everything");
 
   // A realistic compact context (about 18k characters) still leaves Groq room to write.
   const { estimateTokens } = require("../src/providers/groqAdapter");

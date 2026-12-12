@@ -224,14 +224,15 @@ test("a hard question: the council sits, the app hears it, and the writer gets t
   const res = { write: (line) => { const m = /^data: (.*)\n\n$/s.exec(line); if (m) events.push(JSON.parse(m[1])); }, end: () => {}, writableEnded: false, locals: {} };
   await orchestrator.processRequest(`t_${Math.random()}`, {
     messages: [{ role: "user", content: "Should I choose a fixed or floating rate home loan this year?" }],
-    mode: "normal", effort: "balanced", options: {},
+    // Picked by name: Auto sits only AI Router's models (next test).
+    mode: "normal", effort: "balanced", provider: "AI Router", options: {},
   }, res);
 
   const councilEvents = events.filter((e) => e.type === "council");
   assert.ok(councilEvents.length >= 2, "the app hears the council as it sits");
   const done = councilEvents.at(-1).data;
   assert.equal(done.phase, "done");
-  assert.deepEqual(done.members.map((m) => m.name), ["VetroAI Fast", "Gemini", "DeepSeek V4.1 Flash"], "AI Router's other models sit too (Haiku chairs on Auto)");
+  assert.deepEqual(done.members.map((m) => m.name), ["VetroAI Fast", "Gemini", "Ling 3.0 Flash"], "AI Router's other models sit too");
   assert.deepEqual(done.members.map((m) => m.status), ["answered", "answered", "answered"]);
   assert.match(done.members[0].answer, /groq says: fixed rate/);
 
@@ -262,4 +263,29 @@ test("a greeting never convenes the council", async (t) => {
   const res = { write: () => {}, end: () => {}, writableEnded: false, locals: {} };
   await orchestrator.processRequest(`t_${Math.random()}`, { messages: [{ role: "user", content: "hello" }], mode: "normal", effort: "max", options: {} }, res);
   assert.deepEqual(asked, ["airouter"]);
+});
+
+test("on Auto the council sits only AI Router's models", async (t) => {
+  const orchestrator = require("../src/services/AIOrchestrator");
+  const providerManager = require("../src/services/ProviderManager");
+  const streamOf = (text) => (async function* () {
+    yield `data: ${JSON.stringify({ choices: [{ delta: { content: text } }] })}\n`;
+    yield "data: [DONE]\n";
+  })();
+  const asked = [];
+  const originals = [];
+  const patch = (target, name, fn) => { originals.push([target, name, target[name]]); target[name] = fn; };
+  patch(providerManager, "getAdapter", (name) => ({ generateStream: async () => { asked.push(name); return streamOf("An answer."); } }));
+  patch(providerManager, "getAvailableProviders", () => ["airouter", "groq", "gemini"]);
+  patch(providerManager, "isConfigured", () => true);
+  patch(providerManager, "updateMetrics", () => {});
+  t.after(() => { for (const [target, name, fn] of originals.reverse()) target[name] = fn; });
+  const events = [];
+  const res = { write: (line) => { const m = /^data: (.*)\n\n$/s.exec(line); if (m) events.push(JSON.parse(m[1])); }, end: () => {}, writableEnded: false, locals: {} };
+  await orchestrator.processRequest(`t_${Math.random()}`, {
+    messages: [{ role: "user", content: "Should I choose a fixed or floating rate home loan this year?" }],
+    mode: "normal", effort: "balanced", options: {},
+  }, res);
+  assert.ok(asked.length > 0);
+  assert.ok(asked.every((name) => name === "airouter"), `only AI Router was asked: ${asked.join(", ")}`);
 });
