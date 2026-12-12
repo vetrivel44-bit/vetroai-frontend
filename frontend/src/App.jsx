@@ -15,6 +15,7 @@ import ReactMarkdown from "react-markdown";
 import ErrorBoundary from "./components/ErrorBoundary";
 import { requestedFileFormats, fileRequestInstruction, exportDocument, DOCUMENT_MAX_TOKENS } from "./lib/documentExport";
 import { normalizeMathDelimiters } from "./lib/math";
+import { plainSpaces } from "./lib/replyText";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import rehypeKatex from "rehype-katex";
@@ -1419,7 +1420,7 @@ const RichMarkdown = React.memo(function RichMarkdown({ content, autoOpen, onSav
       <ReplyLiveContext.Provider value={Boolean(isStreaming)}>
         <OpenBlockContext.Provider value={openBlock}>
           <ReactMarkdown remarkPlugins={sources?.length ? REMARK_PLUGINS_CITED : REMARK_PLUGINS_UNCITED} rehypePlugins={isStreaming ? REHYPE_PLUGINS_LIVE : REHYPE_PLUGINS} components={components}>
-            {normalizeMathDelimiters(content)}
+            {normalizeMathDelimiters(plainSpaces(content))}
           </ReactMarkdown>
         </OpenBlockContext.Provider>
       </ReplyLiveContext.Provider>
@@ -1444,7 +1445,7 @@ const PLAIN_COMPONENTS = {
 };
 const PlainMarkdown = React.memo(function PlainMarkdown({ content }) {
   return (
-    <ReactMarkdown remarkPlugins={REMARK_PLUGINS} rehypePlugins={REHYPE_PLUGINS} components={PLAIN_COMPONENTS}>{normalizeMathDelimiters(content)}</ReactMarkdown>
+    <ReactMarkdown remarkPlugins={REMARK_PLUGINS} rehypePlugins={REHYPE_PLUGINS} components={PLAIN_COMPONENTS}>{normalizeMathDelimiters(plainSpaces(content))}</ReactMarkdown>
   );
 });
 
@@ -1464,7 +1465,7 @@ const HighlightedMarkdown = React.memo(function HighlightedMarkdown({ content })
   }), []);
   return (
     <ReactMarkdown remarkPlugins={REMARK_PLUGINS} rehypePlugins={REHYPE_PLUGINS} components={components}>
-      {normalizeMathDelimiters(content)}
+      {normalizeMathDelimiters(plainSpaces(content))}
     </ReactMarkdown>
   );
 });
