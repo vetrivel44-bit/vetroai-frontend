@@ -194,6 +194,21 @@ function historyWithinBudget(messages, maxChars = HISTORY_CHAR_BUDGET) {
 const galleryEligibleModeFor = (mode) => !["design", "code_exec", "data_analysis", "computer_use"].includes(mode);
 
 const TIGHT_BUDGET_PROVIDERS = new Set(["groq"]);
+// The app's quiz brief (frontend lib/quizSetup.js CARD_RULE) in a message.
+const isQuizBrief = (text) => /```quiz block of strict JSON/.test(String(text || ""));
+const lastUserText = (history) => {
+  const last = [...(history || [])].reverse().find((m) => m?.role === "user");
+  return typeof last?.content === "string" ? last.content : "";
+};
+function quizWriterPrompt(clock) {
+  return [
+    "You are VetroAI, an expert tutor and examiner (medicine, science and every school and college subject).",
+    "The user's message asks for a quiz and gives its settings, rules and exact JSON format: follow them exactly.",
+    "Your reply is one short encouraging line, then one ```quiz block of strict JSON and nothing after it. Never write the questions or an answer key as text.",
+    "Every answer must be correct by standard textbooks, and every word spelt exactly right.",
+    clockLine(clock || {}),
+  ].join("\n");
+}
 // Voice Mode's model: fast to start, no thinking first (config/env.js
 // AIROUTER_VOICE_MODEL; Gemini 2.5 Flash Lite by default).
 const VOICE_MODE_AIROUTER_MODEL = config.airouterVoiceModel || airouterAdapter.modelFor("Grok 4.20 Non-Reasoning");
@@ -1253,6 +1268,13 @@ How to use them:
         return [{ role: "system", content: drawingSysPrompt + astrologyPrompt }, ...history];
       }
       const tight = TIGHT_BUDGET_PROVIDERS.has(providerName);
+      // A quiz on a small-budget writer (VetroAI Fast): the app's quiz brief
+      // in the message already holds every rule and the exact format, and
+      // the ~5k-token chat prompt left Groq no room to write it, so every
+      // try was turned down. It gets a short tutor prompt instead.
+      if (tight && isQuizBrief(lastUserText(history))) {
+        return [{ role: "system", content: quizWriterPrompt(params.clock) + thinking }, ...history];
+      }
       // Live search results go with the question, dated and with a plain
       // "these beat your memory" instruction: inside a ~10k-token system
       // prompt, Sarvam and then Groq answered from their out-of-date training

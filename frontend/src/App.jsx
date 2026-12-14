@@ -7447,7 +7447,7 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
     const requestProvider = providerForTurn({ selected: selectedProvider, documentTurn, hasImages: turnHasImages, sketch: drawingKind(userQuery) === "sketch" });
     // A document for download brings its own instructions: no plugin comes in
     // on a word alone ("pdf" turned on PDF Tools for "answer these as a PDF").
-    const pickedPlugins = humanizing ? [] : pluginsForPrompt(pluginState, userQuery, Array.isArray(lastUserMessage?.plugins) ? lastUserMessage.plugins : [], { triggers: !documentTurn });
+    const pickedPlugins = humanizing ? [] : pluginsForPrompt(pluginState, userQuery, Array.isArray(lastUserMessage?.plugins) ? lastUserMessage.plugins : [], { triggers: !documentTurn && !lastUserMessage?.quizBrief });
     // The composer's "Only from my files" brings From My Sources along, installed or not.
     const requestPlugins = !humanizing && lastUserMessage?.grounded && !pickedPlugins.includes("source-tutor") ? [...pickedPlugins, "source-tutor"] : pickedPlugins;
     const isFirstMsg = hist.filter(m => m.role === "user").length === 1;
