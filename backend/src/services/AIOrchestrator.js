@@ -1328,7 +1328,9 @@ How to use them:
     }
 
     let councilBrief = "";
-    if (!voiceMode && council.needsCouncil({
+    // A quiz (the app's quiz brief) is written straight away: other models'
+    // answers add nothing to it, and asking them only kept the person waiting.
+    if (!voiceMode && !isQuizBrief(userQuery) && council.needsCouncil({
       query: userQuery, effort: params.effort, mode, isGreeting, light, drawing, needsVision,
       hasAttachments: params.hasAttachments, document: isDocumentRequest(params.systemPrompt), enabled: config.councilEnabled,
     }) && !params.signal?.aborted) {

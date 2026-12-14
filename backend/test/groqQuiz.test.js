@@ -46,3 +46,11 @@ test("an ordinary question on VetroAI Fast keeps its usual prompt", async (t) =>
   await orchestrator.processRequest("t_plain", { messages: [{ role: "user", content: "What is osmosis?" }], mode: "normal", provider: "Groq", options: { maxTokens: 2048 } }, res);
   assert.doesNotMatch(seen[0].content, /expert tutor and examiner/);
 });
+
+test("a quiz doesn't convene the council of other models first", async () => {
+  const council = require("../src/services/councilService");
+  const src = require("node:fs").readFileSync(require.resolve("../src/services/AIOrchestrator"), "utf8");
+  assert.match(src, /!isQuizBrief\(userQuery\) && council\.needsCouncil/);
+  // Without that check the brief's own words would convene it on Deep/Max.
+  assert.equal(council.needsCouncil({ query: `Make a quiz\n\n${BRIEF}`, effort: "deep" }), true);
+});
