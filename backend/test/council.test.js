@@ -289,3 +289,15 @@ test("on Auto the council sits only AI Router's models", async (t) => {
   assert.ok(asked.length > 0);
   assert.ok(asked.every((name) => name === "airouter"), `only AI Router was asked: ${asked.join(", ")}`);
 });
+
+test("a maths problem is worked out by one model, never the council", () => {
+  const council = require("../src/services/councilService");
+  const q = "Find all positive integers x, y, and z satisfying the equation: x³ + y³ + z³ = 3xyz + 2026. Prove that your answer is complete.";
+  assert.equal(council.isMathsProblem(q), true);
+  assert.equal(council.needsCouncil({ query: q, effort: "max" }), false);
+  assert.equal(council.needsCouncil({ query: "Prove that the square root of 2 is irrational, step by step please", effort: "deep" }), false);
+  assert.equal(council.needsCouncil({ query: "Evaluate the integral of x^2 sin(x) dx from 0 to pi", effort: "deep" }), false);
+  // Judgement questions still convene it.
+  assert.equal(council.isMathsProblem("Should I invest in index funds or real estate in 2027?"), false);
+  assert.equal(council.needsCouncil({ query: "Should I invest in index funds or real estate in 2027?", effort: "deep" }), true);
+});

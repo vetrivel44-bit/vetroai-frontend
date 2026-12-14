@@ -50,6 +50,16 @@ const NEEDS_JUDGEMENT = /\b(?:compare|comparison|vs\.?|versus|difference between
 // The clearest of those, for the Quick effort level.
 const CLEARLY_HARD = /\b(?:compare|versus|pros and cons|trade-?offs?|should (?:i|we)|which (?:one|is better)|decide|decision|strategy|analy[sz]e|evaluate|prove|derive|debug|root cause|architecture|worth it|invest)/i;
 
+// A maths problem (an equation, "find all integers", a proof, an integral):
+// one model works it out; three other models' opinions first only made the
+// person wait (the owner asked that maths skip it).
+const MATH_SIGNS = /[\^²³√∫∑π≤≥≠]|\d\s*[a-z]\b|\b[a-z]\s*[+\-*/=]\s*[a-z0-9]|\b(?:sin|cos|tan|log|ln|lim)\s*\(?/i;
+const MATH_WORDS = /\b(?:equations?|integers?|integrals?|integrate|derivatives?|differentiate|polynomials?|theorem|lemma|matri(?:x|ces)|determinant|modulo|primes?|divisib\w*|inequalit(?:y|ies)|real numbers|natural numbers|solve for|simplify|factori[sz]e|roots? of|quadratic|cubic|logarithm|trigonometr\w*|geometry|triangle|probability|permutations?|calculus|algebra|arithmetic|mathematical induction)\b/i;
+function isMathsProblem(q) {
+  const s = String(q || "");
+  return MATH_WORDS.test(s) || (MATH_SIGNS.test(s) && /=|\b(?:solve|find|prove|show|calculate|compute|evaluate)\b/i.test(s));
+}
+
 // A batch of separate questions (an exam paper, an assignment typed out):
 // three or more numbered or lettered items, "1.", "Q2)", "(b)". Each one
 // stands alone, and three short opinions on the whole list only made the
@@ -69,7 +79,7 @@ function needsCouncil({ query = "", effort = "balanced", mode = "", isGreeting =
   if (!enabled) return false;
   const q = String(query || "").trim();
   if (q.length < 25 || isGreeting || light || drawing || needsVision || hasAttachments || document) return false;
-  if (SKIP_MODES.has(String(mode || "")) || isQuestionBatch(q)) return false;
+  if (SKIP_MODES.has(String(mode || "")) || isQuestionBatch(q) || isMathsProblem(q)) return false;
   const level = String(effort || "balanced").toLowerCase();
   if (level === "max" || level === "deep") return true;
   if (level === "quick") return CLEARLY_HARD.test(q);
@@ -246,6 +256,7 @@ ${answers}
 }
 
 module.exports = {
+  isMathsProblem,
   needsCouncil,
   isQuestionBatch,
   pickSeats,
