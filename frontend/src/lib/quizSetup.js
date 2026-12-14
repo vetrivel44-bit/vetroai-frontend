@@ -76,6 +76,13 @@ export function coverageText(photoCount = 0, questions = 0) {
   return `${spread}Cover each and everything in them: every topic, heading, definition, key fact, number, date, formula, diagram and example shown. Don't miss any part, don't repeat a point while another part is still untested, and never ask about something they don't show.`;
 }
 
+// The quiz has to come as the ```quiz card the app plays: a model once wrote
+// it out as text with a marks table and an answer key at the end.
+export const CARD_RULE = "Your whole reply is one short encouraging line and then one ```quiz block of strict JSON; the app shows the questions one at a time and scores them itself. Never write the questions, options, a marks table or an answer key as text, a list or a table, before or after the block.";
+
+// Every answer must be right: a wrong key teaches the wrong fact.
+export const ACCURACY_RULE = "Every answer must be correct by standard textbooks: check each one before writing it, and leave out any question you are not sure of. A blank's sentence must not contain or give away its own answer, and a multiple-choice question has exactly one correct option.";
+
 // Spelling has to be perfect: medical students lose marks for it.
 export const SPELLING_RULE = "Spelling must be perfect: spell every term exactly as standard textbooks do (for medicine: Gray's Anatomy, Guyton, Robbins, KD Tripathi) and as the photos show; check each word before writing it. If a photo itself has a spelling mistake, use the correct spelling.";
 
@@ -111,17 +118,37 @@ export function quizSettingsText({ difficulty, marks, type = "both", photoCount 
     mixed: "mixed: start easy and get harder",
   }[level.id];
   return `Quiz settings: difficulty ${level.label} (${how}); total ${plan.total} marks = ${split}. `
-    + `Make exactly ${plan.questions} questions, based only on what is in the attached photos/files. ${coverageText(photoCount, plan.questions)} `
-    + `${SPELLING_RULE} `
-    + "Reply with one short line, then one ```quiz block of strict JSON (the app plays and scores it; never show the questions or answers outside it): "
+    + (photoCount > 0
+      ? `Make exactly ${plan.questions} questions, based only on what is in the attached photos/files. ${coverageText(photoCount, plan.questions)} `
+      : `Make exactly ${plan.questions} questions on the topic asked (or what was just discussed), covering its most important, exam-relevant points without repeating one. `)
+    + `${ACCURACY_RULE} ${SPELLING_RULE} ${CARD_RULE} `
     + `{"title":"...","questions":[...]}, where each question gives its marks in "marks". ${formatText(type, plan.questions)}`;
 }
 
-// A quiz from files whose settings were typed in the message (no panel): it
-// still covers everything, spells perfectly and uses the kinds asked for.
+// The settings typed in a message ("hard quiz, 25 marks, fill in the
+// blanks"), with defaults for what it doesn't say.
+export function typedSettings(text) {
+  const s = String(text || "");
+  const level = /\b(hard|harder|tough|tougher|difficult|challenging|advanced|exam)\b/i.test(s) ? "hard"
+    : /\b(easy|easier|simple|basic)\b/i.test(s) ? "easy"
+      : /\bmixed\b/i.test(s) ? "mixed" : "medium";
+  const number = Number((s.match(/\b(\d{1,3})\s*(?:-\s*)?(?:marks?|points?|questions?|qs?|mcqs?)\b/i)
+    || s.match(/\b(?:out of|total(?: of)?)\s*(\d{1,3})\b/i) || [])[1]) || 0;
+  return { difficulty: level, marks: Math.min(MAX_MARKS, number || 10), type: askedType(s) || "both" };
+}
+
+// A quiz asked for without the panel (settings typed, or no photos): the
+// model still gets the settings, the exact card format and every rule.
 export function typedQuizBrief(text, photoCount = 0) {
-  const asked = Number((String(text || "").match(/\b(\d{1,3})\s*(?:-\s*)?(?:marks?|questions?|qs?|mcqs?)\b/i) || [])[1]) || 0;
-  return `Quiz: ${coverageText(photoCount, asked)} ${SPELLING_RULE} `
-    + "Reply with one short line, then one ```quiz block of strict JSON: {\"title\":\"...\",\"questions\":[...]}. "
-    + formatText(askedType(text) || "mcq", asked);
+  return quizSettingsText({ ...typedSettings(text), photoCount });
+}
+
+// A message that asks for a quiz to be made now, not one that only
+// mentions the word ("what is a quiz bowl?").
+const MAKE_WORDS = /\b(make|create|generate|give|prepare|set|write|build|conduct|take|start|another|new)\b|\b(quiz|test) me\b|\bi want (a|an|some)\b/i;
+export function asksForQuiz(text, plugins = []) {
+  const s = String(text || "").trim();
+  if (plugins.includes("quiz-master")) return true;
+  if (!wantsQuiz(s)) return false;
+  return MAKE_WORDS.test(s) || /^\s*(quiz|mcqs?|fill)/i.test(s) || /\b\d{1,3}\s*(marks?|questions?|mcqs?)\b/i.test(s);
 }

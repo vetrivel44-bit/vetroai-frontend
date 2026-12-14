@@ -37,6 +37,7 @@ const airouterTts = require("../services/airouterTtsService");
 const medicalService = require("../services/medicalService");
 const followUpService = require("../services/followUpService");
 const flashcardService = require("../services/flashcardService");
+const quizCardService = require("../services/quizCardService");
 const { clientClock } = require("../services/clockService");
 const { verifyAccessToken } = require("../utils/token");
 const { extractPdfText, isPdf } = require("../services/pdfText");
@@ -209,8 +210,8 @@ const AIOrchestrator = require("../services/AIOrchestrator");
 
 // Goes through the adapter so titles and follow-ups get the same rate-limit
 // retries and model fallbacks as chat replies.
-async function callAirouterChat({ messages, temperature = 0.4, maxTokens = 120 }) {
-  return airouterAdapter.complete(messages, { temperature, maxTokens });
+async function callAirouterChat({ messages, temperature = 0.4, maxTokens = 120, timeoutMs }) {
+  return airouterAdapter.complete(messages, { temperature, maxTokens, ...(timeoutMs ? { timeoutMs } : {}) });
 }
 
 // The pictures go on the user's message for the model to read (chat()).
@@ -551,6 +552,31 @@ async function flashcards(req, res) {
   return successResponse(res, "Flashcards", result);
 }
 
+// POST /api/quiz-card { text, brief }: a quiz the model wrote as text, made
+// into the playable ```quiz JSON (quizCardService.js). Accuracy matters more
+// than speed here, so AI Router answers first.
+async function quizCard(req, res) {
+  const text = String(req.body?.text || "").trim();
+  const brief = String(req.body?.brief || "").trim();
+  if (text.length < 80) throw new ApiError(400, "There isn't a quiz in this answer.");
+  const callModel = airouterAvailable()
+    ? async ({ system, user, maxTokens, temperature }) => callAirouterChat({
+      // A 20-question quiz is a long reply: two minutes, not the 30 s of a title.
+      messages: [{ role: "system", content: system }, { role: "user", content: user }], temperature, maxTokens, timeoutMs: 120000,
+    })
+    : quickModel();
+  if (!callModel) throw new ApiError(503, "Quizzes aren't available right now.");
+  let result;
+  try {
+    result = await quizCardService.textToQuizCard({ text, brief, callModel });
+  } catch (error) {
+    logger.warn("chat.quizCard.failed", { error: error.message });
+    throw new ApiError(502, "Couldn't make the quiz playable right now.");
+  }
+  if (!result.questions.length) throw new ApiError(422, "Couldn't find questions in this answer.");
+  return successResponse(res, "Quiz", result);
+}
+
 async function followUps(req, res) {
   const lastMessage = String(req.body?.lastMessage || "").trim();
   const userQuery = String(req.body?.userQuery || "").trim();
@@ -650,4 +676,4 @@ async function screenIntent(req, res) {
   return successResponse(res, "Screen decision", { screen: decision.screen, by: decision.by });
 }
 
-module.exports = { chat, attachImages, generateTitle, followUps, flashcards, getHealth, medicalAnswer, textToSpeech, getAttachmentContext, normalizeMessages, searchIntent, screenIntent };
+module.exports = { chat, attachImages, quizCard, generateTitle, followUps, flashcards, getHealth, medicalAnswer, textToSpeech, getAttachmentContext, normalizeMessages, searchIntent, screenIntent };

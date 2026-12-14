@@ -33,6 +33,8 @@ router.post("/chat", chatLimiter, handleUpload, optionalAuth, asyncHandler(chatC
 router.post("/generate-title", chatLimiter, asyncHandler(chatController.generateTitle));
 router.post("/follow-ups", chatLimiter, asyncHandler(chatController.followUps));
 router.post("/flashcards", chatLimiter, asyncHandler(chatController.flashcards));
+// A quiz written as text, made into the playable quiz card.
+router.post("/quiz-card", chatLimiter, asyncHandler(chatController.quizCard));
 router.post("/search-intent", chatLimiter, asyncHandler(chatController.searchIntent));
 // Computer and Dispatch: does a task need the screen agent? (screenIntentService)
 router.post("/screen-intent", chatLimiter, asyncHandler(chatController.screenIntent));

@@ -294,8 +294,8 @@ function timed(body, model, startedAt, headersMs) {
 
 // Non-streaming completion for short side tasks (chat titles, follow-ups,
 // research planning).
-async function complete(messages, { temperature = 0.4, maxTokens = 120 } = {}) {
-  const res = await send({ messages, temperature, max_tokens: maxTokens }, { stream: false, timeoutMs: COMPLETE_TIMEOUT_MS });
+async function complete(messages, { temperature = 0.4, maxTokens = 120, timeoutMs = COMPLETE_TIMEOUT_MS } = {}) {
+  const res = await send({ messages, temperature, max_tokens: maxTokens }, { stream: false, timeoutMs });
   const data = await res.json();
   return data.choices?.[0]?.message?.content || "";
 }

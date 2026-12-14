@@ -58,8 +58,9 @@ import { renderVisualBlock } from "./lib/visualBlocks";
 import { ReplyContext, findChoices } from "./lib/choices";
 import ChoicePanel from "./components/chat/visuals/ChoicePanel";
 import QuizSetupPanel from "./components/chat/visuals/QuizSetupPanel";
-import { QUIZ_MAX_TOKENS, askedType, quizSettingsText, shouldAskQuizSettings, typedQuizBrief, wantsQuiz } from "./lib/quizSetup";
+import { QUIZ_MAX_TOKENS, askedType, asksForQuiz, quizSettingsText, shouldAskQuizSettings, typedQuizBrief, wantsQuiz } from "./lib/quizSetup";
 import { shrinkImage } from "./lib/shrinkImage";
+import { looksLikeTextQuiz, quizCardReply, requestQuizCard } from "./lib/quizRepair";
 import { OpenBlockContext, openFenceTail, isStillStreaming } from "./lib/visualStream";
 import { applyToSession, canContinueInBackground } from "./lib/backgroundReplies";
 import { setSyncUid, persistList, persistPref, readLocalList, mergeLists, persistDeletion, rememberTombstones, compactLocalSessions } from "./lib/userStore";
@@ -8812,6 +8813,36 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
       .catch((err) => swap(pending, { ...pending, isPending: false, isImageGen: false, content: `${words}\n\n_Couldn't make the picture: ${err.message}_`.trim() }));
   }, [messages, isLoading]);
 
+  // A quiz asked for but written out as text (questions, then an answer
+  // key) is made into the playable quiz card (lib/quizRepair.js). The text
+  // is hidden meanwhile, so the answers aren't seen first; if it can't be
+  // done, the text comes back as it was.
+  const quizRepliesRef = useRef(new WeakSet());
+  useEffect(() => {
+    if (isLoading) return;
+    const last = messages[messages.length - 1];
+    const asked = messages[messages.length - 2];
+    if (!last || last.role !== "assistant" || last.quizRepair || !asked?.quizBrief) return;
+    if (!looksLikeTextQuiz(last.content) || quizRepliesRef.current.has(last)) return;
+    quizRepliesRef.current.add(last);
+    const original = last.content;
+    const pending = { ...last, content: "_Making your quiz playable…_", quizRepair: "pending" };
+    const swap = (from, to) => setMessages((prev) => {
+      const i = prev.lastIndexOf(from);
+      if (i === -1) return prev;
+      const next = [...prev];
+      next[i] = to;
+      return next;
+    });
+    queueMicrotask(() => swap(last, pending));
+    requestQuizCard(API, { text: original, brief: asked.quizBrief })
+      .then((quiz) => swap(pending, { ...pending, content: quizCardReply(quiz), quizRepair: "done" }))
+      .catch((err) => {
+        addDebugLog("QuizCard.failed", { error: err?.message });
+        swap(pending, { ...pending, content: original, quizRepair: "failed" });
+      });
+  }, [messages, isLoading]);
+
   const sendMessage = async (e, prefill, quizSettings) => {
     e?.preventDefault();
     setPluginMention((previous) => ({ ...previous, open: false, query: "", start: -1, index: 0 }));
@@ -8838,7 +8869,7 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
     // to cover every photo and everything in them.
     const quizBrief = quizSettings
       ? quizSettingsText({ ...quizSettings, photoCount: selFiles.length })
-      : selFiles.length && !prefill && wantsQuiz(text, draftPlugins) ? typedQuizBrief(text, selFiles.length) : "";
+      : !prefill && asksForQuiz(text, draftPlugins) ? typedQuizBrief(text, selFiles.length) : "";
     // Of those, the ones whose answer should come as a file: chips, and a
     // command that makes one (/sheet, not /formula).
     const filePlugins = [...new Set([...(prefill ? [] : composerPlugins), ...(slash?.file ? [slash.pluginId] : [])])];
