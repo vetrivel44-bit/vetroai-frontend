@@ -60,3 +60,10 @@ test("a drawing can ask for a detailed version, once it is finished", () => {
   assert.equal(parseSketch(`${'<svg detail="x<script>">'}</svg>`).detail, "");
   assert.equal(parseSketch('<svg viewBox="0 0 10 10"></svg>').complete, true);
 });
+
+test("a runaway path is cut short at a command, so it can still be drawn", () => {
+  const d = `M 1 2${" C 3 4, 5 6, 7 8".repeat(400)}`;
+  const { items } = parseSketch(`<svg viewBox="0 0 10 10"><path d="${d}"/></svg>`);
+  assert.ok(items[0].attrs.d.length <= 4000);
+  assert.match(items[0].attrs.d, /7 8\s*$/);
+});

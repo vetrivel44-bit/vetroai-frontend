@@ -33,3 +33,11 @@ test("chart JSON with small slips is repaired instead of shown as code", () => {
 test("text that isn't JSON still fails", () => {
   assert.throws(() => parseLooseJson("not json at all"));
 });
+
+test("a drawing started again inside its unfinished block replaces it, never shows as text", () => {
+  const broken = 'Sure.\n\n```sketch\n<svg viewBox="0 0 5 5"><path d="M 1 2 C 3 4, 5 6';
+  const again = '```sketch <svg viewBox="0 0 5 5"><circle cx="1" cy="1" r="1"/></svg>\n```\nNotes.';
+  assert.equal(normalizeFences(broken + again), 'Sure.\n\n```sketch\n<svg viewBox="0 0 5 5"><circle cx="1" cy="1" r="1"/></svg>\n```\nNotes.');
+  // Anything after a closing fence is still prose.
+  assert.equal(normalizeFences("a```js\nx\n```b"), "a\n```js\nx\n```\nb");
+});

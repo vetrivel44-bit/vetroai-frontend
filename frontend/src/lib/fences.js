@@ -13,6 +13,8 @@ export function normalizeFences(text) {
   let out = "";
   let cursor = 0;
   let open = false;
+  let openLang = "";
+  let openAt = 0; // where the open block starts in `out`
   for (const match of src.matchAll(FENCE)) {
     const at = match.index;
     if (at < cursor) continue; // part of a longer run already handled
@@ -21,10 +23,30 @@ export function normalizeFences(text) {
     while (src[end] === "`") end++;
     const lineStart = src.lastIndexOf("\n", at - 1) + 1;
     const glued = src.slice(lineStart, at).trim() !== "";
+    const lang = (/^[A-Za-z][\w+-]*/.exec(src.slice(end)) || [""])[0];
     out += src.slice(cursor, at);
-    if (glued) out += "\n";
+    if (open && lang && openLang && lang.toLowerCase() === openLang.toLowerCase()) {
+      // "```sketch" inside an open ```sketch block: the model started the
+      // block again (a reply continued after a cut-off restarted its
+      // drawing). The new one replaces the unfinished one; left alone, its
+      // code showed as text.
+      out = out.slice(0, openAt).replace(/\s*$/, "\n\n");
+      open = false;
+    }
+    if (glued && !out.endsWith("\n")) out += "\n";
+    if (!open) { openAt = out.length; openLang = lang; }
     out += src.slice(at, end);
     cursor = end;
+    if (!open && lang) {
+      // An opening fence with code on its own line ("```sketch <svg…"): the
+      // code goes on the next line, where Markdown reads it as code.
+      const nl = src.indexOf("\n", end);
+      const rest = src.slice(end + lang.length, nl === -1 ? src.length : nl);
+      if (/^\s+</.test(rest)) {
+        out += `${lang}\n${rest.trimStart()}`;
+        cursor = nl === -1 ? src.length : nl;
+      }
+    }
     if (open) {
       // A closing fence: anything after it on the same line is prose.
       const nl = src.indexOf("\n", end);

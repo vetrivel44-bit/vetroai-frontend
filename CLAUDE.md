@@ -24,7 +24,14 @@ streaming) must keep these rules:
    text so far and continues it (`resumeText` + `CONTINUE_PROMPT`).
 5. **Keep the SSE heartbeat** (`: ping` every 12s in the controllers) so
    proxies and the browser don't drop a long, quiet request.
-6. Current limits: reply start 90s (vision 150s, AI Router 180s, Sarvam 75s),
+6. **A reply that loops is cut, never left running.** `backend/src/utils/loopGuard.js`
+   watches every stream: text repeating itself (or one drawing shape that
+   never ends) is cut back to where it began, the screen is replaced with the
+   good part, and the next try (next Auto model, or the picked one again)
+   continues from there with `LOOP_CONTINUE_PROMPT`. A drawing restarted
+   inside its unfinished block replaces it (`frontend/src/lib/fences.js`), and
+   a broken drawing is never shown as code. Tested in `backend/test/loopGuard.test.js`.
+7. Current limits: reply start 90s (vision 150s, AI Router 180s, Sarvam 75s),
    retry budget for a picked model 10 min, council member 45s / council 75s.
    Raise them if needed; don't lower them without the owner asking.
 

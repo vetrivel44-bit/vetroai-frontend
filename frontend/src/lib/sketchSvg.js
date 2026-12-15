@@ -16,6 +16,8 @@ const NUMBER_ATTRS = ["x", "y", "width", "height", "rx", "ry", "cx", "cy", "r", 
 const TRANSFORM_RE = /^(\s*(translate|rotate|scale)\(\s*-?[\d.]+(e-?\d+)?(\s*[\s,]\s*-?[\d.]+(e-?\d+)?){0,2}\s*\)\s*)+$/i;
 const COLOR_RE = /^(#[0-9a-f]{3,8}|[a-z]{3,20}|rgba?\(\s*[\d.]+%?\s*,\s*[\d.]+%?\s*,\s*[\d.]+%?\s*(,\s*[\d.]+\s*)?\))$/i;
 const POINTS_RE = /^[\d\s.,eE+-]+$/;
+// Longest path drawn: a real outline is far shorter.
+const MAX_PATH = 4000;
 const PATH_RE = /^[MmLlHhVvCcSsQqTtAaZz\d\s.,eE+-]+$/;
 
 function attrsOf(source) {
@@ -31,7 +33,8 @@ function attrsOf(source) {
     } else if (name === "points" && POINTS_RE.test(value)) {
       out.points = value.trim().split(/[\s,]+/).map(Number).reduce((pts, n, i, all) => (i % 2 ? pts : [...pts, [n, all[i + 1]]]), []).filter((p) => p.every(Number.isFinite));
     } else if (name === "d" && PATH_RE.test(value)) {
-      out.d = value;
+      // A runaway path (a model looping on coordinates) is cut at a command.
+      out.d = value.length > MAX_PATH ? value.slice(0, MAX_PATH).replace(/[^MmLlHhVvCcSsQqTtAaZz]*$/, "").replace(/[MmLlHhVvCcSsQqTtAa]$/, "") : value;
     } else if (name === "text-anchor" && /^(start|middle|end)$/.test(value)) {
       out["text-anchor"] = value;
     } else if (name === "font-weight" && /^(normal|bold|[1-9]00)$/.test(value)) {

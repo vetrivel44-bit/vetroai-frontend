@@ -23,6 +23,7 @@ const pluginLive = require("./pluginLiveService");
 const responseCache = require("./responseCache");
 const codeRunner = require("./codeRunner");
 const { withTimeout } = require("../utils/withTimeout");
+const { loopCut, openSketchAt, asksForRepeats } = require("../utils/loopGuard");
 const council = require("./councilService");
 const { PICTURES_IN_CHAT, ABOUT_PICTURES } = require("../config/aboutVetroAI");
 
@@ -87,6 +88,9 @@ Decide from what the content is, not to make the answer look rich. Plain paragra
 - Endings: stop when the answer is complete. No "Summary"/"Conclusion" heading on an answer a reader can see in one screen, no "I hope this helps", no list of follow-up offers.`;
 const CHOOSING_THE_FORMAT_SHORT = `# FORMAT
 Paragraphs by default. Advice and personal topics: prose only; never chop reasoning into bullets. Parallel items: bullets. Ordered steps: numbers. Differences, X vs Y: always a table. Code: fenced with its language; a whole program in ONE block. ## headings only in long answers. No summary heading or "I hope this helps".`;
+// After a model looped (wrote the same run again and again), the repeat is cut
+// off and the next try carries on from the good part.
+const LOOP_CONTINUE_PROMPT = "Your previous reply started repeating itself, so the repeated part was removed. Continue exactly from where the text now ends, without repeating anything. In a ```sketch, keep each <path> short (at most about 12 commands), draw the remaining parts, then close it with </svg> and ```.";
 const CONTINUE_PROMPT = "Your previous reply was cut off. Continue it exactly from where it stopped: do not repeat anything already written, do not restart or summarise, and keep any open code block or ```sketch block going.";
 
 // A whole document for download (the app's [FILE REQUEST], a question
@@ -1376,6 +1380,8 @@ How to use them:
     // A picked-alone provider's answer so far, kept across tries that broke off
     // part-way: the user keeps it on screen and the next try continues it.
     let resumeText = "";
+    // The last try looped and was cut back (loopGuard).
+    let afterLoop = false;
 
     while (attempts < maxAttempts && !success) {
       attempts++;
@@ -1402,7 +1408,7 @@ How to use them:
         // the text budget would abort every slow vision call here while the
         // adapter's own request kept running.
         const attemptMessages = resumeText
-          ? [...promptFor(currentProviderName), { role: "assistant", content: resumeText }, { role: "user", content: CONTINUE_PROMPT }]
+          ? [...promptFor(currentProviderName), { role: "assistant", content: resumeText }, { role: "user", content: afterLoop ? LOOP_CONTINUE_PROMPT : CONTINUE_PROMPT }]
           : promptFor(currentProviderName);
         // A model that thinks before it answers (AI Router's DeepSeek, Ling,
         // Qwen) spends the same token budget on the thinking first: at
@@ -1425,8 +1431,23 @@ How to use them:
         if (!stream) throw new Error("Provider returned empty stream");
 
         // Handle stream
-        const streamInfo = {};
+        const streamInfo = { allowRepeats: asksForRepeats(userQuery) };
         const answer = await this.pipeStream(stream, res, currentProviderName, streamInfo);
+        afterLoop = false;
+
+        // The model fell into a loop: what the user saw is replaced by the
+        // text up to where the loop began, and the next try continues it.
+        if (streamInfo.looped) {
+          const kept = resumeText + (answer || "");
+          this.sendVetroEvent(res, "clear", "");
+          if (kept) this.sendVetroEvent(res, "content", kept);
+          logger.warn("AIOrchestrator.looped", { reqId, provider: currentProviderName, model: options?.airouterModel || null, kept: kept.length });
+          const looped = new Error("The model started repeating itself");
+          looped.looped = true;
+          looped.partialContent = answer || "";
+          looped.keptText = kept;
+          throw looped;
+        }
 
         // A stream can end cleanly without a single word of answer — the
         // provider closed early, or the model spent the whole turn inside an
@@ -1549,6 +1570,7 @@ How to use them:
         logger.error(`AIOrchestrator.error [${currentProviderName}]`, { reqId, error: err.message });
         providerManager.updateMetrics(currentProviderName, false, Date.now() - startTime);
         
+        if (err.looped) afterLoop = true;
         const failure = this.classifyProviderError(err.message);
         const isRateLimit = failure.kind === "rate_limit";
         const isTimeout = failure.kind === "network";
@@ -1608,6 +1630,14 @@ How to use them:
           const nextProvider = autoOnRouter
             ? (needsVision || autoModels[autoIndex] ? "airouter" : null)
             : this.nextFallback(currentProviderName, attemptedProviders, needsVision, isLastAttempt, voiceMode);
+          if (!nextProvider && err.looped && err.keptText?.trim()) {
+            // The last model looped too: keep what is good, and close an
+            // open drawing so the app draws the shapes it has.
+            if (openSketchAt(err.keptText) >= 0) this.sendVetroEvent(res, "content", "\n</svg>\n```");
+            finishResearch("done");
+            success = true;
+            break;
+          }
           if (!nextProvider) {
             // Every image-capable provider failed: let the client read the
             // image itself (NO_VISION) rather than giving up on the turn.
@@ -1631,8 +1661,8 @@ How to use them:
 
           // A long answer that broke off part-way is kept: the next model
           // continues it rather than erasing it and starting again.
-          const partial = !needsVision && !drawing ? (err.partialContent || "") : "";
-          if (partial.trim().length >= KEEP_PARTIAL_CHARS || (resumeText && partial.trim())) {
+          const partial = !needsVision && (!drawing || err.looped) ? (err.partialContent || "") : "";
+          if (partial.trim().length >= KEEP_PARTIAL_CHARS || ((resumeText || err.looped) && partial.trim())) {
             resumeText += partial;
             this.sendVetroEvent(res, "status", "Still writing your answer…");
           } else if (resumeText) {
@@ -2011,6 +2041,7 @@ How to use them:
     const JUNK_TOKEN = /<unk>|<\|[a-z_]{1,24}\|>/gi;
     const JUNK_LIMIT = 12;
     let junkCount = 0;
+    let loopCheckedAt = 0;
     const scrub = (text) => {
       if (!text) return text;
       const hits = text.match(JUNK_TOKEN);
@@ -2063,6 +2094,17 @@ How to use them:
         if (content.trim()) closeReasoning();
         fullContent += content;
         this.sendVetroEvent(res, "content", content);
+        // Every few hundred characters: has the model fallen into a loop?
+        if (!info.allowRepeats && fullContent.length - loopCheckedAt >= 300) {
+          loopCheckedAt = fullContent.length;
+          const cut = loopCut(fullContent);
+          if (cut >= 0) {
+            const looped = new Error("Provider output started repeating itself");
+            looped.looped = true;
+            looped.cut = cut;
+            throw looped;
+          }
+        }
       }
     };
 
@@ -2173,6 +2215,12 @@ How to use them:
       // retry logic can read, not an empty answer.
       if (info.streamError && !info.finishReason) throw new Error(`Provider stream error: ${info.streamError}`);
     } catch (err) {
+      if (err.looped) {
+        // Stopped on purpose: the reply up to where the loop began.
+        info.looped = true;
+        logger.warn(`AIOrchestrator.pipeStream.looped [${provider}]`, { chars: fullContent.length, cut: err.cut });
+        return fullContent.slice(0, err.cut);
+      }
       logger.error(`AIOrchestrator.pipeStream.error [${provider}]`, { error: err.message });
       // What already reached the user, so a retry can continue from there.
       err.partialContent = fullContent;

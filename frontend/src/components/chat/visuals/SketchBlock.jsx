@@ -220,7 +220,16 @@ export default function SketchBlock({ code, fallback }) {
   const title = sketch.title || "Drawing";
   // A real labelled diagram of the subject, found once the sketch is done.
   const refs = useReferenceDiagrams(sketch.title || sketch.detail || "", sketch.complete);
-  if (!count && !bornLive) return fallback;
+  if (!count && !bornLive) {
+    // A drawing that came out broken is never shown as its code (the code
+    // stays behind the card's </> button).
+    if (!/<svg\b/i.test(code)) return fallback;
+    return (
+      <VisualCard icon={PenLine} title={`${title} · hand-drawn`} code={code} bodyClassName="vsk-body">
+        <p className="vsk-wait">This drawing didn't come out right. Ask again and it will be redrawn.</p>
+      </VisualCard>
+    );
+  }
   const download = () => {
     if (!svgText) return;
     const url = URL.createObjectURL(new Blob([svgText], { type: "image/svg+xml" }));

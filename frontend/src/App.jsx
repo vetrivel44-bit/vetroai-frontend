@@ -86,7 +86,7 @@ import StructuredResponseRenderer from "./components/structured/StructuredRespon
 
 const STRUCT_TYPE_RE = /"type"\s*:\s*"(location|route|chart|timeline|comparison_table|comparison|metrics|architecture|gallery|visual_gallery|collapsible|editor|results|onboarding|mcq)"/;
 const hasStructuredContent = (text) => !!text && STRUCT_TYPE_RE.test(text);
-import PixelSunrise from "./components/PixelSunrise";
+import AuthSunrise from "./components/AuthSunrise";
 import ResearchActivity from "./components/ResearchActivity";
 import DeepSearchIntro, { DeepSearchExamples } from "./components/DeepSearchIntro";
 import { settleResearch } from "./lib/research";
@@ -9857,14 +9857,14 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
 
   if (!user) return (
     <div className="auth-page-v3">
-      {/* Hero side: pixel sunrise, content on top */}
-      <div className="auth-hero-side auth-hero-sunrise pixel-sunrise-panel">
-        <PixelSunrise />
-        <div className="ps-layer ahs-top">
+      {/* Hero side: a sunrise at the bottom, the content above it */}
+      <div className="auth-hero-side auth-hero-sunrise">
+        <AuthSunrise />
+        <div className="ahs-layer ahs-top">
           <VetroLogo width={170} />
           <span className="ahs-ver">v2.3</span>
         </div>
-        <div className="ps-layer ahs-main">
+        <div className="ahs-layer ahs-main">
           <h1 className="ahs-headline">Your AI study<br /><em>companion.</em></h1>
           <p className="ahs-sub">Smart answers, live web search, YouTube notes, image generation and a code playground — with memory that carries across chats.</p>
           <div className="ahs-pills">
@@ -9873,12 +9873,11 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
             ))}
           </div>
         </div>
-        <div className="ps-layer ahs-foot">
+        <div className="ahs-layer ahs-foot">
           <span>© 2026 VetroAI</span>
           <a href="https://vetroai-frontend.pages.dev/privacy" target="_blank" rel="noopener noreferrer">Privacy</a>
           <a href="https://vetroai-frontend.pages.dev/terms" target="_blank" rel="noopener noreferrer">Terms</a>
           <a href="mailto:support@vetroai.app">Help</a>
-          <span className="ahs-hint">Hover the pixels</span>
         </div>
       </div>
 
