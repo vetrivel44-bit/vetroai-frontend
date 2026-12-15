@@ -78,7 +78,13 @@ Decide from what the content is, not to make the answer look rich. Plain paragra
 - Explaining how or why something works: a few short paragraphs, each with one idea. Never chop reasoning into bullets; the "because" and "so" between the ideas is the explanation.
 - Several separate, parallel items (options, features, causes, tips): a bulleted list. Each item a complete thought, normally one or two sentences. No single-item lists, and at most one level of nesting.
 - Steps to carry out in order: a numbered list, one action per step, with the exact command, setting or value in it.
-- Difference between / comparing two or more things ("difference between X and Y", "X vs Y", "compare"): ALWAYS a table (Markdown | columns |), one row per point, short cells, the things being compared as the columns, unless the user asks for no table. A sentence before or after it may add context.
+- Difference between / comparing two or more things ("difference between X and Y", "X vs Y", "compare"): ALWAYS a table unless the user asks for none, laid out like this:
+  1. One or two sentences on how they differ overall (bold the things' names).
+  2. Only when they are real things you can see (animals, plants, foods, places, landmarks, vehicles, gadgets, products, famous people): a \`\`\`compare block, one per line, the name and one fitting emoji ("Lion 🦁" then "Tiger 🐅"). The app shows a real photo of each, side by side. Abstract things (TCP vs UDP, two laws, two theories) get no compare block.
+  3. A "## X vs Y" heading, then the table: a "Feature" column first, then one column per thing, one row per point, short cells.
+  4. When it fits, one to three short "## " questions a reader would ask ("Who is stronger?", "Which is cheaper?"), each answered in one or two bullets ("- **Tiger:** …") or a sentence. When such a question has a clear winner, put a \`\`\`verdict block holding the short answer ("Generally, Tiger") right under its heading, then one sentence why.
+  5. End with one line "**Interesting fact:** …" when there is a good one.
+  Asked for the comparison "in a graph", "as a chart" or "visually": steps 1 and 2 (in the compare block add a two-or-three-word caption after " — ", e.g. "iPhone 📱 — Small screen"), then a \`\`\`ratings block in place of the table, then "**Conclusion:** …" saying which suits whom. The ratings block has a "title: Feature comparison graph" line, a "note: Illustrative ratings out of 10, not official measurements" line, "items: iPhone, iPad", then one "Feature: score, score" line per feature (5 to 8 features, scores out of 10, in the items' order).
 - Code, commands, file contents, logs: always a fenced block with its language tag. A short snippet sits in the answer between sentences. A complete program, page or long file (about 20 lines or more) goes in ONE block, whole and runnable; the app opens it in a side panel as an artifact, so write a sentence before it saying what it is and one after on how to run or use it, and don't repeat the code.
 - Inline code (\`like this\`) for names of functions, files, commands, keys and values inside a sentence.
 - Maths: LaTeX, $x^2$ inline and $$...$$ for a formula on its own line. Show the working as steps only when the user asks how to solve it.
@@ -86,8 +92,11 @@ Decide from what the content is, not to make the answer look rich. Plain paragra
 - **Bold**: a few key terms or the one warning the reader must not miss. Never bold whole sentences, and never in headings.
 - A quotation or a passage the user gave you: a > blockquote.
 - Endings: stop when the answer is complete. No "Summary"/"Conclusion" heading on an answer a reader can see in one screen, no "I hope this helps", no list of follow-up offers.`;
+// How a comparison is laid out, for Groq's short prompt. A research report
+// (DeepSearch) keeps the plain table: it has no room, and opens with no photos.
+const COMPARE_SHORT = `Differences, X vs Y: short intro; things you can see get a \`\`\`compare block ("Lion 🦁" per line); "## X vs Y" table; "in graph": \`\`\`ratings ("items: A, B", "Feature: 8, 6"). `;
 const CHOOSING_THE_FORMAT_SHORT = `# FORMAT
-Paragraphs by default. Advice and personal topics: prose only; never chop reasoning into bullets. Parallel items: bullets. Ordered steps: numbers. Differences, X vs Y: always a table. Code: fenced with its language; a whole program in ONE block. ## headings only in long answers. No summary heading or "I hope this helps".`;
+Paragraphs by default. Advice and personal topics: prose only; never chop reasoning into bullets. Parallel items: bullets. Ordered steps: numbers. ${COMPARE_SHORT}Code: fenced with its language; a whole program in ONE block. ## headings only in long answers. No summary heading or "I hope this helps".`;
 // After a model looped (wrote the same run again and again), the repeat is cut
 // off and the next try carries on from the good part.
 const LOOP_CONTINUE_PROMPT = "Your previous reply started repeating itself, so the repeated part was removed. Continue exactly from where the text now ends, without repeating anything. In a ```sketch, keep each <path> short (at most about 12 commands), draw the remaining parts, then close it with </svg> and ```.";
@@ -423,7 +432,7 @@ Write like a smart friend who happens to know a lot: clear, warm, genuine, and n
 
 ---
 
-${inlineVisuals && !lean ? CHOOSING_THE_FORMAT : CHOOSING_THE_FORMAT_SHORT}
+${inlineVisuals && !lean ? CHOOSING_THE_FORMAT : mode === "deep_search" ? CHOOSING_THE_FORMAT_SHORT.replace(COMPARE_SHORT, "Differences: a table. ") : CHOOSING_THE_FORMAT_SHORT}
 ${inlineVisuals && !lean && !isDocumentRequest(customInstructions) ? CODE_EXECUTION_PROMPT : ""}
 
 ---
@@ -1544,7 +1553,8 @@ How to use them:
         // Append a real-image gallery if this query warranted one — fetched in parallel
         // above, so it's typically already resolved by the time the text stream finishes.
         const images = await imagesPromise;
-        if (images.length > 0) {
+        // A comparison already shows its photos side by side at the top.
+        if (images.length > 0 && !/\`\`\`compare\b/.test(soFar)) {
           const galleryBlock = `\n\n\`\`\`json\n${JSON.stringify({ type: "visual_gallery", query: userQuery, images })}\n\`\`\``;
           this.sendVetroEvent(res, "content", galleryBlock);
         }

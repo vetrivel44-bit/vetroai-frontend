@@ -9,6 +9,9 @@ const ImageGallery = ({ query, images = [], delay = 0 }) => {
   // Pictures that failed to load (blocked hotlinks, dead links) are dropped
   // rather than left as blank cards.
   const [failed, setFailed] = useState(() => new Set());
+  // Shown only once loaded: until then a card is an empty frame, never the
+  // browser's broken-picture icon.
+  const [loaded, setLoaded] = useState(() => new Set());
 
   // Only real image links: a gallery of web pages showed as blank pictures.
   // Random placeholder photos used to stand in for an empty gallery; now an
@@ -18,6 +21,7 @@ const ImageGallery = ({ query, images = [], delay = 0 }) => {
   if (galleryImages.length === 0) return null;
 
   const drop = (url) => setFailed((prev) => new Set(prev).add(url));
+  const show = (url) => setLoaded((prev) => new Set(prev).add(url));
 
   return (
     <motion.div 
@@ -48,8 +52,13 @@ const ImageGallery = ({ query, images = [], delay = 0 }) => {
                 alt={img.caption}
                 loading="lazy"
                 referrerPolicy="no-referrer"
+                style={{ opacity: loaded.has(img.url) ? 1 : 0, transition: "opacity .3s ease" }}
                 onError={() => drop(img.url)}
-                onLoad={(e) => { if (!e.currentTarget.naturalWidth) drop(img.url); }}
+                onLoad={(e) => {
+                  const { naturalWidth: w, naturalHeight: h } = e.currentTarget;
+                  // A 1×1 tracker or a tiny icon isn't a photo.
+                  if (!w || w < 60 || h < 60) drop(img.url); else show(img.url);
+                }}
               />
               <div className="gallery-overlay">
                 <Maximize2 size={20} />

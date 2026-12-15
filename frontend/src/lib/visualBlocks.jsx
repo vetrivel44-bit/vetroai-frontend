@@ -15,6 +15,7 @@ import SlidesBlock from "../components/chat/visuals/SlidesBlock";
 import SketchBlock from "../components/chat/visuals/SketchBlock";
 import ImageRequestBlock from "../components/chat/visuals/ImageRequestBlock";
 import PhotosBlock from "../components/chat/visuals/PhotosBlock";
+import CompareBlock, { RatingsBlock, VerdictTag } from "../components/chat/visuals/CompareBlock";
 import OrthoBlock from "../components/chat/visuals/OrthoBlock";
 import ExactBlock from "../components/chat/visuals/ExactBlock";
 import MoleculeBlock from "../components/chat/visuals/MoleculeBlock";
@@ -39,6 +40,9 @@ import { renderPlot } from "./exact/plot.js";
 //   ```sketch         a hand-drawn picture of the thing asked for (lib/sketchSvg.js)
 //   ```image          a picture to be made by the image model (lib/imageRequest.js)
 //   ```photos         real photos of a person or thing, by name (lib/photos.js)
+//   ```compare        a photo of each thing compared, side by side (lib/compareBlock.js)
+//   ```ratings        scores out of 10 per feature, as paired bars (lib/compareBlock.js)
+//   ```verdict        the short answer to a "who/which is …?" as a tag
 //   ```ortho          an engineering drawing (orthographic views) of a solid (lib/ortho/)
 //   ```optics         a ray diagram for a lens or mirror, worked out (lib/exact/optics.js)
 //   ```circuit        a circuit diagram laid out from its connections (lib/exact/circuit.js)
@@ -60,6 +64,9 @@ export function renderVisualBlock({ lang, meta, code, fallback }) {
   if (language === "slides" || language === "pptx" || language === "presentation") return <SlidesBlock code={code} fallback={fallback} />;
   if (language === "image") return <ImageRequestBlock code={code} />;
   if (language === "photos") return <PhotosBlock code={code} />;
+  if (language === "compare") return <CompareBlock code={code} />;
+  if (language === "verdict") return <VerdictTag code={code} />;
+  if (language === "ratings") return <RatingsBlock code={code} />;
   if (language === "ortho" || language === "orthographic") return <OrthoBlock code={code} fallback={fallback} />;
   if (language === "optics" || language === "raydiagram") return <ExactBlock code={code} fallback={fallback} render={renderOptics} icon={Telescope} kind="ray diagram" what="ray diagram" />;
   if (language === "circuit") return <ExactBlock code={code} fallback={fallback} render={renderCircuit} icon={CircuitBoard} kind="circuit diagram" what="circuit" />;

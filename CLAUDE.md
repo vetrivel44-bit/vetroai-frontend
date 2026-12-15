@@ -52,6 +52,12 @@ Run `cd backend && npm install && node --test`.
   page) shows as an `ArtifactCard` and opens in the side panel by itself,
   but only one per reply and never on a phone (≤760px), where it waits
   for a tap.
+- **Comparisons** ("difference between X and Y"): short intro, a ```compare
+  block (a real photo of each thing side by side, `CompareBlock.jsx`), a
+  "## X vs Y" table, short "Who is …?" parts with a ```verdict tag, and an
+  "Interesting fact". Asked "in graph": ```ratings bars out of 10 and a
+  Conclusion. A photo is shown only once it has loaded; without one for every
+  item the photo row is left out, so no broken picture is ever shown.
 - **Look:** reply tables and the artifact card are styled in
   `frontend/src/styles/replyProse.css` (loaded last). The reply box is
   near-solid with a blur, and its dock fades the chat out under it
