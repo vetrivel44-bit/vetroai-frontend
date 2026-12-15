@@ -24,7 +24,14 @@ export const GRID_INSTRUCTIONS = `Coordinates are on a 0-${GRID} grid over the s
  * (1.2.0 on): one sure step instead of Start, typing a name and Enter, which
  * went wrong when the search box opened on another tab or a letter was lost.
  */
-export const OPEN_INSTRUCTIONS = `One more action is allowed here, whatever else you were told about the list of actions: {"action": "open", "app": "Google Chrome"} opens an installed app by its name, and {"action": "open", "url": "https://example.com"} opens a web address in the default browser. To open an app or a website, always use "open" first; do not press META and type its name unless "open" failed. After "open", the next screenshot shows the app; use "wait" if it is still loading.`;
+export const OPEN_INSTRUCTIONS = `One more action is allowed here, whatever else you were told about the list of actions: {"action": "open", "app": "Google Chrome"} opens an installed app by its name, and {"action": "open", "url": "https://example.com"} opens a web address in the default browser. To open an app or a website, always use "open" first; do not press META and type its name unless "open" failed. After "open", the next screenshot shows the app; use "wait" if it is still loading. To search, go straight to the results in one step instead of clicking a search box and typing: {"action": "open", "url": "https://www.google.com/search?q=apj+abdul+kalam"} for the web, "https://www.youtube.com/results?search_query=..." for YouTube, "https://www.amazon.in/s?k=..." for Amazon. To play a video on YouTube, use {"action": "open", "youtube": "what to search for"}: it finds the top video and opens it already playing, so there is no thumbnail to click. A browser named in the goal ("in chrome") is opened with "open" first, then the search address goes in its address bar (CTRL+L, type it, ENTER).`;
+
+/**
+ * The run is judged on finishing the whole goal. A run that stopped at "the
+ * results are on the screen, click the video yourself" or typed "song name"
+ * into YouTube's search box was no use to anyone.
+ */
+export const FINISH_INSTRUCTIONS = `Finish the whole goal yourself, every part of it, in order: searching, opening a result, clicking a video so it plays, scrolling to find something are all yours to do, never the human's. Say "done" with success true only when the last part is visibly done (the video is playing, the page asked for is open). Never type placeholder words like "song name" or "query": when the goal leaves a choice open ("play a song", "a video about X"), pick a sensible popular one yourself and go on.`;
 
 /**
  * Has the model say, with each action, what the screen should show if it
@@ -124,6 +131,38 @@ export function changedPixels(a, b, tolerance = 10) {
  */
 export const UNCHANGED_AT_MOST = 4;
 
+/**
+ * Before each action: has the screen moved on since the step was planned?
+ * With the desktop app 1.3.0 on, the app says whether the person used the
+ * mouse since the screenshot; with an older app, a fresh copy of the screen
+ * is compared with the one the plan was made on (2% of it changed counts).
+ * Either way the step is not carried out blind: the run waits for the person
+ * to let go, then looks again. `thumbOf(dataUrl)` makes the comparison copy.
+ */
+export const CHANGED_BY_HAND = Math.round(THUMB.width * THUMB.height * 0.02);
+export async function screenMovedOn(desktop, plannedThumb, thumbOf) {
+  try {
+    if (desktop?.handsOn) return Boolean((await desktop.handsOn())?.moved);
+    if (!plannedThumb || !thumbOf) return false;
+    const now = await thumbOf(await desktop.screenshot());
+    return changedPixels(plannedThumb, now) > CHANGED_BY_HAND;
+  } catch {
+    return false;
+  }
+}
+
+/** Waits until the person has left the mouse alone for `quietMs` (at most `maxMs`). */
+export async function waitForHandsOff(desktop, { quietMs = 1500, maxMs = 60000, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), aborted = () => false } = {}) {
+  if (!desktop?.handsOn) { await sleep(quietMs); return; }
+  const until = Date.now() + maxMs;
+  while (Date.now() < until && !aborted()) {
+    await sleep(quietMs);
+    let moved = false;
+    try { moved = Boolean((await desktop.handsOn())?.moved); } catch { return; }
+    if (!moved) return;
+  }
+}
+
 /** Grayscale copy of RGBA pixel data, for changedPixels. */
 export function grayscale(rgba) {
   const out = new Uint8Array(rgba.length / 4);
@@ -188,7 +227,7 @@ export function describeAgentAction(action) {
     case "drag": return `Drag from ${at(action.fromX, action.fromY)} to ${at(action.toX, action.toY)}`;
     case "copy": return "Copy to clipboard";
     case "paste": return action.text ? `Paste "${String(action.text).slice(0, 40)}"` : "Paste from clipboard";
-    case "open": return `Open ${String(action.url || action.app || "").slice(0, 80)}`;
+    case "open": return action.youtube ? `Play the top YouTube video for "${String(action.youtube).slice(0, 60)}"` : `Open ${String(action.url || action.app || "").slice(0, 80)}`;
     case "wait": return `Wait ${waitSeconds(action)}s for the screen to settle`;
     case "done": return action.summary || "Done";
     default: return `Unrecognized action: ${action.action}`;

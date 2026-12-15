@@ -2,7 +2,7 @@ const { contextBridge, ipcRenderer } = require("electron");
 
 contextBridge.exposeInMainWorld("vetroDesktop", Object.freeze({
   platform: process.platform,
-  version: "1.2.0",
+  version: "1.3.0",
   getStatus: () => ipcRenderer.invoke("computer:status"),
   requestControl: () => ipcRenderer.invoke("computer:request-control"),
   allowForDispatch: (text) => ipcRenderer.invoke("computer:allow-for-dispatch", { text }),
@@ -12,6 +12,8 @@ contextBridge.exposeInMainWorld("vetroDesktop", Object.freeze({
   // A run starts or ends, and what it is doing now: the glow and the pill.
   setWorking: (on, label = "") => ipcRenderer.invoke("computer:working", { on, label }),
   screenshot: () => ipcRenderer.invoke("computer:screenshot"),
+  // Whether the person moved the mouse since the last screenshot or action.
+  handsOn: () => ipcRenderer.invoke("computer:hands-on"),
   moveMouse: (x, y, duration = 250) => ipcRenderer.invoke("computer:move", { x, y, duration }),
   // With (x, y), moves there and clicks as one action.
   click: (button = "left", double = false, x, y) => ipcRenderer.invoke("computer:click", { button, double, x, y }),

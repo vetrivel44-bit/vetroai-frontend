@@ -440,7 +440,18 @@ ipcMain.handle("computer:screenshot", async () => {
   // Recorded so the next move/click call knows what to divide by — see the
   // comment on screenshotScaleFactor above.
   screenshotScaleFactor = MOUSE_IN_PHYSICAL_PIXELS ? 1 : screen.getPrimaryDisplay().scaleFactor || 1;
+  // The step is planned on this picture: from here on, a mouse moved by
+  // hand means the screen may no longer be what the plan was made for.
+  try { agentCursor = await mouse.getPosition(); userMoved = false; } catch { /* position unknown */ }
   return `data:image/png;base64,${image.toString("base64")}`;
+});
+// Has the person used the mouse since the last screenshot or action? Asked
+// before each action, so a step planned on a screen the person has since
+// changed is not carried out blind; the run waits and looks again.
+ipcMain.handle("computer:hands-on", async () => {
+  if (!controlEnabled || stopped) return { moved: false };
+  try { await noteUserMove(); } catch { /* position unknown */ }
+  return { moved: takeUserMoved() };
 });
 function screenPoint(x, y, nameX = "x", nameY = "y") {
   return clampPoint(finite(x, nameX) / screenshotScaleFactor, finite(y, nameY) / screenshotScaleFactor);

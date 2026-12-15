@@ -34,7 +34,7 @@ const APPS = [
   "(?:google )?chrome", "(?:microsoft )?edge", "firefox", "brave", "opera", "safari", "spotify", "vlc", "itunes", "apple music",
   "whatsapp", "telegram", "discord", "slack", "zoom", "skype", "signal", "steam", "obs", "figma", "photoshop", "illustrator",
   "premiere(?: pro)?", "canva", "vs ?code", "visual studio(?: code)?", "android studio", "intellij", "pycharm", "postman",
-  "github desktop", "notion", "evernote", "youtube", "netflix", "prime video", "hotstar", "gmail", "google drive",
+  "github desktop", "notion", "evernote", "youtube", "yt", "netflix", "prime video", "hotstar", "gmail", "google drive",
   "google docs", "google sheets", "google maps", "instagram", "facebook", "twitter", "linkedin", "chatgpt",
 ].join("|");
 
@@ -48,8 +48,11 @@ const ACT_ON_COMPUTER = [
   String.raw`\bnew (?:browser )?tab\b`,
   // "open my downloads folder", "show the desktop"
   String.raw`\b(?:open|show|go to)\s+(?:my\s+|the\s+)?(?:downloads|documents|desktop|pictures|music|videos|recycle bin|trash|c drive|d drive)(?:\s+folder)?\b`,
+  // "go to chrome and search …", "go to yt", "switch over to spotify"
+  String.raw`\b(?:go to|go into|head to|switch over to)\s+(?:the\s+|my\s+)?(?:${APPS})\b(?!\s+(?:file|files|document|documents|doc|docs|sheet|spreadsheet|attachment|pdf)\b)`,
   // "type hello in notepad", "play arijit songs on spotify", "search cats in chrome"
-  String.raw`\b(?:type|write|search|play|click|find|look up|book|order|send|post|check|save|download|install|pause|resume|skip)\b[\s\S]{0,60}\b(?:in|on|using|with)\s+(?:the\s+|my\s+)?(?:${APPS})\b`,
+  // ("seach" and "serch" are how it is often typed)
+  String.raw`\b(?:type|write|search|seach|serch|play|click|find|look up|book|order|send|post|check|save|download|install|pause|resume|skip)\b[\s\S]{0,60}\b(?:in|on|using|with)\s+(?:the\s+|my\s+)?(?:${APPS})\b`,
   // "… on my laptop", "do it on this computer"
   String.raw`\bon (?:my|this|the) (?:computer|pc|laptop|desktop|screen|system|mac|machine)\b`,
   // "turn up the volume", "mute the sound", "lower the brightness"
