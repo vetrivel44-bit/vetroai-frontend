@@ -97,10 +97,35 @@ export function paperParts(markdown = "") {
       referencesHeading = heading;
       references = body.split(/\n{2,}/).map((r) => r.trim()).filter(Boolean);
     } else {
-      sections.push({ heading: heading.replace(/^\d+\.\s*/, ""), body });
+      const number = (/^(\d+)\.\s*/.exec(heading) || [])[1];
+      sections.push({ heading: heading.replace(/^\d+\.\s*/, ""), number: number ? Number(number) : null, body });
     }
   }
   return { title, author, abstract, keywords, sections, references, referencesHeading };
+}
+
+/** The author line: "Name · Department, Institution · email", from what is filled in. */
+export function authorLine({ name = "", affiliation = "", email = "" } = {}) {
+  return [name, affiliation, email].map((v) => String(v || "").replace(/[*\n]/g, " ").trim()).filter(Boolean).join(" · ");
+}
+
+/** The paper with the author's own details in place of the placeholder. */
+export function withAuthor(markdown, author) {
+  const line = authorLine(author);
+  if (!line) return String(markdown || "");
+  return String(markdown || "").replace(/^(#\s+[^\n]+\n+)\*[^*\n]+\*$/m, (whole, title) => `${title}*${line}*`);
+}
+
+/** The labels of a Mermaid flowchart's boxes, in order (for LaTeX). */
+export function flowLabels(code = "") {
+  const seen = new Set();
+  const labels = [];
+  for (const m of String(code).matchAll(/\b([A-Za-z]\w*)\s*\[\s*"([^"]+)"\s*\]/g)) {
+    if (seen.has(m[1])) continue;
+    seen.add(m[1]);
+    labels.push(m[2]);
+  }
+  return labels;
 }
 
 // ── LaTeX ────────────────────────────────────────────────────────────────
@@ -134,22 +159,41 @@ export function latexInline(text, { numeric = false } = {}) {
 }
 
 /** A section's Markdown body as LaTeX: paragraphs, lists, tables, code, maths. */
-export function latexBody(markdown, { numeric = false } = {}) {
+export function latexBody(markdown, { numeric = false, unnumbered = false, wide = false } = {}) {
   const lines = String(markdown).split("\n");
   const out = [];
   let para = [];
+  let pendingCaption = "";
   const flush = () => { if (para.length) { out.push(latexInline(para.join(" "), { numeric })); para = []; } };
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
     const t = line.trim();
     if (!t) { flush(); continue; }
     const heading = /^(#{3,6})\s+(.+)$/.exec(t);
-    if (heading) { flush(); out.push(`${heading[1].length === 3 ? "\\subsection" : "\\subsubsection"}{${latexInline(heading[2].replace(/^\d+(\.\d+)*\.?\s+/, ""), { numeric })}}`); continue; }
+    if (heading) { flush(); out.push(`${heading[1].length === 3 ? "\\subsection" : "\\subsubsection"}${unnumbered ? "*" : ""}{${latexInline(heading[2].replace(/^\d+(\.\d+)*\.?\s+/, ""), { numeric })}}`); continue; }
     if (/^(```|~~~)/.test(t)) {
       flush();
+      const lang = t.replace(/^(```|~~~)\s*/, "").toLowerCase();
       const code = [];
       for (i++; i < lines.length && !/^(```|~~~)/.test(lines[i].trim()); i++) code.push(lines[i]);
+      if (lang === "mermaid") {
+        // The selection diagram as a column of boxes; its caption follows it.
+        let k = i + 1;
+        while (k < lines.length && !lines[k].trim()) k++;
+        const caption = /^\*Figure\s*\d*\.?\*\.?\s*(.*)$/.exec((lines[k] || "").trim());
+        if (caption) i = k;
+        const boxes = flowLabels(code.join("\n")).map((label) => `\\fbox{\\parbox{0.8\\linewidth}{\\centering\\small ${latexInline(label)}}}`);
+        out.push(["\\begin{figure}[htbp]", "\\centering", boxes.join("\\\\[2pt]\n$\\downarrow$\\\\[2pt]\n"), caption ? `\\caption{${latexInline(caption[1], { numeric })}}` : "", "\\end{figure}"].filter(Boolean).join("\n"));
+        continue;
+      }
       out.push(`\\begin{verbatim}\n${code.join("\n")}\n\\end{verbatim}`);
+      continue;
+    }
+    // A table's caption line: it goes inside the table.
+    const tableCaption = /^\*\*Table\s*\d*\.?\*\*\.?\s*(.*)$/.exec(t);
+    if (tableCaption && /^\|.*\|$/.test((lines.slice(i + 1).find((l) => l.trim()) || "").trim())) {
+      flush();
+      pendingCaption = tableCaption[1];
       continue;
     }
     if (/^\$\$/.test(t)) {
@@ -172,7 +216,8 @@ export function latexBody(markdown, { numeric = false } = {}) {
       const cols = Math.max(...rows.map((r) => r.length));
       const width = (0.95 / cols).toFixed(3);
       out.push([
-        "\\begin{table}[htbp]\\centering\\small",
+        `\\begin{${wide && cols >= 4 ? "table*" : "table"}}[htbp]\\centering\\small`,
+        pendingCaption ? `\\caption{${latexInline(pendingCaption, { numeric })}}` : "",
         `\\begin{tabular}{${Array(cols).fill(`p{${width}\\linewidth}`).join("")}}`,
         "\\hline",
         `${rows[0].map((c) => `\\textbf{${c}}`).join(" & ")} \\\\`,
@@ -180,8 +225,9 @@ export function latexBody(markdown, { numeric = false } = {}) {
         ...rows.slice(1).map((r) => `${r.join(" & ")} \\\\`),
         "\\hline",
         "\\end{tabular}",
-        "\\end{table}",
-      ].join("\n"));
+        `\\end{${wide && cols >= 4 ? "table*" : "table"}}`,
+      ].filter(Boolean).join("\n"));
+      pendingCaption = "";
       continue;
     }
     const item = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/.exec(line);
@@ -217,14 +263,17 @@ export function paperLatex(paper) {
   const head = ieee
     ? ["\\documentclass[conference]{IEEEtran}", "\\usepackage[T1]{fontenc}", "\\usepackage[utf8]{inputenc}", "\\usepackage{amsmath,amssymb}", "\\usepackage{cite}", "\\usepackage{url}", "\\usepackage[hidelinks]{hyperref}"]
     : ["\\documentclass[12pt]{article}", "\\usepackage[T1]{fontenc}", "\\usepackage[utf8]{inputenc}", "\\usepackage{mathptmx}", "\\usepackage[margin=1in]{geometry}", "\\usepackage{amsmath,amssymb}", "\\usepackage{setspace}", "\\usepackage{url}", "\\usepackage[hidelinks]{hyperref}", "\\onehalfspacing"];
+  const given = (parts.author || "").split(/\s*·\s*/).filter(Boolean);
+  const [name, ...rest] = given.length ? given : ["Author Name", "Department, Institution", "email@example.com"];
+  const lines = rest.map((r) => (/@/.test(r) ? `\\texttt{${latexEscape(r)}}` : latexEscape(r)));
   const author = ieee
-    ? "\\author{\\IEEEauthorblockN{Author Name}\\IEEEauthorblockA{Department, Institution\\\\ email@example.com}}"
-    : "\\author{Author Name\\\\ Department, Institution\\\\ \\texttt{email@example.com}}";
+    ? `\\author{\\IEEEauthorblockN{${latexEscape(name)}}${lines.length ? `\\IEEEauthorblockA{${lines.join("\\\\ ")}}` : ""}}`
+    : `\\author{${[latexEscape(name), ...lines].join("\\\\ ")}}`;
   const abstract = parts.abstract ? `\\begin{abstract}\n${latexInline(parts.abstract)}\n\\end{abstract}` : "";
   const keywords = parts.keywords.length
     ? (ieee ? `\\begin{IEEEkeywords}\n${parts.keywords.map(latexEscape).join(", ")}\n\\end{IEEEkeywords}` : `\\noindent\\textbf{Keywords:} ${parts.keywords.map(latexEscape).join(", ")}`)
     : "";
-  const body = parts.sections.map((s) => `\\section{${latexInline(s.heading)}}\n${latexBody(s.body, { numeric })}`).join("\n\n");
+  const body = parts.sections.map((s) => `\\section${s.number ? "" : "*"}{${latexInline(s.heading)}}\n${latexBody(s.body, { numeric, unnumbered: !s.number, wide: ieee })}`).join("\n\n");
   const refs = numeric
     ? ["\\begin{thebibliography}{99}", ...parts.references.map((r) => {
         const n = (/^\[(\d+)\]/.exec(r) || [])[1];

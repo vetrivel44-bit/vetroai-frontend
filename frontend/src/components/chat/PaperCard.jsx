@@ -1,7 +1,14 @@
 import React, { useState } from "react";
 import { isChunkLoadError, friendlyError, showUpdateBanner } from "../../lib/staleDeploy";
 import { Check, Download, FileCode2, FileText, GraduationCap, Loader2, X } from "lucide-react";
+import { withAuthor } from "../../lib/paper";
 import "./CourseCard.css";
+
+// The author's details, kept on this device so every paper gets them.
+const AUTHOR_KEY = "vetroai.paperAuthor";
+function savedAuthor() {
+  try { return JSON.parse(localStorage.getItem(AUTHOR_KEY) || "{}") || {}; } catch { return {}; }
+}
 
 const KINDS = {
   pdf: { label: "Download PDF", name: "PDF", icon: Download },
@@ -14,9 +21,16 @@ const KINDS = {
 // A research paper being written (lib/paper.js): its sections ticking off,
 // then the paper in a proper academic format as PDF, Word, LaTeX, BibTeX or
 // Markdown (lib/paperExport.js).
-export default function PaperCard({ paper }) {
+export default function PaperCard(props) {
+  const { paper } = props;
   const [busy, setBusy] = useState("");
   const [failed, setFailed] = useState("");
+  const [author, setAuthor] = useState(savedAuthor);
+  const setField = (key) => (e) => {
+    const next = { ...author, [key]: e.target.value };
+    setAuthor(next);
+    try { localStorage.setItem(AUTHOR_KEY, JSON.stringify(next)); } catch { /* private mode */ }
+  };
   const sections = paper.sections || [];
   const done = sections.filter((s) => s.state === "done").length;
   const finished = paper.phase === "done";
@@ -28,6 +42,8 @@ export default function PaperCard({ paper }) {
     setFailed("");
     try {
       const files = await import("../../lib/paperExport");
+      // The downloads carry the author's own name, not the placeholder.
+      const paper = { ...props.paper, markdown: withAuthor(props.paper.markdown, author) };
       if (kind === "pdf") await files.exportPaperPdf(paper);
       else if (kind === "docx") await files.exportPaperDocx(paper);
       else if (kind === "tex") files.exportPaperLatex(paper);
@@ -92,6 +108,14 @@ export default function PaperCard({ paper }) {
         </ol>
       )}
 
+      {finished && paper.markdown && (
+        <div className="vai-paper-author">
+          <small>Your details for the title page</small>
+          <input type="text" placeholder="Your name" value={author.name || ""} onChange={setField("name")} aria-label="Author name" />
+          <input type="text" placeholder="Department, institution" value={author.affiliation || ""} onChange={setField("affiliation")} aria-label="Department and institution" />
+          <input type="email" placeholder="Email (optional)" value={author.email || ""} onChange={setField("email")} aria-label="Email" />
+        </div>
+      )}
       {finished && paper.markdown && (
         <div className="vai-course-actions">
           {Object.entries(KINDS).map(([kind, { label, icon: Icon }]) => (

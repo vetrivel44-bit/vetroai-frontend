@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { isPaperRequest, applyPaperEvent, paperParts, paperLatex, paperBibtex, latexInline } from "../src/lib/paper.js";
+import { isPaperRequest, applyPaperEvent, paperParts, paperLatex, paperBibtex, latexInline, latexBody, withAuthor, flowLabels } from "../src/lib/paper.js";
 
 const MD = `# Microplastics in Drinking Water: A Review
 
@@ -103,4 +103,25 @@ test("BibTeX entries carry authors, venue and DOI", () => {
   assert.match(bib, /@article\{smith2017,\n  author = \{Smith, Alice and Kumar, Ravi\},\n  title = \{\{Study 2\}\},\n  journal = \{Env \\& Sci\},\n  year = \{2017\},\n  volume = \{12\},\n  pages = \{100--120\},\n  doi = \{10\.1000\/x\}\n\}/);
   assert.match(bib, /@article\{smith2017a,/);
   assert.match(bib, /@misc\{whoint/);
+});
+
+test("the author's details replace the placeholder; sections keep their numbers", () => {
+  const md = withAuthor(MD, { name: "Priya Raman", affiliation: "AIIMS Delhi", email: "" });
+  assert.match(md, /^# Microplastics in Drinking Water: A Review\n\n\*Priya Raman · AIIMS Delhi\*$/m);
+  assert.equal(withAuthor(MD, {}), MD);
+  const parts = paperParts(`${MD.replace("## References", "## Declarations\n\n### Funding\n\nNone.\n\n## References")}`);
+  assert.deepEqual(parts.sections.map((s) => [s.heading, s.number]), [["Introduction", 1], ["Results and Analysis", 2], ["Declarations", null]]);
+  const tex = paperLatex({ markdown: md.replace("## References", "## Declarations\n\n### Funding\n\nNone.\n\n## References"), style: "ieee" });
+  assert.match(tex, /\\author\{\\IEEEauthorblockN\{Priya Raman\}\\IEEEauthorblockA\{AIIMS Delhi\}\}/);
+  assert.match(tex, /\\section\*\{Declarations\}\n\\subsection\*\{Funding\}/);
+});
+
+test("LaTeX: captions go inside tables and figures; the selection flow becomes boxes", () => {
+  const body = "```mermaid\nflowchart TD\n  A[\"Records (n = 10)\"] --> B[\"Included (n = 4)\"]\n```\n\n*Figure 1.* Selection of works.\n\n**Table 1.** Characteristics\n\n| A | B | C | D |\n|---|---|---|---|\n| 1 | 2 | 3 | 4 |";
+  assert.deepEqual(flowLabels(body), ["Records (n = 10)", "Included (n = 4)"]);
+  const tex = latexBody(body, { wide: true });
+  assert.match(tex, /\\fbox\{\\parbox\{0\.8\\linewidth\}\{\\centering\\small Records \(n = 10\)\}\}\\\\\[2pt\]\n\$\\downarrow\$/);
+  assert.match(tex, /\\caption\{Selection of works\.\}\n\\end\{figure\}/);
+  assert.match(tex, /\\begin\{table\*\}\[htbp\]\\centering\\small\n\\caption\{Characteristics\}/);
+  assert.doesNotMatch(tex, /Table 1\./);
 });

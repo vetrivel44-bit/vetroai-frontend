@@ -36,3 +36,12 @@
   .vai-course-spin { animation: none; }
   .vai-course-progress span { transition: none; }
 }
+
+.vai-paper-author { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 14px; }
+.vai-paper-author small { grid-column: 1 / -1; color: var(--ink-3); font-size: 12.5px; }
+.vai-paper-author input {
+  min-width: 0; border: 1px solid var(--border); border-radius: 9px;
+  background: var(--surface, transparent); color: var(--ink);
+  padding: 8px 10px; font-size: 13.5px;
+}
+@media (max-width: 760px) { .vai-paper-author { grid-template-columns: 1fr; } }
