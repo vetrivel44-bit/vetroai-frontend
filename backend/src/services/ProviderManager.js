@@ -7,6 +7,7 @@ const fableAdapter = require("../providers/fableAdapter");
 const airouterAdapter = require("../providers/airouterAdapter");
 const mistralAdapter = require("../providers/mistralAdapter");
 const sarvamAdapter = require("../providers/sarvamAdapter");
+const bedrockAdapter = require("../providers/bedrockAdapter");
 const { decideProvider } = require("./deciderService");
 const { classifyComplexity } = require("./queryComplexity");
 
@@ -23,6 +24,7 @@ const PROVIDER_ALIASES = [
   [/ai[\s_-]?router|deepseek|\bling\b|grok[\s_-]*4\.20\b|qwen|^vetro\s?ai$/i, "airouter"],
   [/mistral/i, "mistral"],
   [/sarvam/i, "sarvam"],
+  [/bedrock|^aws\b/i, "bedrock"],
 ];
 
 function resolveProviderName(label) {
@@ -45,7 +47,7 @@ const SEARCH_MODES = new Set(["web_search", "research", "deep_search"]);
 // prompt. Groq, Gemini, Sarvam: next. Mistral: last resort. ChatGPT and Fable
 // (Claude): premium, kept for the work that needs them. Update this when a
 // provider's price changes.
-const COST_TIER = { airouter: 0, groq: 1, gemini: 1, sarvam: 1, mistral: 2, chatgpt: 3, fable: 3 };
+const COST_TIER = { airouter: 0, groq: 1, gemini: 1, sarvam: 1, mistral: 2, bedrock: 2, chatgpt: 3, fable: 3 };
 const costTier = (name) => COST_TIER[name] ?? 2;
 
 class ProviderManager {
@@ -143,6 +145,20 @@ class ProviderManager {
         cooldown: 20000,
         fallbacks: ["airouter", "groq", "gemini"],
       },
+      // Amazon Bedrock: only when picked by name ("AWS Bedrock"). Weight 0,
+      // so it is never chosen on its own.
+      bedrock: {
+        adapter: bedrockAdapter,
+        weight: 0,
+        score: 0,
+        latency: 0,
+        successRate: 1,
+        consecutiveErrors: 0,
+        isSuspended: false,
+        lastFailure: 0,
+        cooldown: 20000,
+        fallbacks: ["airouter"],
+      },
     };
 
     // Background health check loop - only in non-serverless
@@ -161,6 +177,7 @@ class ProviderManager {
       gemini: Boolean(config.geminiApiKey),
       mistral: Boolean(config.mistralApiKey || config.airouterApiKey),
       sarvam: Boolean(config.sarvamApiKey),
+      bedrock: Boolean(config.bedrockApiKey),
     };
     return configured[providerName] === true;
   }

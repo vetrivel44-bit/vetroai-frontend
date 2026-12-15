@@ -925,7 +925,10 @@ const AIROUTER_PROVIDERS = new Set([AIROUTER_PROVIDER, LING_PROVIDER, GROK_420_P
 const SARVAM_105B_PROVIDER = "Sarvam 105B";
 // sarvam-105b-conversations: 105B tuned for quick back-and-forth chat.
 const SARVAM_105B_CHAT_PROVIDER = "Sarvam 105B Chat";
-const PROVIDERS = ["Auto", "GPT-5.6 Sol", "GPT-5.6 Terra", "GPT-5.6 Luna", "GPT-5.3 Codex", CLAUDE_FABLE_PROVIDER, VETROAI_PROVIDER, AIROUTER_PROVIDER, LING_PROVIDER, GROK_420_PROVIDER, HAIKU_55_PROVIDER, "VetroAI Fast", "Gemini", SARVAM_105B_PROVIDER, SARVAM_105B_CHAT_PROVIDER];
+// Amazon Bedrock on the backend (providers/bedrockAdapter.js), with the
+// owner's AWS key (BEDROCK_API_KEY on the server).
+const BEDROCK_PROVIDER = "AWS Bedrock";
+const PROVIDERS = ["Auto", "GPT-5.6 Sol", "GPT-5.6 Terra", "GPT-5.6 Luna", "GPT-5.3 Codex", CLAUDE_FABLE_PROVIDER, VETROAI_PROVIDER, AIROUTER_PROVIDER, LING_PROVIDER, GROK_420_PROVIDER, HAIKU_55_PROVIDER, "VetroAI Fast", "Gemini", SARVAM_105B_PROVIDER, SARVAM_105B_CHAT_PROVIDER, BEDROCK_PROVIDER];
 const CODE_GENERATION_RE = /\b(write|create|generate|build|implement|develop|debug|fix|refactor|optimi[sz]e|explain)\b[\s\S]{0,100}\b(code|function|class|method|script|program|algorithm|api|component|website|app|sql|query|regex|python|javascript|typescript|java|c\+\+|react|node|html|css)\b|\b(code|function|class|script|program|algorithm)\b[\s\S]{0,80}\b(in|using|for)\b/i;
 const shouldUseCodex = (query, mode) => mode === "debugger" || CODE_GENERATION_RE.test(query || "");
 // The voice for voice mode and Read aloud: OpenAI's tts-1 voices, spoken by AI
@@ -3763,6 +3766,7 @@ function WorkspacePopup({ currentProvider, currentEffort, onSelectProvider, onSe
     Gemini: ["✦", "Google AI"],
     [SARVAM_105B_PROVIDER]: ["स", "Sarvam AI · Indian languages"],
     [SARVAM_105B_CHAT_PROVIDER]: ["स", "Sarvam AI · quick conversations"],
+    [BEDROCK_PROVIDER]: ["A", "Amazon Bedrock · your AWS account"],
   };
   // Short lines for the featured rows, in the menu's own voice.
   const featuredDetail = {

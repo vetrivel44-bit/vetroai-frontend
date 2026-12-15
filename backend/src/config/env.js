@@ -55,6 +55,10 @@ module.exports = {
     // on its own servers. Mistral Small reads text and images, so one model
     // covers both; about $0.10–0.15 in / $0.30–0.60 out per million tokens.
     mistralApiKey:       getEnv("MISTRAL_API_KEY",       ""),
+    // Amazon Bedrock (providers/bedrockAdapter.js), picked as "AWS Bedrock".
+    bedrockApiKey:       getEnv("BEDROCK_API_KEY",       ""),
+    bedrockBaseUrl:      getEnv("BEDROCK_BASE_URL",      ""),
+    bedrockModel:        getEnv("BEDROCK_MODEL",         ""),
     mistralModel:        getEnv("MISTRAL_MODEL",         "mistral-small-latest"),
     // Without MISTRAL_API_KEY, Mistral Small is reached through AI Router on
     // its key (if AI Router names it differently, the closest id in its model
