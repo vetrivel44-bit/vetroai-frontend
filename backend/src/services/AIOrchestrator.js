@@ -1,5 +1,6 @@
 // Trigger sync 2026-05-15 18:28
 const logger = require("../utils/logger");
+const { letterFacts } = require("./letterFacts");
 const { VISUALS_PROMPT, FLASHCARDS_PROMPT, FLASHCARDS_REQUEST, pluginFormatPrompt } = require("./visualsPrompt");
 const providerManager = require("./ProviderManager");
 const airouterAdapter = require("../providers/airouterAdapter");
@@ -1139,6 +1140,10 @@ How to use them:
     if (clockNote) promptExtras += clockNote;
     const messageNote = thisMessageNote(userQuery);
     if (messageNote) promptExtras += `\n\n${messageNote}`;
+    // "Write it backwards", "how many r's in…": the exact letters, worked out
+    // here (letterFacts.js); models misspelt them from memory.
+    const lettersNote = letterFacts(userQuery, [...messages].slice(0, -1).reverse().find((m) => m?.role === "user")?.content);
+    if (lettersNote) promptExtras += `\n\n${lettersNote}`;
     // "Teach me…" or "I can't understand": teach it, or explain it again a new way.
     const teachNote = teachingNote(userQuery);
     if (teachNote) promptExtras += `\n\n${teachNote}`;
