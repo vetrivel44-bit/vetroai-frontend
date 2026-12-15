@@ -966,7 +966,8 @@ export default function ComputerUI({ onClose, onUpgrade }) {
         if (controller.signal.aborted) throw new DOMException("Stopped", "AbortError");
 
         const shotDataUrl = await desktop.screenshot();
-        setAgentView({ taskId, screenshot: shotDataUrl, action: null, step: step + 1 });
+        // The pointer stays where it was until the next move, so it glides on from there.
+        setAgentView(prev => ({ taskId, screenshot: shotDataUrl, action: null, step: step + 1, target: prev?.taskId === taskId && !prev.done ? prev.target : null }));
         const [{ blob: shotBlob, scale: shotScale, width: shotWidth, height: shotHeight }, thumb] = await Promise.all([
           prepareScreenshotForModel(shotDataUrl),
           screenThumb(shotDataUrl),
@@ -2101,18 +2102,18 @@ export default function ComputerUI({ onClose, onUpgrade }) {
                         {!agentView.done && agentView.target && (
                           <div
                             data-testid="agent-cursor"
-                            className="absolute pointer-events-none"
+                            className="absolute pointer-events-none agent-pointer"
                             style={{
                               left: `${(agentView.target.x / agentView.target.naturalWidth) * 100}%`,
                               top: `${(agentView.target.y / agentView.target.naturalHeight) * 100}%`,
                             }}
                           >
-                            {/* Thin ring pulsing out from the tip, so it reads as "clicking
-                                here" without a coloured blob covering what's underneath. */}
-                            <span className="absolute w-4 h-4 -ml-2 -mt-2 rounded-full ring-1 ring-sky-400/80 animate-ping" />
-                            <svg width="22" height="22" viewBox="0 0 22 22" className="relative block" style={{ filter: "drop-shadow(0 1px 2px rgba(0,0,0,.45))" }}>
+                            {/* A small dark arrow that glides from point to point (agent-pointer
+                                in ComputerUI.css), with a soft ring where it clicks. */}
+                            {agentView.action && <span key={agentView.step} className="agent-pointer-ring" />}
+                            <svg width="16" height="16" viewBox="0 0 22 22" className="relative block" style={{ filter: "drop-shadow(0 1px 1.5px rgba(0,0,0,.35))" }}>
                               <path d="M1 1 L1 15.2 L4.9 11.6 L7.4 17.2 L10 16 L7.6 10.6 L12.8 10.3 Z"
-                                fill="#fff" stroke="#111" strokeWidth="1.2" strokeLinejoin="round" />
+                                fill="#111" stroke="#fff" strokeWidth="1.6" strokeLinejoin="round" />
                             </svg>
                           </div>
                         )}

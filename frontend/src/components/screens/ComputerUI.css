@@ -1126,3 +1126,22 @@ aside .cw-folder-tool { padding: 9px 10px; }
   font-size: 13px; font-weight: 550; color: var(--cw-text);
 }
 .srun-actions button:hover { background: var(--cw-panel); }
+
+/* The agent's pointer over the live screen: glides to each new point. */
+.agent-pointer {
+  transition: left .45s cubic-bezier(.65, 0, .35, 1), top .45s cubic-bezier(.65, 0, .35, 1);
+  will-change: left, top;
+}
+.agent-pointer-ring {
+  position: absolute; left: -7px; top: -7px; width: 14px; height: 14px;
+  border-radius: 99px; border: 1.5px solid rgba(17, 17, 17, .55);
+  opacity: 0; animation: agent-click .6s ease-out .45s 1 both;
+}
+@keyframes agent-click {
+  0% { opacity: .8; transform: scale(.4); }
+  100% { opacity: 0; transform: scale(1.8); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .agent-pointer { transition: none; }
+  .agent-pointer-ring { animation: none; }
+}

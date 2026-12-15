@@ -142,10 +142,19 @@ function glideDuration(distance, askedMs = 0) {
 function glidePath(from, to, durationMs, stepMs = 8) {
   const steps = Math.max(1, Math.round(durationMs / stepMs));
   const points = [];
+  // A hand doesn't move a mouse in a ruler-straight line: the path bows
+  // gently to one side (a few percent of the way, at most 36 px).
+  const dx = to.x - from.x;
+  const dy = to.y - from.y;
+  const distance = Math.hypot(dx, dy) || 1;
+  const bow = Math.min(36, distance * 0.06);
+  const nx = -dy / distance;
+  const ny = dx / distance;
   for (let i = 1; i <= steps; i++) {
     const t = i / steps;
     const eased = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
-    points.push({ x: Math.round(from.x + (to.x - from.x) * eased), y: Math.round(from.y + (to.y - from.y) * eased) });
+    const side = Math.sin(Math.PI * eased) * bow;
+    points.push({ x: Math.round(from.x + dx * eased + nx * side), y: Math.round(from.y + dy * eased + ny * side) });
   }
   points[points.length - 1] = { x: Math.round(to.x), y: Math.round(to.y) };
   return points;

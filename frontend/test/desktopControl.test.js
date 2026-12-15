@@ -124,3 +124,12 @@ test("an app is found by what people call it, never an uninstaller", () => {
   assert.equal(id("photoshop"), null);
   assert.equal(id(""), null);
 });
+
+// A ruler-straight slide looked like a machine; a hand bows the path a little.
+test("a glide bows gently to one side and still lands on the target", () => {
+  const path = control.glidePath({ x: 0, y: 0 }, { x: 600, y: 0 }, 400, 8);
+  const off = Math.max(...path.map((p) => Math.abs(p.y)));
+  assert.ok(off > 10 && off <= 36, `bows ${off}px`);
+  assert.deepEqual(path.at(-1), { x: 600, y: 0 });
+  assert.ok(Math.max(...control.glidePath({ x: 0, y: 0 }, { x: 40, y: 0 }, 150, 8).map((p) => Math.abs(p.y))) <= 3, "a short hop barely curves");
+});
