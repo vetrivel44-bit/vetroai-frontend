@@ -86,7 +86,7 @@ import StructuredResponseRenderer from "./components/structured/StructuredRespon
 
 const STRUCT_TYPE_RE = /"type"\s*:\s*"(location|route|chart|timeline|comparison_table|comparison|metrics|architecture|gallery|visual_gallery|collapsible|editor|results|onboarding|mcq)"/;
 const hasStructuredContent = (text) => !!text && STRUCT_TYPE_RE.test(text);
-import AuthSunrise from "./components/AuthSunrise";
+import AuthDawn from "./components/AuthDawn";
 import ResearchActivity from "./components/ResearchActivity";
 import DeepSearchIntro, { DeepSearchExamples } from "./components/DeepSearchIntro";
 import { settleResearch } from "./lib/research";
@@ -9857,9 +9857,9 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
 
   if (!user) return (
     <div className="auth-page-v3">
-      {/* Hero side: a sunrise at the bottom, the content above it */}
+      {/* Hero side: an interactive dawn horizon under the content */}
       <div className="auth-hero-side auth-hero-sunrise">
-        <AuthSunrise />
+        <AuthDawn />
         <div className="ahs-layer ahs-top">
           <VetroLogo width={170} />
           <span className="ahs-ver">v2.3</span>
@@ -9878,6 +9878,7 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
           <a href="https://vetroai-frontend.pages.dev/privacy" target="_blank" rel="noopener noreferrer">Privacy</a>
           <a href="https://vetroai-frontend.pages.dev/terms" target="_blank" rel="noopener noreferrer">Terms</a>
           <a href="mailto:support@vetroai.app">Help</a>
+          <span className="ahs-hint">Move across the light · click for a ripple</span>
         </div>
       </div>
 
