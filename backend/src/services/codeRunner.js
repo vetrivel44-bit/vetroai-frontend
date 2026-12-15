@@ -17,7 +17,9 @@ const os = require("os");
 const crypto = require("crypto");
 const logger = require("../utils/logger");
 
-const TIMEOUT_MS = 10000;
+// Long enough for a real search (a maths problem's solutions found by a
+// program); a runaway loop is still stopped.
+const TIMEOUT_MS = 30000;
 const MAX_OUTPUT = 8000;
 const SANDBOX_DIR = path.join(os.tmpdir(), "vetroai-sandbox");
 
@@ -93,6 +95,8 @@ async function runPython(code) {
           cwd: SANDBOX_DIR,
         },
         (err, stdout, stderr) => {
+          // No Python on this server: the model is told to use JavaScript.
+          if (err?.code === "ENOENT") return resolve({ output: "Python isn't available on this server. Write the program in JavaScript instead: ```run_code(javascript), console.log the results, BigInt for big integers.", error: true });
           if (err?.killed) return resolve({ output: truncate(stdout || "") + "\nExecution timed out.", error: true });
           if (err) return resolve({ output: truncate((stdout || "") + "\n" + (stderr || err.message)), error: true });
           resolve({ output: truncate(stdout || "(no output)"), error: false });

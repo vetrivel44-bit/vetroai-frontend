@@ -40,6 +40,15 @@ it's finished", "continued by the next model, not erased"),
 `backend/test/council.test.js`, `backend/test/airouterAdapter.test.js`.
 Run `cd backend && npm install && node --test`.
 
+## Maths is solved with a program, fast (owner's request)
+
+A maths problem (`isMathsProblem`) gets `MATH_FAST_PROMPT`: think briefly,
+write one ```run_code(python) block, nothing after it. The stream stops the
+moment that block closes (`stopAtCode` in `pipeStream`), the code runs
+(`codeRunner.js`, 30s limit, JavaScript if the server has no Python), a
+failed program gets one fixed try, and the answer is written from the output
+(`CODE_ANSWER_PROMPT`). Tested in `backend/test/mathFast.test.js`.
+
 ## Replies are shown the way Claude shows them (owner's standing request)
 
 - **When to use what** is decided by `CHOOSING_THE_FORMAT` in

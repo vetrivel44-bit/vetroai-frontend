@@ -97,9 +97,27 @@ Decide from what the content is, not to make the answer look rich. Plain paragra
 const COMPARE_SHORT = `Differences, X vs Y: short intro; things you can see get a \`\`\`compare block ("Lion 🦁" per line); "## X vs Y" table; "in graph": \`\`\`ratings ("items: A, B", "Feature: 8, 6"). `;
 const CHOOSING_THE_FORMAT_SHORT = `# FORMAT
 Paragraphs by default. Advice and personal topics: prose only; never chop reasoning into bullets. Parallel items: bullets. Ordered steps: numbers. ${COMPARE_SHORT}Code: fenced with its language; a whole program in ONE block. ## headings only in long answers. No summary heading or "I hope this helps".`;
+// A maths problem a program can settle (find all solutions, count, compute,
+// check): thinking it all through by hand took a reasoning model minutes and
+// often still came out wrong. The program is written first, run at once, and
+// the answer is written from its output.
+const MATH_FAST_PROMPT = `[MATHS PROBLEM — SOLVE IT WITH CODE, FAST]
+Don't work this out at length in your head. Think only long enough to choose the method (a short derivation that narrows the search is worth it), then at once write ONE \`\`\`run_code(python) block that finds, counts or checks the answer and prints it. Plain Python only (no numpy or sympy): integers, math, itertools, fractions. It must finish within 25 seconds: reduce the search mathematically first (bounds, divisors, substitutions) instead of looping over huge ranges, and verify each solution it prints. Write nothing after the block; the result comes back to you. A proof or explanation that needs no computing is answered directly instead.`;
+const CODE_ANSWER_PROMPT = "Write the answer now from these results: in a few lines how it was solved (the key step of the method), then the results themselves, clearly. Don't redo the working in your head, and don't doubt numbers the program computed and checked.";
+const CODE_FIX_PROMPT = "The program failed or ran out of time (see above). Don't switch to working it out by hand: write ONE corrected, faster \`\`\`run_code(python) block (narrow the search mathematically first) and nothing after it.";
+
 // After a model looped (wrote the same run again and again), the repeat is cut
 // off and the next try carries on from the good part.
 const LOOP_CONTINUE_PROMPT = "Your previous reply started repeating itself, so the repeated part was removed. Continue exactly from where the text now ends, without repeating anything. In a ```sketch, keep each <path> short (at most about 12 commands), draw the remaining parts, then close it with </svg> and ```.";
+// Where the first ```run_code block ends (just after its closing fence), or -1.
+function codeBlockEnd(text) {
+  const open = text.indexOf("```run_code");
+  if (open < 0) return -1;
+  const bodyStart = text.indexOf("\n", open);
+  if (bodyStart < 0) return -1;
+  const close = text.indexOf("```", bodyStart);
+  return close < 0 ? -1 : close + 3;
+}
 const CONTINUE_PROMPT = "Your previous reply was cut off. Continue it exactly from where it stopped: do not repeat anything already written, do not restart or summarise, and keep any open code block or ```sketch block going.";
 
 // A whole document for download (the app's [FILE REQUEST], a question
@@ -1152,6 +1170,11 @@ How to use them:
     const researched = isAgentic && !!webContext;
     let promptExtras = "";
     if (clockNote) promptExtras += clockNote;
+    // Solved with a program, not minutes of thinking (MATH_FAST_PROMPT).
+    const codeRounds = params._codeRounds || 0;
+    const mathFast = !voiceMode && !options?.drawing && !params._codeRanAlready && codeRounds === 0 && council.isMathsProblem(userQuery)
+      && !isDocumentRequest(params.systemPrompt) && !(params.fileNames || []).length;
+    if (mathFast) promptExtras += `\n\n${MATH_FAST_PROMPT}`;
     const messageNote = thisMessageNote(userQuery);
     if (messageNote) promptExtras += `\n\n${messageNote}`;
     // "Hey ChatGPT…": a light "I'm VetroAI 😄", then the answer (wrongName.js).
@@ -1440,7 +1463,7 @@ How to use them:
         if (!stream) throw new Error("Provider returned empty stream");
 
         // Handle stream
-        const streamInfo = { allowRepeats: asksForRepeats(userQuery) };
+        const streamInfo = { allowRepeats: asksForRepeats(userQuery), stopAtCode: !params._codeRanAlready && !voiceMode && !drawing && !isDocumentRequest(params.systemPrompt) };
         const answer = await this.pipeStream(stream, res, currentProviderName, streamInfo);
         afterLoop = false;
 
@@ -1504,7 +1527,7 @@ How to use them:
         // Every mode, not only a picked model: Auto used to leave a long
         // answer cut off at its token limit. A continuation doesn't use up
         // the tries kept for errors.
-        if (continuations < MAX_CONTINUATIONS && !params.signal?.aborted && !addedLittle && this.wasCutOff(soFar, streamInfo.finishReason)) {
+        if (continuations < MAX_CONTINUATIONS && !streamInfo.codeReady && !params.signal?.aborted && !addedLittle && this.wasCutOff(soFar, streamInfo.finishReason)) {
           resumeText = soFar;
           continuations++;
           attempts--;
@@ -1518,7 +1541,8 @@ How to use them:
         // them, clear the visible reply, and let the model answer again with
         // the computed results so the user sees only the final answer.
         if (!params._codeRanAlready && !voiceMode && !drawing && !isDocumentRequest(params.systemPrompt) && !params.signal?.aborted) {
-          const codeBlocks = codeRunner.extractCodeBlocks(soFar);
+          // Only the reply's own first program: a fix round runs once.
+          const codeBlocks = codeRunner.extractCodeBlocks(soFar).slice(0, 2);
           if (codeBlocks.length > 0) {
             logger.info("AIOrchestrator.codeExecution", { reqId, blocks: codeBlocks.length });
             this.sendVetroEvent(res, "status", "Running code…");
@@ -1529,11 +1553,18 @@ How to use them:
             }
             const resultText = results.map((r, i) => `Code block ${i + 1} (${r.lang})${r.error ? " [error]" : ""}:\n${r.output}`).join("\n\n");
             this.sendVetroEvent(res, "clear", "");
+            // A program that failed gets one fixed try before the answer.
+            const fixRound = results.some((r) => r.error) && codeRounds === 0;
+            if (fixRound) this.sendVetroEvent(res, "status", "Fixing the code…");
+            else this.sendVetroEvent(res, "status", "Writing the answer from the results…");
             return this.processRequest(reqId, {
               ...params,
-              _codeRanAlready: true,
+              _codeRanAlready: !fixRound,
+              _codeRounds: codeRounds + 1,
               _codeResults: resultText,
-              systemPrompt: (params.systemPrompt || "") + `\n\n[CODE EXECUTION RESULTS]\nYou ran code to answer this question. Here are the results:\n${resultText}\n\nNow write your answer to the user using these computed results. Do NOT include any run_code blocks — just give the final answer with the numbers/data from the execution.`,
+              systemPrompt: (params.systemPrompt || "") + (fixRound
+                ? `\n\n[CODE EXECUTION RESULTS]\nYour program was run. Here is what happened:\n${resultText}\n\n${CODE_FIX_PROMPT}`
+                : `\n\n[CODE EXECUTION RESULTS]\nYou ran code to answer this question. Here are the results:\n${resultText}\n\nNow write your answer to the user using these computed results. Do NOT include any run_code blocks — just give the final answer with the numbers/data from the execution. ${CODE_ANSWER_PROMPT}`),
             }, res);
           }
         }
@@ -2104,6 +2135,17 @@ How to use them:
         if (content.trim()) closeReasoning();
         fullContent += content;
         this.sendVetroEvent(res, "content", content);
+        // A finished program: everything after it would be guessing the
+        // result, so the stream stops here and the program runs at once.
+        if (info.stopAtCode && fullContent.includes("```run_code")) {
+          const end = codeBlockEnd(fullContent);
+          if (end > 0) {
+            const ready = new Error("A run_code block is complete");
+            ready.codeReady = true;
+            ready.cut = end;
+            throw ready;
+          }
+        }
         // Every few hundred characters: has the model fallen into a loop?
         if (!info.allowRepeats && fullContent.length - loopCheckedAt >= 300) {
           loopCheckedAt = fullContent.length;
@@ -2225,6 +2267,12 @@ How to use them:
       // retry logic can read, not an empty answer.
       if (info.streamError && !info.finishReason) throw new Error(`Provider stream error: ${info.streamError}`);
     } catch (err) {
+      if (err.codeReady) {
+        info.codeReady = true;
+        reader?.cancel?.();
+        stream.destroy?.();
+        return fullContent.slice(0, err.cut);
+      }
       if (err.looped) {
         // Stopped on purpose: the reply up to where the loop began.
         info.looped = true;
