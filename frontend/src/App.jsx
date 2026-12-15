@@ -9023,7 +9023,7 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
         ...m,
         paper,
         content: paper.phase === "done" && paper.markdown
-          ? `Your review paper is ready in ${paper.styleName || "APA"} format. Add your name and institution in the card above, then download it as a PDF, Word, LaTeX or BibTeX file. Every figure in it was checked against its source; please still read the cited papers before you submit it.\n\n${paper.markdown}`
+          ? `Your review paper is ready in ${paper.styleName || "APA"} format. Add your name and institution in the card above, then download it as a PDF, Word, LaTeX or BibTeX file. Every figure in it was checked against its source; please still read the cited papers, and check your target journal's policy on AI-assisted writing, before you submit it.\n\n${paper.markdown}`
           : "",
       }));
       return;

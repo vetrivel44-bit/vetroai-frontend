@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { sectionHeading, refRuns, captionOf, columnWidths, needsOtherScript } from "../src/lib/paperExport.js";
+import { sectionHeading, refRuns, captionOf, columnWidths, needsOtherScript, runningTitle } from "../src/lib/paperExport.js";
 import { parseMarkdownBlocks } from "../src/lib/documentExport.js";
 
 test("headings: IEEE Roman numerals, others Arabic, Declarations unnumbered", () => {
@@ -32,4 +32,10 @@ test("a long column gets more room than a short one", () => {
 test("only a paper in another script leaves the paper layout", () => {
   assert.equal(needsOtherScript("# AI: A Review\n\nSensitivity of α and β was 0.9 [1]. Café résumé."), false);
   assert.equal(needsOtherScript("# செயற்கை நுண்ணறிவு\n\nபுற்றுநோய் கண்டறிதல் பற்றிய ஆய்வு."), true);
+});
+
+test("the running head is the title before its colon, or cut at a word", () => {
+  assert.equal(runningTitle("Artificial Intelligence in Early Cancer Diagnosis: A Narrative Review"), "Artificial Intelligence in Early Cancer Diagnosis");
+  assert.equal(runningTitle("Artificial intelligence across the screening, detection and early diagnosis of breast, lung and colorectal cancer in adults"), "Artificial intelligence across the screening, detection and early…");
+  assert.equal(runningTitle("Short title"), "Short title");
 });

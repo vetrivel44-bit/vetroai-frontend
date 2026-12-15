@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import { isChunkLoadError, friendlyError, showUpdateBanner } from "../../lib/staleDeploy";
 import { Check, Download, FileCode2, FileText, GraduationCap, Loader2, X } from "lucide-react";
 import { withAuthor } from "../../lib/paper";
@@ -26,6 +26,10 @@ export default function PaperCard(props) {
   const [busy, setBusy] = useState("");
   const [failed, setFailed] = useState("");
   const [author, setAuthor] = useState(savedAuthor);
+  // A paper without the author's name would carry a placeholder: the first
+  // download asks for it; a second one goes ahead without it.
+  const [askedName, setAskedName] = useState(false);
+  const nameInput = useRef(null);
   const setField = (key) => (e) => {
     const next = { ...author, [key]: e.target.value };
     setAuthor(next);
@@ -38,6 +42,11 @@ export default function PaperCard(props) {
   const refs = paper.references?.length || 0;
 
   const download = async (kind) => {
+    if (!String(author.name || "").trim() && !askedName && kind !== "bib") {
+      setAskedName(true);
+      nameInput.current?.focus();
+      return;
+    }
     setBusy(kind);
     setFailed("");
     try {
@@ -111,9 +120,13 @@ export default function PaperCard(props) {
       {finished && paper.markdown && (
         <div className="vai-paper-author">
           <small>Your details for the title page</small>
-          <input type="text" placeholder="Your name" value={author.name || ""} onChange={setField("name")} aria-label="Author name" />
+          <input ref={nameInput} type="text" placeholder="Your name" value={author.name || ""} onChange={setField("name")} aria-label="Author name" />
           <input type="text" placeholder="Department, institution" value={author.affiliation || ""} onChange={setField("affiliation")} aria-label="Department and institution" />
           <input type="email" placeholder="Email (optional)" value={author.email || ""} onChange={setField("email")} aria-label="Email" />
+          {askedName && !String(author.name || "").trim() && (
+            <p className="vai-paper-note is-ask" role="status">Add your name for the title page, or tap a download again to leave a placeholder.</p>
+          )}
+          <p className="vai-paper-note">Read and check the paper before you use it, and check your journal's policy on AI-assisted writing; the paper's Declarations already state how AI was used.</p>
         </div>
       )}
       {finished && paper.markdown && (

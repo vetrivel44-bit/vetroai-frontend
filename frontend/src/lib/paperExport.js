@@ -22,6 +22,16 @@ export function sectionHeading(heading, number, style) {
 const pdfSafe = (text) => [...toPdfText(text)].filter((ch) => isPdfSafe(ch)).join("");
 
 /** A reference's runs: only *asterisks* mean italics (DOIs and URLs keep their underscores). */
+/** The running head: the title before its colon, or cut at a word, never mid-word. */
+export function runningTitle(title, max = 70) {
+  const t = String(title || "").replace(/[*_`]/g, "").trim();
+  const main = t.split(/:\s/)[0].trim();
+  if (main.length >= 12 && main.length <= max) return main;
+  if (t.length <= max) return t;
+  const cut = t.slice(0, max - 1);
+  return `${cut.slice(0, cut.lastIndexOf(" ") > max / 2 ? cut.lastIndexOf(" ") : cut.length).replace(/[\s,;:–—-]+$/, "")}…`;
+}
+
 export function refRuns(text) {
   return String(text).split(/(\*[^*]+\*)/).filter(Boolean).map((part) => (/^\*[^*]+\*$/.test(part) ? { text: part.slice(1, -1), italic: true } : { text: part }));
 }
@@ -117,13 +127,16 @@ export async function paperPdfBlob(paper) {
       if (align === "center") cursor = x + (w - ln.width) / 2;
       const gaps = ln.words.filter((wd) => wd.space).length;
       const extra = justify && align !== "center" && !ln.last && gaps ? (room - ln.width) / gaps : 0;
-      for (const wd of ln.words) {
-        if (wd.space) { cursor += wd.w + extra; continue; }
+      ln.words.forEach((wd, wi) => {
+        if (wd.space) { cursor += wd.w + extra; return; }
         pdf.setFont(...font(wd.run, base));
         pdf.setTextColor(...(wd.run.link ? [26, 86, 160] : [20, 20, 20]));
-        pdf.text(wd.text, cursor, y + size * 0.85);
+        // A word is drawn with the space after it (invisible, as the next word
+        // is placed by position), so text copied or read from the PDF keeps
+        // its spaces ("10 million", not "10million").
+        pdf.text(ln.words[wi + 1]?.space ? `${wd.text} ` : wd.text, cursor, y + size * 0.85);
         cursor += wd.w;
-      }
+      });
       y += lh;
     });
   };
@@ -209,7 +222,17 @@ export async function paperPdfBlob(paper) {
         y += 6;
       } else if (block.type === "table") {
         tableNo++;
-        ensure(60);
+        const size = block.header.length > 4 ? 8.5 : 9.5;
+        const widths = columnWidths(block.header, block.rows, width);
+        const xs = widths.map((_, i) => M + widths.slice(0, i).reduce((a, b) => a + b, 0));
+        const wrap = (cells, bold) => {
+          pdf.setFontSize(size);
+          pdf.setFont("times", bold ? "bold" : "normal");
+          return block.header.map((_, ci) => pdf.splitTextToSize(pdfSafe(runsText(parseInline(cells[ci] || ""))), widths[ci] - 6));
+        };
+        const heightOf = (wrapped) => Math.max(...wrapped.map((w) => w.length)) * size * 1.25 + 6;
+        // The caption, the header row and the first row stay on one page.
+        ensure(44 + heightOf(wrap(block.header, true)) + (block.rows[0] ? heightOf(wrap(block.rows[0], false)) : 0));
         const named = captionOf(blocks[bi - 1]);
         const label = style === "ieee" ? `TABLE ${ROMAN[tableNo - 1] || tableNo}` : `Table ${tableNo}`;
         const captionText = named?.kind === "Table" ? named.text : "";
@@ -221,14 +244,9 @@ export async function paperPdfBlob(paper) {
           if (captionText) write([{ text: captionText, italic: true }], { size: 10, justify: false });
         }
         y += 2;
-        const size = block.header.length > 4 ? 8.5 : 9.5;
-        const widths = columnWidths(block.header, block.rows, width);
-        const xs = widths.map((_, i) => M + widths.slice(0, i).reduce((a, b) => a + b, 0));
         const rowOf = (cells, bold) => {
-          pdf.setFontSize(size);
-          pdf.setFont("times", bold ? "bold" : "normal");
-          const wrapped = block.header.map((_, ci) => pdf.splitTextToSize(pdfSafe(runsText(parseInline(cells[ci] || ""))), widths[ci] - 6));
-          const h = Math.max(...wrapped.map((w) => w.length)) * size * 1.25 + 6;
+          const wrapped = wrap(cells, bold);
+          const h = heightOf(wrapped);
           if (y + h > H - M) { newPage(); }
           wrapped.forEach((ws, ci) => ws.forEach((t, li) => pdf.text(t, xs[ci] + 3, y + size + 2 + li * size * 1.25)));
           y += h;
@@ -268,7 +286,7 @@ export async function paperPdfBlob(paper) {
 
   // Page numbers, and a running title from page 2.
   const pages = pdf.getNumberOfPages();
-  const running = toPdfText(parts.title.length > 70 ? `${parts.title.slice(0, 67)}…` : parts.title);
+  const running = toPdfText(runningTitle(parts.title));
   for (let p = 1; p <= pages; p++) {
     pdf.setPage(p);
     pdf.setFont("times", "normal");

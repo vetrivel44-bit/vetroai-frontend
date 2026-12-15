@@ -125,3 +125,10 @@ test("LaTeX: captions go inside tables and figures; the selection flow becomes b
   assert.match(tex, /\\begin\{table\*\}\[htbp\]\\centering\\small\n\\caption\{Characteristics\}/);
   assert.doesNotMatch(tex, /Table 1\./);
 });
+
+test("LaTeX sub-headings lose the numbers and IEEE letters the class adds itself", () => {
+  const tex = latexBody("### A. Design\n\nText.\n\n#### 1) Detail\n\nMore.\n\n### 2.3 Scope\n\nEnd.");
+  assert.match(tex, /\\subsection\{Design\}/);
+  assert.match(tex, /\\subsubsection\{Detail\}/);
+  assert.match(tex, /\\subsection\{Scope\}/);
+});

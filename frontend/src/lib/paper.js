@@ -170,7 +170,7 @@ export function latexBody(markdown, { numeric = false, unnumbered = false, wide 
     const t = line.trim();
     if (!t) { flush(); continue; }
     const heading = /^(#{3,6})\s+(.+)$/.exec(t);
-    if (heading) { flush(); out.push(`${heading[1].length === 3 ? "\\subsection" : "\\subsubsection"}${unnumbered ? "*" : ""}{${latexInline(heading[2].replace(/^\d+(\.\d+)*\.?\s+/, ""), { numeric })}}`); continue; }
+    if (heading) { flush(); out.push(`${heading[1].length === 3 ? "\\subsection" : "\\subsubsection"}${unnumbered ? "*" : ""}{${latexInline(heading[2].replace(/^(\d+(\.\d+)*\.?|[A-Z]\.|\d+\))\s+/, ""), { numeric })}}`); continue; }
     if (/^(```|~~~)/.test(t)) {
       flush();
       const lang = t.replace(/^(```|~~~)\s*/, "").toLowerCase();

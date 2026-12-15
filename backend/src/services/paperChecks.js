@@ -101,7 +101,8 @@ const FIRST_PERSON_WORK = /\bwe (conducted|performed|pooled|surveyed|interviewed
  * method this review didn't use, or a citation of a work it doesn't have.
  * `extraValues`: figures the paper may state itself (its own search counts).
  */
-function unsupported(markdown, sources, { extraValues = new Set() } = {}) {
+function unsupported(markdown, sources, { extraValues = new Set(), checkCopying = false } = {}) {
+  const shingles = checkCopying ? sourceShingles(sources) : null;
   const valuesOf = sources.map((s) => numberValues(`${s.title || ""} ${s.abstract || ""} ${s.checkText || ""}`));
   const all = new Set([...extraValues]);
   valuesOf.forEach((v) => v.forEach((x) => all.add(x)));
@@ -120,9 +121,51 @@ function unsupported(markdown, sources, { extraValues = new Set() } = {}) {
     if (/\b[A-Z][\p{L}'’-]+(?:\s+et al\.?|\s+(?:and|&)\s+[A-Z][\p{L}'’-]+)?,?\s*\(?\b(19|20)\d{2}[a-z]?\)?/u.test(piece.text.replace(CITE, "")) && /\bet al\.?|\((19|20)\d{2}\)|, (19|20)\d{2}\)/.test(piece.text)) {
       reasons.push("cites by author and year instead of a [n] source number");
     }
+    if (!piece.row && META_TEXT.test(piece.text)) reasons.push("talks about the paper or this section instead of the topic");
+    if (!piece.row && !cited.length && UNCITED_EVIDENCE.test(piece.text)) reasons.push("makes a claim about the evidence without citing a source");
+    const copied = shingles && copiedFrom(piece.text, shingles);
+    if (copied) reasons.push(`copies the wording of source [${copied}] ("${copiedRun(piece.text, shingles)}"); say it in new words`);
     if (reasons.length) flagged.push({ text: piece.text, row: !!piece.row, reasons, cited });
   }
   return flagged;
+}
+
+// The paper talking about itself ("the current section does not address…").
+const META_TEXT = /\b(this|the current|the present|the following|the previous|the next) (section|subsection|paragraph|chapter)\b|\bas (will be|is) (discussed|described|shown) (below|in (the )?next)\b|\bthe author should\b/i;
+// "Studies show…", "the broader literature suggests…" with no source.
+const UNCITED_EVIDENCE = /\b(studies|evidence|research|the (broader |wider |existing )?literature|trials|data|reports|investigations|surveys) (have |has )?(show|shows|shown|suggest|suggests|suggested|indicate|indicates|indicated|demonstrate|demonstrates|demonstrated|found|find|report|reports|reported|confirm|confirms)\b/i;
+
+const SHINGLE = 9;
+const wordsOf = (text) => String(text || "").toLowerCase().replace(CITE, " ").match(/[a-z0-9]+(?:[.-][a-z0-9]+)*/g) || [];
+
+/** Every run of nine words in the sources, to catch copied wording. */
+function sourceShingles(sources) {
+  const map = new Map();
+  sources.forEach((s, i) => {
+    const words = wordsOf(`${s.abstract || ""} ${s.checkText || ""}`);
+    for (let k = 0; k + SHINGLE <= words.length; k++) {
+      const key = words.slice(k, k + SHINGLE).join(" ");
+      if (!map.has(key)) map.set(key, i + 1);
+    }
+  });
+  return map;
+}
+
+function copiedFrom(text, shingles) {
+  const words = wordsOf(text);
+  for (let k = 0; k + SHINGLE <= words.length; k++) {
+    const n = shingles.get(words.slice(k, k + SHINGLE).join(" "));
+    if (n) return n;
+  }
+  return 0;
+}
+
+function copiedRun(text, shingles) {
+  const words = wordsOf(text);
+  for (let k = 0; k + SHINGLE <= words.length; k++) {
+    if (shingles.has(words.slice(k, k + SHINGLE).join(" "))) return words.slice(k, k + SHINGLE).join(" ");
+  }
+  return "";
 }
 
 /** The text with these sentences (or table rows) taken out. */
@@ -193,12 +236,17 @@ const WORDS = [
   ["tumour", "tumor", true], ["colour", "color", true], ["behaviour", "behavior", true], ["favour", "favor", true], ["honour", "honor", true],
   ["labour", "labor", true], ["neighbour", "neighbor", true], ["centre", "center", true], ["fibre", "fiber", true], ["litre", "liter", false],
   ["metre", "meter", false], ["paediatric", "pediatric", true], ["foetal", "fetal", true], ["foetus", "fetus", true], ["leukaemia", "leukemia", true],
-  ["anaemia", "anemia", true], ["orthopaedic", "orthopedic", true], ["programme", "program", false], ["analyse", "analyze", true],
-  ["analysed", "analyzed", true], ["analysing", "analyzing", true], ["catalogue", "catalog", true], ["modelling", "modeling", true],
+  ["anaemia", "anemia", true], ["orthopaedic", "orthopedic", true], ["programme", "program", false],
+  ["centred", "centered", true], ["licence", "license", false], ["practise", "practice", false], ["practised", "practiced", false], ["practising", "practicing", false], ["catalogue", "catalog", true], ["modelling", "modeling", true],
   ["modelled", "modeled", true], ["labelled", "labeled", true], ["labelling", "labeling", true], ["signalling", "signaling", true],
   ["counselling", "counseling", true], ["travelled", "traveled", true], ["judgement", "judgment", false], ["ageing", "aging", true],
   ["grey", "gray", false], ["defence", "defense", true], ["enrolment", "enrollment", true], ["oedema", "edema", true],
 ];
+// Verbs whose plural noun is spelled the same in both ("analyses"): only
+// the verb forms change, never the "-es" form.
+const VERB_ONLY = [["analyse", "analyze"], ["analysed", "analyzed"], ["analysing", "analyzing"], ["paralyse", "paralyze"], ["paralysed", "paralyzed"], ["catalyse", "catalyze"], ["catalysed", "catalyzed"], ["dialyse", "dialyze"]];
+// -ise words that are -ise in American English too.
+const ALWAYS_ISE = new Set("practise advise devise revise supervise televise improvise comprise surprise enterprise compromise promise premise demise expertise exercise franchise merchandise chastise despise disguise otherwise likewise clockwise paradise treatise cruise bruise turquoise tortoise porpoise noise poise anise valise reprise apprise arise guise concise precise excise incise circumcise praise raise rise wise mortise".split(" "));
 // Word beginnings: haemoglobin, oesophageal, oestrogen, haematology.
 const PREFIXES = [["haem", "hem"], ["oesophag", "esophag"], ["oestr", "estr"], ["anaesthe", "anesthe"], ["orthopaed", "orthoped"], ["paediatr", "pediatr"]];
 
@@ -211,10 +259,26 @@ function matchCase(from, to) {
 /** The text in one variety of English: "us" (default) or "uk". */
 function oneSpelling(text, variety = "us") {
   const uk = variety === "uk";
-  let out = String(text).replace(new RegExp(`\\b(${IZE_STEMS})(is|iz)(e|ed|es|ing|ation|ations|er|ers)\\b`, "gi"), (w, stem, mid, end) => {
+  const swap = (stem, mid, end) => {
     const upper = mid === mid.toUpperCase();
     return `${stem}${uk ? (upper ? "IS" : "is") : (upper ? "IZ" : "iz")}${end}`;
-  });
+  };
+  let out = String(text).replace(new RegExp(`\\b(${IZE_STEMS})(is|iz)(e|ed|es|ing|ation|ations|er|ers|able|ability)\\b`, "gi"), (w, stem, mid, end) => swap(stem, mid, end));
+  if (!uk) {
+    // Any other -ise word (containerised, generalisability), unless it is
+    // one that is -ise everywhere (advise, comprise, exercise).
+    out = out.replace(/\b([A-Za-z]{2,})(is)(e|ed|es|ing|ation|ations|ational|er|ers|able|ability)\b/g, (w, stem, mid, end) => {
+      const base = `${stem}ise`.toLowerCase();
+      if (ALWAYS_ISE.has(base) || [...ALWAYS_ISE].some((x) => x.length >= 6 && base.endsWith(x))) return w;
+      return swap(stem, mid, end);
+    });
+  }
+  for (const [british, american] of VERB_ONLY) {
+    const [from, to] = uk ? [american, british] : [british, american];
+    out = out.replace(new RegExp(`\\b${from}\\b`, "gi"), (w) => matchCase(w, to));
+  }
+  // "analyzes" written as a plural noun is put back to "analyses".
+  out = out.replace(/\b(\w+\s+)?(analyzes|paralyzes)\b/gi, (w, before = "", word) => (/^(the|these|those|both|two|three|several|many|such|of|in|and|subgroup|sensitivity|modell?ing|budget[- ]impact|cost[- ]effectiveness|statistical|further|our|their)\s+$/i.test(before) || /(ing|al|ic|ive)\s+$/i.test(before) ? `${before}${matchCase(word, word.replace(/z/i, "s"))}` : w));
   for (const [british, american, reversible] of WORDS) {
     if (uk && !reversible) continue;
     const [from, to] = uk ? [american, british] : [british, american];
@@ -230,15 +294,22 @@ function oneSpelling(text, variety = "us") {
 /** The variety the request asks for: British when it says so. */
 const spellingOf = (text) => (/\b(british|uk|u\.k\.|oxford|australian|indian) english\b|\bbritish spelling\b/i.test(String(text)) ? "uk" : "us");
 
-/** Sub-headings numbered under their section: "### Scope" -> "### 2.1 Scope". */
-function numberSubsections(markdown, sectionNumber) {
+/**
+ * Sub-headings numbered under their section: "### Scope" -> "### 2.1 Scope",
+ * or in IEEE style ("letters") "### A. Scope" and "#### 1) Detail".
+ */
+function numberSubsections(markdown, sectionNumber, { letters = false } = {}) {
   let sub = 0;
   let subsub = 0;
-  return String(markdown).replace(/^(#{3,4})\s+(?:\d+(?:\.\d+)*\.?\s+)?(.+)$/gm, (whole, hashes, title) => {
-    if (hashes.length === 3) { sub++; subsub = 0; return `### ${sectionNumber}.${sub} ${title}`; }
+  return String(markdown).replace(/^(#{3,4})\s+(?:(?:\d+(?:\.\d+)*\.?|[A-Z]\.|\d+\))\s+)?(.+)$/gm, (whole, hashes, title) => {
+    if (hashes.length === 3) {
+      sub++;
+      subsub = 0;
+      return letters ? `### ${String.fromCharCode(64 + Math.min(sub, 26))}. ${title}` : `### ${sectionNumber}.${sub} ${title}`;
+    }
     if (!sub) return `#### ${title}`;
     subsub++;
-    return `#### ${sectionNumber}.${sub}.${subsub} ${title}`;
+    return letters ? `#### ${subsub}) ${title}` : `#### ${sectionNumber}.${sub}.${subsub} ${title}`;
   });
 }
 
