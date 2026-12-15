@@ -15,6 +15,7 @@ const { decideSearch, searchQueryForTurn } = require("./searchIntentService");
 const { GROUNDING_RULE, SEARCH_ANSWER_STYLE, SEARCH_ANSWER_STYLE_SHORT, FOLLOW_UP_NOTE, leansOnContext, searchQueryFor, stripGalleryBlocks, withLocalTerms } = require("./searchGrounding");
 const { ABOUT_VETROAI } = require("../config/aboutVetroAI");
 const { READING_THE_USER, thisMessageNote } = require("../config/readingTheUser");
+const { wrongNameNote } = require("../config/wrongName");
 const { TEACHING, teachingNeed, teachingNote } = require("../config/teaching");
 const { config } = require("../config/env");
 const { buildPluginPrompt } = require("../config/plugins");
@@ -1140,6 +1141,9 @@ How to use them:
     if (clockNote) promptExtras += clockNote;
     const messageNote = thisMessageNote(userQuery);
     if (messageNote) promptExtras += `\n\n${messageNote}`;
+    // "Hey ChatGPT…": a light "I'm VetroAI 😄", then the answer (wrongName.js).
+    const nameNote = wrongNameNote(userQuery, messages.slice(0, -1).filter((m) => m?.role === "user").map((m) => m.content));
+    if (nameNote) promptExtras += `\n\n${nameNote}`;
     // "Write it backwards", "how many r's in…": the exact letters, worked out
     // here (letterFacts.js); models misspelt them from memory.
     const lettersNote = letterFacts(userQuery, [...messages].slice(0, -1).reverse().find((m) => m?.role === "user")?.content);
