@@ -42,6 +42,8 @@ import { isFirebaseConfigured } from "./firebase";
 import FileCard from "./components/chat/FileCard";
 import CourseCard from "./components/chat/CourseCard";
 import { isCourseRequest, courseTopic, readCourseEvents, applyCourseEvent } from "./lib/course";
+import { isPaperRequest, paperTopic, readPaperEvents, applyPaperEvent } from "./lib/paper";
+import PaperCard from "./components/chat/PaperCard";
 import ModeSwitch from "./components/ModeSwitch";
 import { generateImage, editImage } from "./lib/imageGen";
 import { detectImagePrompt, imageBlockPrompt, personCandidate, withoutImageBlock } from "./lib/imageRequest.js";
@@ -135,7 +137,7 @@ import { officeKind, extractOfficeText, looksLikeText } from "./lib/officeText";
 import { wantsSlides, SLIDES_MAX_TOKENS } from "./lib/slides";
 import { imageQuestion } from "./lib/imagePrompt";
 import { rememberTurnFiles, filesOfTurn, carryTurnFiles } from "./lib/turnFiles";
-import { documentText, historyForServer, withEarlierDocuments, withReplyText, withServerText } from "./lib/documentHistory";
+import { documentText, isTextDocument, historyForServer, withEarlierDocuments, withReplyText, withServerText } from "./lib/documentHistory";
 import { authHeaders, checkUsage, recordUsage, UsageLimitError } from "./lib/usageClient";
 import UsagePanel from "./components/UsagePanel";
 import UsageLimitNotice from "./components/UsageLimitNotice";
@@ -8973,6 +8975,60 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
       return;
     }
 
+    // "Write a research paper on X" (or from attached papers): read, sourced
+    // from real published work, planned and written section by section, then
+    // offered as PDF, Word, LaTeX, BibTeX and Markdown (lib/paper.js,
+    // /api/paper). Pictures (a scanned paper) go to the normal chat instead.
+    const paperDocs = selFiles.filter(isTextDocument);
+    if (isPaperRequest(text, { attachedDocs: paperDocs.length }) && paperDocs.length === selFiles.length && !isWebMode && !isDeepSearch) {
+      const ts = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+      const paperId = `paper_${Date.now()}`;
+      const papers = (await Promise.all(paperDocs.map(async (f) => ({ name: f.name, text: (await f.text().catch(() => "")).slice(0, 60000) })))).filter((p) => p.text.trim());
+      const fileAttachments = paperDocs.length ? await Promise.all(paperDocs.map(async (f) => {
+        const saved = await documentText(f);
+        const source = sourceMeta(f);
+        return { name: f.name, size: f.size, ...(saved ? { text: saved } : {}), ...(source ? { source } : {}) };
+      })) : null;
+      const userMsg = { role: "user", content: text, timestamp: ts, sentAt: Date.now(), ...(fileAttachments ? { files: fileAttachments } : {}) };
+      const botMsg = { role: "assistant", content: "", timestamp: ts, paper: { id: paperId, phase: "running", title: "", sections: [], status: papers.length ? "Reading your papers…" : "Finding sources…" } };
+      setMessages(prev => [...prev, userMsg, botMsg]);
+      setInput("");
+      clearFiles();
+      if (textareaRef.current) textareaRef.current.style.height = "auto";
+      if (messages.length === 0) updateSessionTitle(text);
+      const update = (change) => setMessages(prev => {
+        const u = [...prev];
+        const i = u.findLastIndex(m => m.paper?.id === paperId);
+        if (i !== -1) u[i] = change(u[i]);
+        return u;
+      });
+      let paper = botMsg.paper;
+      try {
+        const res = await fetch(`${API}/paper`, {
+          method: "POST",
+          headers: { ...authHeaders(), "Content-Type": "application/json" },
+          body: JSON.stringify({ topic: paperTopic(text), papers, provider: selectedProvider, modelLabel: selectedProvider }),
+        });
+        if (!res.ok || !res.body) throw new Error(`Server error: ${res.status}`);
+        await readPaperEvents(res, (event) => {
+          paper = applyPaperEvent(paper, event);
+          update(m => ({ ...m, paper }));
+        });
+        if (paper.phase === "running") paper = applyPaperEvent(paper, { type: "error", data: "The connection closed before the paper was finished. Please try again." });
+      } catch (err) {
+        paper = applyPaperEvent(paper, { type: "error", data: `The paper couldn't be written: ${err.message}` });
+      }
+      // The whole paper is readable in the chat too; the files are above it.
+      update(m => ({
+        ...m,
+        paper,
+        content: paper.phase === "done" && paper.markdown
+          ? `Your research paper is ready in ${paper.styleName || "APA"} format. Download it above as a PDF, Word, LaTeX or BibTeX file, and put your own name and institution in the author line.\n\n${paper.markdown}`
+          : "",
+      }));
+      return;
+    }
+
     // "Teach me X from start to end": a whole course, chapter by chapter, as
     // a PDF and Word file (lib/course.js, /api/course) instead of one reply.
     if (isCourseRequest(text) && !selFiles.length && !isWebMode && !isDeepSearch) {
@@ -10584,6 +10640,11 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
                            <div className="claude-prose" data-read-body={i} style={{ color: "var(--ink)", fontFamily: "'Inter', system-ui, sans-serif", fontSize: '15px', lineHeight: '1.7' }}>
                              {m.usageLimit
                                ? <UsageLimitNotice limit={m.usageLimit} onOpenUsage={openUsageSettings} />
+                               : m.paper
+                               ? <>
+                                   <PaperCard paper={m.paper} />
+                                   {m.content && <AssistantBody content={m.content} autoOpen={false} onSaveArtifact={saveArtifact} isStreaming={false} />}
+                                 </>
                                : m.course
                                ? <>
                                    <CourseCard course={m.course} />

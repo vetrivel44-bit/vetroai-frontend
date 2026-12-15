@@ -254,14 +254,15 @@ async function writeWithFallback(state, prompt, opts) {
     const started = Date.now();
     try {
       const maxTokens = provider === "groq" ? Math.min(opts.maxTokens, GROQ_CHAPTER_TOKENS) : opts.maxTokens;
-      const text = await write(provider, prompt, { ...opts, maxTokens });
+      // A prompt can depend on the model (a shorter one for Groq's budget).
+      const text = await write(provider, typeof prompt === "function" ? prompt(provider) : prompt, { ...opts, maxTokens });
       providerManager.updateMetrics(provider, true, Date.now() - started);
       return { text, provider };
     } catch (err) {
       if (opts.signal?.aborted) throw err;
       lastError = err;
       providerManager.updateMetrics(provider, false, Date.now() - started);
-      logger.warn("course.writeFailed", { provider, attempt, error: err.message });
+      logger.warn(opts.logName || "course.writeFailed", { provider, attempt, error: err.message });
       await pause(DELAYS.retry * (attempt + 1), opts.signal);
       provider = providerManager.getFallbackProvider(provider, tried);
     }
@@ -390,4 +391,4 @@ async function buildCourse(topic, { preferredProvider, modelLabel, send, signal 
   return written;
 }
 
-module.exports = { buildCourse, parseOutline, outlinePrompt, chapterPrompt, groqModelFor, subjectOf, parseFixes, applyFixes, setCourseDelays, COURSE_WRITER, EDITOR, MIN_CHAPTERS, MAX_CHAPTERS };
+module.exports = { buildCourse, write, writeWithFallback, pause, DELAYS, parseOutline, outlinePrompt, chapterPrompt, groqModelFor, subjectOf, parseFixes, applyFixes, setCourseDelays, COURSE_WRITER, EDITOR, MIN_CHAPTERS, MAX_CHAPTERS };

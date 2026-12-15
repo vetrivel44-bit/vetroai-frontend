@@ -43,6 +43,9 @@ router.post("/search", chatLimiter, asyncHandler(searchController.performSearch)
 router.post("/research", chatLimiter, asyncHandler(require("../controllers/researchController").research));
 // "Teach me X from start to end": a full course, chapter by chapter.
 router.post("/course", chatLimiter, optionalAuth, asyncHandler(require("../controllers/courseController").course));
+// "Write a research paper on X" (or from attached papers): planned, written
+// section by section with real references, for PDF / Word / LaTeX.
+router.post("/paper", chatLimiter, optionalAuth, asyncHandler(require("../controllers/paperController").paper));
 router.post("/generate-video", chatLimiter, asyncHandler(videoController.generateVideo));
 router.get("/video-status/:videoId", asyncHandler(videoController.checkVideoStatus));
 // Lets the browser open a playing video directly instead of a search page it
