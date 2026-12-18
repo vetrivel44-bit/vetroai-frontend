@@ -8563,6 +8563,8 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
         // Files only reach a model through the backend, so an attachment turn
         // has nowhere left to go. A plain text turn does: retry it on a browser
         // model that hasn't already been tried this turn.
+        // (Puter loads on first use: wait for it before asking if it's there.)
+        if (PUTER_MODEL_IDS[requestProvider]) await window.whenPuter?.();
         const browserRetry = pickBrowserRetryProvider({
           attempted: [...puterAttempted],
           preferCodex: shouldUseCodex(userQuery, selectedMode),

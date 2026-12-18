@@ -21,23 +21,39 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600&family=Inter:wght@400;500;600;700&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,500;1,8..60,400;1,8..60,500&display=swap" rel="stylesheet">
     <script>window.__VETROAI_PUTER_AUTH_TOKEN__ = "%VITE_PUTER_AUTH_TOKEN%";</script>
-    <!-- Puter.js is large and only needed for browser models, so it loads in the
-         background instead of holding up the first screen. Code that needs it
-         awaits window.whenPuter(), which resolves to window.puter, or null if it
-         failed to load. -->
+    <!-- Puter.js is large and only needed for browser models, so it loads the
+         first time one is used (window.whenPuter()), not on every visit:
+         loaded up front it printed its banner and an error in every console.
+         whenPuter() resolves to window.puter, or null if it failed to load. -->
     <script>
       (function () {
-        var ready = new Promise(function (resolve) {
-          var done = function () { resolve(window.puter || null); };
-          var s = document.createElement("script");
-          s.src = "https://js.puter.com/v2/";
-          s.async = true;
-          s.onload = done;
-          s.onerror = done;
-          setTimeout(done, 20000);
-          document.head.appendChild(s);
-        });
-        window.whenPuter = function () { return ready; };
+        // Puter's SDK sets an "Origin" header on its requests, which browsers
+        // never allow: each try logged "Refused to set unsafe header". Such
+        // headers are skipped here (the browser would drop them anyway).
+        var forbidden = /^(?:origin|referer|host|cookie|connection|content-length)$/i;
+        var XHR = window.XMLHttpRequest && window.XMLHttpRequest.prototype;
+        if (XHR && XHR.setRequestHeader) {
+          var set = XHR.setRequestHeader;
+          XHR.setRequestHeader = function (name, value) {
+            if (forbidden.test(String(name))) return;
+            return set.call(this, name, value);
+          };
+        }
+        var ready = null;
+        window.whenPuter = function () {
+          if (ready) return ready;
+          ready = new Promise(function (resolve) {
+            var done = function () { resolve(window.puter || null); };
+            var s = document.createElement("script");
+            s.src = "https://js.puter.com/v2/";
+            s.async = true;
+            s.onload = done;
+            s.onerror = done;
+            setTimeout(done, 20000);
+            document.head.appendChild(s);
+          });
+          return ready;
+        };
       })();
     </script>
     <script src="/puter-auth-bridge.js"></script>
