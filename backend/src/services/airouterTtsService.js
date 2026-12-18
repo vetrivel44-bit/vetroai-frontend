@@ -21,6 +21,11 @@ const FORMATS = { aac: "audio/aac", mp3: "audio/mpeg", opus: "audio/ogg", wav: "
 const FORMAT = () => (FORMATS[String(config.airouterTtsFormat || "").toLowerCase()] ? String(config.airouterTtsFormat).toLowerCase() : "opus");
 const DEFAULT_VOICE = "nova";
 const isVoxtral = (m) => /voxtral/i.test(m);
+// OpenAI's gpt-4o-mini-tts can be told how to speak (tts-1 and Voxtral
+// can't, and get no such note). Read flat, a voice reply lost the feeling in
+// its words; the voice picks the mood from the text itself.
+const takesStyle = (m) => /gpt-4o[\w.-]*-tts/i.test(m);
+const SPEAKING_STYLE = "Speak like a warm, friendly person talking to a close friend, not like a narrator. Let the feeling in the words come through in your voice: excited and bright for good news, soft and gentle for sad news, curious on questions, a real laugh in your voice when it's funny. Natural pace, with small pauses where there are commas and '...'.";
 // tts-1 reads up to 4096 characters a request. Voice Mode speaks in clips far
 // shorter than that; this only guards a direct call.
 const MAX_CHARS = 4096;
@@ -95,6 +100,7 @@ async function requestSpeech({ text, voice, rate, speed }) {
     response_format: fmt,
   };
   // Voxtral rejects voice and speed parameters.
+  if (takesStyle(model)) body.instructions = SPEAKING_STYLE;
   if (!voxtral) {
     body.voice = voiceFor(voice);
     const pace = speedFor(rate, speed);

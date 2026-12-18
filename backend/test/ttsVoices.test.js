@@ -155,3 +155,18 @@ test("a rate that isn't a speaking speed is ignored, and so is junk text", async
   assert.equal(sent[0].body.speed, undefined);
   assert.equal((await say({ text: "   " })).status, 400);
 });
+
+test("gpt-4o-mini-tts is told to speak with feeling; tts-1 and Voxtral are not", async (t) => {
+  withKey(t);
+  const saved = config.airouterTtsModel;
+  t.after(() => { config.airouterTtsModel = saved; });
+  const sent = fakeRouter(t, { body: Buffer.alloc(400, 1) });
+  for (const model of ["openai/gpt-4o-mini-tts", "openai/tts-1", "mistral/voxtral-mini-tts-3"]) {
+    config.airouterTtsModel = model;
+    await tts.synthesize({ text: "Oh wow, that's amazing!", voice: "nova" });
+  }
+  assert.match(sent[0].body.instructions, /feeling/);
+  assert.equal(sent[0].body.voice, "nova", "the picked voice is kept");
+  assert.equal(sent[1].body.instructions, undefined);
+  assert.equal(sent[2].body.instructions, undefined);
+});
