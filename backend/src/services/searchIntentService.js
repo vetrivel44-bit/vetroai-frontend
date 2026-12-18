@@ -16,7 +16,7 @@ const logger = require("../utils/logger");
 const { withGroqModel, quietReasoning } = require("../utils/groqModel");
 const { clockLine } = require("./clockService");
 const { searchQueryFor } = require("./searchGrounding");
-const { needsLiveInfo, TIMELESS_MODES, LIVE_INFO_PATTERNS, normalizeChatSpeak, plainReading, isAboutSelf, isSmallTalk, isFollowUpRequest } = require("./liveInfoIntent");
+const { needsLiveInfo, TIMELESS_MODES, plainReading, isAboutSelf, isSmallTalk, isFollowUpRequest } = require("./liveInfoIntent");
 const decider = require("./deciderService");
 
 // Waiting longer than this for a yes/no would hold up every reply.
@@ -88,16 +88,9 @@ function plainWords(q) {
 async function decideSearch({ query, history = [], mode, clock, fast = false } = {}) {
   const q = String(query || "").trim();
   const rules = (reason) => ({ search: needsLiveInfo(q, { mode }), by: "rules", reason });
-  // Voice Mode: the word rules alone, at once (the model judge took ~1s
-  // before every spoken reply), and only for what is clearly live: weather,
-  // news, scores, prices, "current", "latest". The general rule searched
-  // nearly every question about the world ("capital of France"), and a spoken
-  // reply waited a second or more for the search before it could start.
-  if (fast) {
-    if (!q || isAboutSelf(q) || isSmallTalk(q) || isFollowUpRequest(q)) return { search: false, by: "rules" };
-    const plain = normalizeChatSpeak(q);
-    return { search: LIVE_INFO_PATTERNS.some((p) => p.test(plain)), by: "rules", reason: "voice" };
-  }
+  // Voice Mode: the word rules alone, at once. The model judge took ~1s
+  // before every spoken reply.
+  if (fast) return !q || isAboutSelf(q) || isSmallTalk(q) || isFollowUpRequest(q) ? { search: false, by: "rules" } : rules("voice");
   // Asking the assistant about itself ("Ur name", "who r u"), small talk
   // ("how r u", "thank u") and asking for the last answer another way ("in
   // tamil", "in short", "give eg") are never searched, and need no model.

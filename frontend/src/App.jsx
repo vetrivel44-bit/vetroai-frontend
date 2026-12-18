@@ -5,7 +5,6 @@ import ReadAloudBar from "./components/ReadAloudBar.jsx";
 import ResponseProcess from "./components/ResponseProcess.jsx";
 import PlusMenu from "./components/PlusMenu.jsx";
 import { canListen, createVoiceListener, interruptsReply } from "./lib/voiceListener.js";
-import { startVoiceTurn, voiceMark } from "./lib/voiceTiming.js";
 import { speakText, stopSpeaking } from "./lib/tts.js";
 import { detectSpeechLanguage, typedLanguage } from "./lib/speechLanguage.js";
 import { autoModeFor } from "./lib/autoMode.js";
@@ -6869,7 +6868,6 @@ export default function App() {
     try {
       const result = await transcribeRecording(API, wav, { language: speechLangRef.current || undefined, hints: speechHints(), timeoutMs: 30000 });
       heard = result.text;
-      voiceMark("stt");
       if (heard) rememberLanguage(result.language);
     } catch (err) {
       setVoiceTranscribing(false);
@@ -6913,7 +6911,7 @@ export default function App() {
         cutInRef.current = [...msgsRef.current].reverse().find((m) => m?.role === "assistant")?.content || "";
         stopSpeak();
       },
-      onUtterance: (wav, info) => { if (!voiceMutedRef.current) { startVoiceTurn(info); handleVoiceUtterance(wav); } },
+      onUtterance: (wav) => { if (!voiceMutedRef.current) handleVoiceUtterance(wav); },
       onError: (err) => voiceMicFailedRef.current?.(err),
       isAssistantSpeaking: () => isTTSActive(),
     });
@@ -7467,9 +7465,7 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
     // it forgot. 50 matches the backend's own window (chatController.js).
     // Files attached on earlier turns are sent again as their text, so a
     // follow-up about them ("now fill it in") still has them.
-    // A voice turn sends the last 20 (the backend keeps 20 for voice too):
-    // less for the model to read before it starts talking.
-    fd.append("messages", JSON.stringify(historyForServer(sendHist.slice(voiceTurn ? -20 : -50))));
+    fd.append("messages", JSON.stringify(historyForServer(sendHist.slice(-50))));
     fd.append("mode", selectedMode);
     fd.append(
       "provider",
@@ -8379,7 +8375,7 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
           apiBase: API,
           voice: ttsVoiceRef.current,
           rate: voiceTurn ? VOICE_MODE_RATE : undefined,
-          onStart: () => { if (voiceTurn) voiceMark("firstAudio"); stopMic({ keepWanted: true }); ui.setIsSpeaking(true); },
+          onStart: () => { stopMic({ keepWanted: true }); ui.setIsSpeaking(true); },
           onDone: () => { ui.setIsSpeaking(false); if (voiceRef.current) startMic(); },
           onStop: () => ui.setIsSpeaking(false),
         });
@@ -8394,7 +8390,6 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
         streamErrorCode = "";
         bot = "";
         try {
-          if (voiceTurn) voiceMark("sent");
           const res = await fetch(API + "/chat", { headers: authHeaders(),
             method: "POST",
             body: fd,
@@ -8417,7 +8412,6 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
             reader,
             (acc) => {
               if (!isActive()) return;
-              if (voiceTurn && acc) voiceMark("firstToken");
               replySpeaker?.push(acc);
               putMessages(prev => {
                 const u = [...prev]; u[u.length - 1] = { ...u[u.length - 1], content: acc }; return u;
@@ -8486,7 +8480,6 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
               });
             }
           );
-          if (voiceTurn) voiceMark("replyDone");
 
           if (!isActive()) return;
 
