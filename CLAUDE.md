@@ -85,11 +85,6 @@ Goal: start speaking about a second after the user stops. Keep:
   (still continued if cut off).
 - Model: AI Router `AIROUTER_VOICE_MODEL` (Gemini 2.5 Flash Lite, no thinking).
 - Reply is spoken sentence by sentence while it streams (`voiceStream.js`).
-- Speech keeps its feeling: `speakableText` keeps "..." pauses and turns a
-  sentence-ending happy emoji into "!" and a sad one into "..."; the voice
-  prompt asks for expressive wording; `gpt-4o-mini-tts` (only) gets a
-  speaking-style `instructions` note (`airouterTtsService.js`). Don't switch
-  the TTS model without the owner asking.
 - Timing: the browser console prints `[voice timing] …` per turn
   (`lib/voiceTiming.js`); the server logs `AIOrchestrator.voiceTiming`.
 Tested in `backend/test/voiceSpeed.test.js`, `frontend/test/voiceTiming.test.js`,
