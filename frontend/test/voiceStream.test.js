@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { speakableText, stableCut, splitSentences } from "../src/lib/voiceStream.js";
+import { speakableText, stableCut, splitSentences, sentencesOf } from "../src/lib/voiceStream.js";
 
 test("speakable text drops code, markdown, links and math", () => {
   const raw = "## Hello **there**\n\nSee [the docs](https://x.y/z) and `npm i`.\n```js\nconst a = 1;\n```\nDone, $x^2$ too.";
@@ -75,7 +75,7 @@ test("Read aloud can speak a whole long reply (maxChars), voice mode stays cappe
 });
 
 test("emoji, emoticons and source numbers are never read out", () => {
-  assert.equal(speakableText("Haha that's so cool 😂😂! Congrats 🎉"), "Haha that's so cool! Congrats");
+  assert.equal(speakableText("Haha that's so cool 😂😂! Congrats 🎉"), "Haha that's so cool!! Congrats!");
   assert.equal(speakableText("👨‍👩‍👧 Family time ❤️ and 🇮🇳 India 👍🏽 ok"), "Family time and India ok");
   assert.equal(speakableText("India won by 5 wickets [1]. Kohli scored 82 [2, 3]."), "India won by 5 wickets. Kohli scored 82.");
   assert.equal(speakableText("Nice one :) see you <3"), "Nice one see you");
@@ -301,4 +301,17 @@ test("Read aloud uses the natural tts-1 voice, whatever the reply's language", a
   for (const lang of [undefined, "en", "ta", "hi", "kn", "ml", "es", "sarvam-aparna"]) {
     assert.equal(freeReadAloudVoice(lang), "nova", String(lang));
   }
+});
+
+test("the feeling is kept for the voice: pauses stay, emoji become tone", () => {
+  assert.equal(speakableText("Aw, that's rough 😢 I'm here for you."), "Aw, that's rough... I'm here for you.");
+  assert.equal(speakableText("I love it 😍 Want more?"), "I love it! Want more?");
+  assert.equal(speakableText("So happy for you… seriously. . ."), "So happy for you... seriously...");
+  assert.equal(speakableText("Wait!... What?."), "Wait! What?");
+  assert.equal(speakableText("Version 3.5 is out."), "Version 3.5 is out.");
+});
+
+test("a pause inside a sentence doesn't split it", () => {
+  assert.deepEqual(sentencesOf("Hmm... well... maybe. Okay!").map((x) => x.trim()), ["Hmm... well... maybe.", "Okay!"]);
+  assert.deepEqual(sentencesOf("That's rough... I'm here.").map((x) => x.trim()), ["That's rough...", "I'm here."]);
 });
