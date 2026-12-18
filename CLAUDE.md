@@ -72,6 +72,24 @@ failed program gets one fixed try, and the answer is written from the output
   near-solid with a blur, and its dock fades the chat out under it
   (`styles/composer.css`).
 
+## Voice Mode answers fast (owner's request)
+
+Goal: start speaking about a second after the user stops. Keep:
+- Mic stops listening after 600 ms of silence (700 ms after a word or two),
+  `END_SILENCE_MS` in `frontend/src/lib/voiceListener.js`.
+- Voice searches the web only for clearly live questions (weather, news,
+  scores, prices, "current"): `decideSearch({ fast: true })`.
+- Voice gets its own short system prompt (`VOICE_CORE_PROMPT` /
+  `buildVoicePrompt` in AIOrchestrator.js, ~1k tokens, not the ~5–13k
+  typed-chat one), the last 20 messages, and at most 300 reply tokens
+  (still continued if cut off).
+- Model: AI Router `AIROUTER_VOICE_MODEL` (Gemini 2.5 Flash Lite, no thinking).
+- Reply is spoken sentence by sentence while it streams (`voiceStream.js`).
+- Timing: the browser console prints `[voice timing] …` per turn
+  (`lib/voiceTiming.js`); the server logs `AIOrchestrator.voiceTiming`.
+Tested in `backend/test/voiceSpeed.test.js`, `frontend/test/voiceTiming.test.js`,
+`frontend/test/voiceListener.test.js`.
+
 ## Plugins
 
 - **Catalog:** `frontend/src/plugins/catalog.js` is the single registry (id,
