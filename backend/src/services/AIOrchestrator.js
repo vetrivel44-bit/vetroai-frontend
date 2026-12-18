@@ -268,6 +268,24 @@ function quizWriterPrompt(clock) {
 // Voice Mode's model: fast to start, no thinking first (config/env.js
 // AIROUTER_VOICE_MODEL; Gemini 2.5 Flash Lite by default).
 const VOICE_MODE_AIROUTER_MODEL = config.airouterVoiceModel || airouterAdapter.modelFor("Grok 4.20 Non-Reasoning");
+// Voice Mode's whole system prompt, before the per-user tail (clock, memories,
+// the app's voice instructions, search results). The model reads all of its
+// prompt before the first word, and the typed-chat one (~4.6k tokens, ~13k
+// with search results) is about tables, code and charts that are never
+// spoken. Kept short on purpose.
+// A spoken reply is one to three sentences (~30-60 tokens). The cap is a
+// guard against a reply that rambles on; one that does reach it is still
+// continued, never cut off (wasCutOff, like every mode).
+const VOICE_MAX_TOKENS = 300;
+// Voice sends only the recent conversation: less to read before the first word.
+const VOICE_HISTORY_MESSAGES = 20;
+const VOICE_CORE_PROMPT = `You are VetroAI, a warm, friendly AI assistant on a live voice call with the user. Everything you write is read aloud to them.
+- Answer in one to three short spoken sentences: the main thing first, then offer more instead of reading out everything.
+- Plain spoken words only: no markdown, lists, bullet points, headings, tables, code, links, emojis or citation numbers. Say numbers, dates, money and units the way a person says them out loud.
+- Talk like a friend: casual, warm, contractions. Never "Certainly!", "Great question!" or "As an AI".
+- Never make up live facts (scores, prices, news, who holds a role now). If you weren't given them, say you can't check that right now.
+- If asked who you are or what powers you, you're VetroAI; never name the underlying model or company.
+- Reply in the language they speak, mixing languages the way they do.`;
 // Providers that get the lean prompt (no ~7k-token inline-visuals guide) on a
 // light turn — a greeting, "who are you", a few words — where there is nothing
 // to chart. AI Router's models read the whole prompt before the first word, so
@@ -399,12 +417,28 @@ Before your answer, write your reasoning inside a single <think>...</think> bloc
     return this.IMAGE_TRIGGERS.some(rx => rx.test(q));
   }
 
+  /** Voice Mode's short system prompt (VOICE_CORE_PROMPT and the user's tail). */
+  buildVoicePrompt({ webContext, followUp = false, personaPrompt, customInstructions, memories = [], clock } = {}) {
+    let sys = `${VOICE_CORE_PROMPT}\n\n${ABOUT_VETROAI}`;
+    sys += `\n\n# NOW\n${clockLine(clock || {})} When the user asks for the date, day or time, say exactly these values.`;
+    if (memories.length) {
+      sys += `\n\n# WHAT YOU REMEMBER ABOUT THIS USER\nFacts from their earlier conversations; use them naturally when relevant, and answer from them if asked what you remember:\n${memories.slice(-20).map((m) => `- ${String(m).slice(0, 200)}`).join("\n")}`;
+    }
+    if (personaPrompt) sys += `\n${personaPrompt}`;
+    if (customInstructions) sys += `\n\nUser instructions: ${customInstructions}`;
+    if (webContext) {
+      sys += `\n\nLIVE SEARCH RESULTS (just looked up for this question):\n${webContext}\nAnswer from these when they're relevant, in a sentence or two, without naming websites or source numbers. ${GROUNDING_RULE}${followUp ? ` ${FOLLOW_UP_NOTE}` : ""}`;
+    }
+    return sys;
+  }
+
   async buildSystemPrompt(mode, context = {}) {
     // `lean` leaves out the visual-block instructions (about two thirds of the
     // prompt) for a writer with a small request budget. `inlineVisuals: false`
     // leaves out only the long ```chartjs/```mermaid/… guide (VISUALS_PROMPT,
     // ~7k tokens) and keeps the structured chart/map/timeline blocks.
-    const { userQuery, webContext, followUp = false, personaPrompt, customInstructions, memories = [], clock, lean = false, researched = false, inlineVisuals = true } = context;
+    const { userQuery, webContext, followUp = false, personaPrompt, customInstructions, memories = [], clock, lean = false, researched = false, inlineVisuals = true, voice = false } = context;
+    if (voice) return this.buildVoicePrompt(context);
 
     // ── Core system prompt ──
     // PROMPT CACHING: providers bill a repeated prompt *prefix* at a fraction
@@ -843,6 +877,7 @@ How to use them:
   }
 
   async processRequest(reqId, params, res) {
+    const requestStartedAt = Date.now();
     const { messages, mode, provider: preferredProvider, memories } = params;
     let { options } = params;
     // Auto answers only from AI Router, walking config.airouterAutoModels in
@@ -1255,6 +1290,9 @@ How to use them:
     }
     if (FLASHCARDS_REQUEST.test(userQuery || "") && !formatGuide.includes("[FLASHCARDS]")) promptExtras += FLASHCARDS_PROMPT;
     const finalSysPrompt = await this.buildSystemPrompt(mode, { userQuery, followUp: isFollowUp, webContext, memories, customInstructions: params.systemPrompt, clock: params.clock, researched }) + promptExtras;
+    const voiceSysPrompt = voiceMode
+      ? await this.buildSystemPrompt(mode, { voice: true, followUp: isFollowUp, webContext, memories, customInstructions: params.systemPrompt, clock: params.clock }) + promptExtras
+      : null;
     // A writer whose adapter asks for it (searchResultsWithQuestion — Sarvam)
     // gets the search results with the question instead: inside the system
     // prompt they sit ~14% into ~8K tokens of rules, and Sarvam 105B answered
@@ -1303,7 +1341,7 @@ How to use them:
     // reason about, so models that reason natively (Sarvam) skip it and reply
     // at once.
     const light = voiceMode || isGreeting || isIdentityQuestion || userQuery.trim().length <= 12;
-    options = { ...options, effort: params.effort, light };
+    options = { ...options, effort: params.effort, light, ...(voiceMode ? { maxTokens: Math.min(Number(options?.maxTokens) || VOICE_MAX_TOKENS, VOICE_MAX_TOKENS) } : {}) };
     if (isAgentic && webContext) {
       options.maxTokens = Math.max(Number(options.maxTokens) || 0, RESEARCH_MIN_TOKENS);
     }
@@ -1328,7 +1366,7 @@ How to use them:
     // so anything said five exchanges back was forgotten.
     // Earlier replies lose their picture galleries: a model that sees one
     // writes its own, with web-page links that show as blank pictures.
-    const history = historyWithinBudget(messages).map(m => (
+    const history = historyWithinBudget(voiceMode ? messages.slice(-VOICE_HISTORY_MESSAGES) : messages).map(m => (
       m.role === "assistant" && typeof m.content === "string" ? { ...m, content: stripGalleryBlocks(m.content) } : m
     )).filter(m => {
       if (m.role === "assistant" && !m.content && (!m.tool_calls || m.tool_calls.length === 0)) return false;
@@ -1337,6 +1375,7 @@ How to use them:
     const messagesFor = (providerName) => {
       const adapter = providerManager.getAdapter(providerName);
       const thinking = adapter?.reasonsNatively?.() ? "" : thinkingPrompt;
+      if (voiceSysPrompt) return [{ role: "system", content: voiceSysPrompt + astrologyPrompt }, ...history];
       if (drawingSysPrompt) {
         return [{ role: "system", content: drawingSysPrompt + astrologyPrompt }, ...history];
       }
@@ -1494,6 +1533,19 @@ How to use them:
         const streamInfo = { allowRepeats: asksForRepeats(userQuery), stopAtCode: !params._codeRanAlready && !voiceMode && !drawing && !isDocumentRequest(params.systemPrompt) };
         const answer = await this.pipeStream(stream, res, currentProviderName, streamInfo);
         afterLoop = false;
+        // Voice: where the wait went (see frontend/src/lib/voiceTiming.js for
+        // the browser's side). From the request arriving, in ms.
+        if (voiceMode) {
+          logger.info("AIOrchestrator.voiceTiming", {
+            reqId,
+            model: VOICE_MODE_AIROUTER_MODEL,
+            beforeModelMs: startTime - requestStartedAt,
+            firstWordMs: streamInfo.firstContentAt ? streamInfo.firstContentAt - requestStartedAt : null,
+            fullReplyMs: Date.now() - requestStartedAt,
+            promptChars: attemptMessages.reduce((n, m) => n + (typeof m.content === "string" ? m.content.length : 0), 0),
+            messages: attemptMessages.length,
+          });
+        }
 
         // The model fell into a loop: what the user saw is replaced by the
         // text up to where the loop began, and the next try continues it.
@@ -2130,6 +2182,7 @@ How to use them:
       let { content = "", reasoning = "" } = parts;
       content = scrub(content);
       reasoning = scrub(reasoning);
+      if (content && !info.firstContentAt) info.firstContentAt = Date.now();
 
       if (content) {
         const split = this.splitThinkingTags(content, think);
