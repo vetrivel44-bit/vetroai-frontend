@@ -18,11 +18,8 @@ const FRAME_MS_HINT = 43;          // 2048 samples at 48 kHz
 const PREROLL_MS = 450;            // kept from before speech is detected
 const ONSET_MS = 160;              // this much speech starts an utterance
 const ONSET_MS_WHILE_SPEAKING = 320;
-// A pause this long ends what you said (was 750 ms: every turn waited for
-// it before anything else could start)…
-export const END_SILENCE_MS = 600;
-// …or this long after only a word or two ("Um, so…"), was 1000 ms.
-export const END_SILENCE_SHORT_MS = 700;
+const END_SILENCE_MS = 750;        // a pause this long ends what you said…
+const END_SILENCE_SHORT_MS = 1000; // …or this long after only a word or two
 const MIN_SPEECH_MS = 280;         // shorter than this is a click or a cough
 // Talking this long, without stopping, over VetroAI: they're cutting in, so
 // it stops at once, as ChatGPT's voice does, instead of carrying on (turned
@@ -62,14 +59,12 @@ export function createVad({ onsetMs = ONSET_MS, onsetWhileSpeakingMs = ONSET_MS_
   let silentMs = 0;
   let lengthMs = 0;
   let sustained = false;
-  let lastPauseMs = 0; // the silence waited for before the last "end"
 
   const threshold = (assistantSpeaking) => Math.max(noise + (assistantSpeaking ? 20 : 12), assistantSpeaking ? -44 : -52);
 
   return {
     get speaking() { return speaking; },
     get noiseFloor() { return noise; },
-    get lastPauseMs() { return lastPauseMs; },
     feed(db, { frameMs = FRAME_MS_HINT, assistantSpeaking = false } = {}) {
       // First, the room: the quietest moment of the first 300 ms is its
       // noise, so a fan or traffic isn't taken for someone talking.
@@ -106,7 +101,6 @@ export function createVad({ onsetMs = ONSET_MS, onsetWhileSpeakingMs = ONSET_MS_
       if (silentMs >= pause || lengthMs >= MAX_UTTERANCE_MS) {
         speaking = false;
         const enough = voicedMs >= MIN_SPEECH_MS;
-        lastPauseMs = silentMs;
         voicedMs = 0; silentMs = 0; lengthMs = 0;
         return enough ? "end" : "cancel";
       }
@@ -116,7 +110,6 @@ export function createVad({ onsetMs = ONSET_MS, onsetWhileSpeakingMs = ONSET_MS_
     flush() {
       if (!speaking) return null;
       speaking = false;
-      lastPauseMs = 0;
       const enough = voicedMs >= MIN_SPEECH_MS;
       voicedMs = 0; silentMs = 0; lengthMs = 0;
       return enough ? "end" : "cancel";
@@ -243,8 +236,7 @@ export function createVoiceListener({ onSpeechStart, onSpeechCancel, onSpeechSus
 
   const take = (frames, rate) => {
     if (!frames?.length) return;
-    // silenceMs: how long a pause was waited for (the voice-timing log).
-    try { onUtterance?.(encodeWav(downsample(frames, rate)), { silenceMs: vad.lastPauseMs }); } catch (err) { onError?.(err); }
+    try { onUtterance?.(encodeWav(downsample(frames, rate))); } catch (err) { onError?.(err); }
   };
 
   const onFrame = (event) => {

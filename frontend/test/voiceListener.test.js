@@ -120,11 +120,3 @@ test("talking over VetroAI for CUT_IN_MS cuts it off: once, and not for a cough"
   assert.equal(CUT_IN_MS, 600);
   assert.deepEqual(feedFor(-80, 1200), ["end"], "what they said is still sent to be written down");
 });
-
-test("it decides you've finished after 0.6 s of silence (0.7 s after a word or two)", () => {
-  const ends = (talkMs, quietMs) => run(createVad(), [[-70, 1000], [-20, talkMs], [-70, quietMs]]).includes("end");
-  assert.equal(ends(1500, 520), false, "still listening just before 0.6 s");
-  assert.equal(ends(1500, 680), true, "done by about 0.6 s");
-  assert.equal(ends(600, 640), false, "a short phrase gets a little longer");
-  assert.equal(ends(600, 780), true, "done by about 0.7 s");
-});

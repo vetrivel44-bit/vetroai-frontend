@@ -46,13 +46,6 @@ const SECOND_CHUNK_CHARS = 220;
 // "face with tears of joy".
 const EMOJI = /(?:\p{Extended_Pictographic}|\p{Regional_Indicator}|[\u{1F3FB}-\u{1F3FF}]|‍|︎|️|⃣)+/gu;
 
-// An emoji carries the tone of the words before it. Dropped, "So happy for
-// you 🥳" was read flat; a happy one becomes "!" (said with excitement) and
-// a sad one "..." (said softly, trailing off), when no punctuation is there.
-const HAPPY_EMOJI = /(?:😂|🤣|😄|😁|😆|😃|😀|😊|🎉|🥳|😍|🤩|🙌|👏|🔥|💯|❤️|❤|💖|✨)/u;
-const SAD_EMOJI = /(?:😢|😭|🥺|😞|😔|💔|😟|😕)/u;
-const toneOf = (emoji) => (SAD_EMOJI.test(emoji) ? "..." : HAPPY_EMOJI.test(emoji) ? "!" : "");
-
 /** Text that can be read aloud: no code, markdown, links, math, emoji or citations. */
 export function speakableText(raw) {
   // Even parts are outside code fences; an unclosed fence drops its tail.
@@ -66,8 +59,6 @@ export function speakableText(raw) {
     .replace(/https?:\/\/\S+/g, "")
     // Source numbers from web answers: "[1]", "[2, 3]", "【4】".
     .replace(/\s*(?:\[\d+(?:\s*[,–-]\s*\d+)*\]|【\d+】)/g, "")
-    // An emoji that ends a sentence (no punctuation) gives its tone: ! or ...
-    .replace(new RegExp(`([\\p{L}\\p{N}])[ \\t]*(${EMOJI.source})(?=[ \\t]*(?:$|\\n|[.!?]|\\p{Lu}))`, "gu"), (all, ch, emoji) => ch + toneOf(emoji) + " ")
     .replace(EMOJI, " ")
     // Emoticons typed as text.
     .replace(/(?:^|\s)(?:[:;=8][-^']?[)(DPpOo3/\\|*]|<3|\^_\^|xD)(?=\s|$|[.,!?])/g, " ")
@@ -88,12 +79,7 @@ export function speakableText(raw) {
     .replace(/\n{2,}/g, ". ")
     .replace(/\n/g, " ")
     .replace(/\s+([.!?,])/g, "$1")
-    // "...", "…" and ". . ." are a pause the voice should make: kept as
-    // "..." (a stray full stop after ! or ? is still dropped).
-    .replace(/…|\.(?:[ \t]*\.){2,}/g, "\u2026")
     .replace(/([.!?])(?:\s*\.)+/g, "$1")
-    .replace(/\u2026(?:\s*[.\u2026])*/g, "...")
-    .replace(/([!?])\.\.\./g, "$1")
     .replace(/\s{2,}/g, " ")
     .trim();
 }
@@ -158,8 +144,6 @@ export function sentencesOf(text) {
   while ((match = re.exec(source))) {
     const end = match.index + match[0].length;
     if (match[0] === "." && end < source.length && SHORT_FORM.test(source.slice(start, end))) continue;
-    // "Well... I think so": a pause inside the sentence, not the end of it.
-    if (/^\.{3}$/.test(match[0]) && /^\s+\p{Ll}/u.test(source.slice(end))) continue;
     const after = end + (/^\s*/.exec(source.slice(end))?.[0].length || 0);
     out.push(source.slice(start, after));
     start = after;
