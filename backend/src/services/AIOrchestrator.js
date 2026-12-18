@@ -37,6 +37,7 @@ const { PICTURES_IN_CHAT, ABOUT_PICTURES } = require("../config/aboutVetroAI");
 // Kept in one place because the primary pick, the retry budget and the
 // fallback walk all read it — letting them drift silently shrinks the budget
 // below the chain length, so the loop exits before trying the last provider.
+const { asksForVideoLinks, videoSearchQuery, imageTopic, VIDEO_LINKS_NOTE } = require("./videoLinks");
 const VISION_PROVIDERS = ["gemini", "airouter", "mistral", "groq"];
 // Ceiling on provider hops for one request. See where it's used for why it
 // isn't simply the configured-provider count.
@@ -1029,8 +1030,11 @@ How to use them:
     // (searchIntentService) — the same judge for every model, here and for
     // browser models via /api/search-intent. A word list used to decide, and
     // "I am happy" was searched and answered with facts about a song.
-    const searchAllowed = !isGreeting && !isIdentityQuestion && !isRedo && !answeredByClock && !params.hasAttachments;
-    let shouldSearch = searchAllowed && (params.forceSearch || isExplicitSearchMode);
+    // Asking for a video to learn from ("give me a yt link in Tamil") is a
+    // request for real links, so it is searched even with a picture attached.
+    const videoAsk = asksForVideoLinks(userQuery) && !voiceMode;
+    const searchAllowed = !isGreeting && !isIdentityQuestion && !isRedo && !answeredByClock && (!params.hasAttachments || videoAsk);
+    let shouldSearch = searchAllowed && (params.forceSearch || isExplicitSearchMode || videoAsk);
     if (searchAllowed && !shouldSearch && autoSearchRequested) {
       // Voice can't wait a second for the search judge: it decides from the
       // words (fast: services/searchIntentService.js).
@@ -1052,6 +1056,14 @@ How to use them:
       const turn = await searchQueryForTurn({ query: plainReading(userQuery), history: messages.slice(0, -1), clock: params.clock });
       searchQuery = turn.query;
       if (searchQuery !== userQuery) logger.info("AIOrchestrator.searchQuery", { reqId, query: searchQuery, by: turn.by });
+    }
+    // Video links: searched as the topic (read from the picture when one is
+    // attached) + the language asked for + "youtube".
+    if (shouldSearch && videoAsk) {
+      const images = messages.flatMap((m) => (Array.isArray(m.images) ? m.images : []));
+      const topic = (images.length ? await imageTopic(images, userQuery, { signal: params.signal }) : "") || searchQuery;
+      searchQuery = videoSearchQuery(topic, userQuery);
+      logger.info("AIOrchestrator.videoSearch", { reqId, query: searchQuery });
     }
     // Whether this message leans on the conversation for its subject; the
     // answer is then told to read it in that context.
@@ -1219,6 +1231,7 @@ How to use them:
       promptExtras += `\n\n[PHOTOS SHOWN]\nReal photos for this message are shown under your answer by the app. Don't say you can't show pictures, and don't add image links; answer in words, and you may say the photos are below.`;
     }
     if (browsed) promptExtras += BROWSE_RULES;
+    if (videoAsk && shouldSearch) promptExtras += VIDEO_LINKS_NOTE;
     // Plugins: their skills' instructions, then real data for the live ones
     // (scores, weather, prices) fetched now, or the "isn't connected yet"
     // notice when a service has no key (services/pluginLiveService.js).
