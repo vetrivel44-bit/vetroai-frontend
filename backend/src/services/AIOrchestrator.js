@@ -8,7 +8,7 @@ const { performAgenticSearch } = require("./agenticSearchService");
 const { browseWeb, browseQuery, BROWSE_RULES } = require("./browseService");
 const { searchWeb, searchImages } = require("../controllers/searchController");
 const { webSearchProfile, researchProfile, smartEffort } = require("./searchEffort");
-const { clockLine, describeClock, detectClockQuestion, timeZoneForPlace } = require("./clockService");
+const { clockLine, describeClock, detectClockQuestion, timeZoneForPlace, weekdayNote } = require("./clockService");
 const { buildAstrologyContext } = require("./astrologyContext");
 const { LIVE_INFO_PATTERNS, needsLiveInfo, isAboutSelf, isSmallTalk, isFollowUpRequest, plainReading } = require("./liveInfoIntent");
 const { decideSearch, searchQueryForTurn } = require("./searchIntentService");
@@ -1233,6 +1233,9 @@ How to use them:
     const researched = isAgentic && !!webContext;
     let promptExtras = "";
     if (clockNote) promptExtras += clockNote;
+    // "What day was 15 August 1947?": the weekday is computed, not guessed.
+    const calendarNote = weekdayNote(userQuery);
+    if (calendarNote) promptExtras += calendarNote;
     // Solved with a program, not minutes of thinking (MATH_FAST_PROMPT).
     const codeRounds = params._codeRounds || 0;
     const mathFast = !voiceMode && !options?.drawing && !params._codeRanAlready && codeRounds === 0 && council.isMathsProblem(userQuery)
@@ -1446,6 +1449,7 @@ How to use them:
     if (!voiceMode && !isQuizBrief(userQuery) && council.needsCouncil({
       query: userQuery, effort: params.effort, mode, isGreeting, light, drawing, needsVision,
       hasAttachments: params.hasAttachments, document: isDocumentRequest(params.systemPrompt), enabled: config.councilEnabled,
+      picked: !!pickedAlone,
     }) && !params.signal?.aborted) {
       // AI Router serves several models: a seat names one (pickSeats).
       const airouterModelOf = (seat) => (seat.provider === "airouter" ? airouterAdapter.modelFor(seat.variant || "AI Router") || airouterAdapter.modelFor("AI Router") : "");
@@ -1497,7 +1501,8 @@ How to use them:
       }
 
       if (attempts === 1 || !pickedAlone) {
-        this.sendVetroEvent(res, "status", attempts === 1 ? `Consulting ${currentProviderName}...` : `Re-routing to ${currentProviderName}...`);
+        // Never show internal provider names ("airouter", "groq") to the user.
+        this.sendVetroEvent(res, "status", attempts === 1 ? "Thinking…" : "Trying another model…");
       }
       logger.info(`AIOrchestrator: Attempt ${attempts} using ${currentProviderName}`, { reqId });
 

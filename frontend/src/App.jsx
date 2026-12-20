@@ -617,7 +617,7 @@ function CalcWidget({ onClose }) {
       <div className="modal" style={{ maxWidth: 320 }}>
         <div className="modal-topbar">
           <h3 className="modal-title" style={{ display: "flex", alignItems: "center", gap: 8 }}><Calculator size={18} /> Calculator</h3>
-          <button className="modal-x" onClick={onClose} style={{ display: "flex", alignItems: "center", justifyContent: "center" }}><X size={14} /></button>
+          <button type="button" className="modal-x" aria-label="Close" onClick={onClose} style={{ display: "flex", alignItems: "center", justifyContent: "center" }}><X size={14} /></button>
         </div>
         <div className="modal-body">
           <div className="calc-display">
@@ -1619,7 +1619,7 @@ function ProfileModal({ onClose, t, langCode, setLangCode, theme, setTheme, user
             <button className={`mtab${tab === "language" ? " active" : ""}`} onClick={() => setTab("language")}><GlobeIcon />{t.lang}</button>
             <button className={`mtab${tab === "shortcuts" ? " active" : ""}`} onClick={() => setTab("shortcuts")}><KbdIcon />{t.shortcuts}</button>
           </div>
-          <button className="modal-x" onClick={onClose}><XIcon /></button>
+          <button type="button" className="modal-x" aria-label="Close" onClick={onClose}><XIcon /></button>
         </div>
         {tab === "usage" && <UsagePanel api={api} />}
         {tab === "profile" && (
@@ -1868,7 +1868,7 @@ function SysPromptModal({ onClose, t, value, setValue, memories = [], onAddMemor
       <div className="modal cust-modal">
         <div className="modal-topbar">
           <h3 className="modal-title"><SlidersHorizontal size={18} />Customize VetroAI</h3>
-          <button className="modal-x" onClick={onClose}><XIcon /></button>
+          <button type="button" className="modal-x" aria-label="Close" onClick={onClose}><XIcon /></button>
         </div>
 
         <div className="cust-tabs">
@@ -2235,7 +2235,7 @@ function BookmarksPanel({ bookmarks, onSelect, onRemove, onClose, t }) {
       <div className="modal">
         <div className="modal-topbar">
           <h3 className="modal-title"><BookmarkIcon />{t.bookmarks} ({bookmarks.length})</h3>
-          <button className="modal-x" onClick={onClose}><XIcon /></button>
+          <button type="button" className="modal-x" aria-label="Close" onClick={onClose}><XIcon /></button>
         </div>
         <div className="modal-body">
           {bookmarks.length === 0
@@ -2273,7 +2273,7 @@ function ConfirmDialog({ message, onConfirm, onCancel }) {
       <div className="modal" style={{ maxWidth: 340 }} onClick={e => e.stopPropagation()}>
         <div className="modal-topbar">
           <h3 className="modal-title">Confirm</h3>
-          <button className="modal-x" onClick={onCancel}><XIcon /></button>
+          <button type="button" className="modal-x" aria-label="Close" onClick={onCancel}><XIcon /></button>
         </div>
         <div className="modal-body">
           <p style={{ color: "var(--ink-2)", fontSize: "0.9rem" }}>{message}</p>
@@ -2301,7 +2301,7 @@ function ScratchpadWidget({ onClose }) {
           <div style={{ display: "flex", gap: 4 }}>
             <button className={`btn-ghost sm${preview ? "" : " active"}`} style={{ fontSize: "0.74rem", padding: "4px 10px" }} onClick={() => setPreview(false)}>Edit</button>
             <button className={`btn-ghost sm${preview ? " active" : ""}`} style={{ fontSize: "0.74rem", padding: "4px 10px" }} onClick={() => setPreview(true)}>Preview</button>
-            <button className="modal-x" onClick={onClose}><XIcon /></button>
+            <button type="button" className="modal-x" aria-label="Close" onClick={onClose}><XIcon /></button>
           </div>
         </div>
         <div className="modal-body">
@@ -2611,7 +2611,7 @@ function StatsPanel({ onClose, sessions }) {
       <div className="modal" style={{ maxWidth: 420 }}>
         <div className="modal-topbar">
           <h3 className="modal-title">📊 Your Stats</h3>
-          <button className="modal-x" onClick={onClose}><XIcon /></button>
+          <button type="button" className="modal-x" aria-label="Close" onClick={onClose}><XIcon /></button>
         </div>
         <div className="modal-body">
           <div className="stats-grid">
@@ -2744,7 +2744,7 @@ function ArtifactsGallery({ artifacts, onOpen, onClose }) {
       <div className="modal artifacts-gallery-modal" style={{ width: 680, maxWidth: "92%", maxHeight: "85vh" }}>
         <div className="modal-topbar">
           <h3 className="modal-title"><LayoutGrid size={17} /> Artifacts</h3>
-          <button className="modal-x" onClick={onClose}><X size={18} /></button>
+          <button type="button" className="modal-x" onClick={onClose} aria-label="Close artifacts" title="Close"><X size={18} /></button>
         </div>
         <div className="modal-body" style={{ gap: 14 }}>
           {artifacts.length === 0 ? (
@@ -3429,7 +3429,7 @@ function PersonaSwitcher({ currentPersonaId, onSelect, onClose, onCreateNew }) {
       <div className="modal" style={{ maxWidth: 520 }}>
         <div className="modal-topbar">
           <h3 className="modal-title">🎭 AI Persona</h3>
-          <button className="modal-x" onClick={onClose}><XIcon /></button>
+          <button type="button" className="modal-x" aria-label="Close" onClick={onClose}><XIcon /></button>
         </div>
         <div className="modal-body" style={{ gap: 0 }}>
           <div style={{ display: "flex", gap: 8, padding: "0 0 16px" }}>
@@ -3536,7 +3536,7 @@ function SummaryPanel({ messages, onClose, addToast }) {
       <div className="modal" style={{ maxWidth: 480 }}>
         <div className="modal-topbar">
           <h3 className="modal-title">📋 Conversation Summary</h3>
-          <button className="modal-x" onClick={onClose}><XIcon /></button>
+          <button type="button" className="modal-x" aria-label="Close" onClick={onClose}><XIcon /></button>
         </div>
         <div className="modal-body">
           {loading && <TypingIndicator text="Summarizing…" />}
@@ -3598,7 +3598,7 @@ function SpaceModal({ space, onSave, onClose, onDelete }) {
       <div className="modal" style={{ width: 500, maxWidth: "90%" }}>
         <div className="modal-topbar">
           <h3 className="modal-title">{space ? "Edit Space" : "New Space"}</h3>
-          <button className="modal-x" onClick={onClose}><X size={18} /></button>
+          <button type="button" className="modal-x" aria-label="Close" onClick={onClose}><X size={18} /></button>
         </div>
         <div className="modal-body" style={{ padding: 20, gap: 16, flexShrink: 1, minHeight: 0 }}>
           <div style={{ display: "flex", gap: 16 }}>
@@ -3659,15 +3659,24 @@ function SpaceModal({ space, onSave, onClose, onDelete }) {
 function SpacesPanel({ spaces, currentSpaceId, onOpenSpace, onNewSpace, onEditSpace, onDeleteSpace, onClose }) {
   return (
     <div className="overlay" onClick={e => e.target === e.currentTarget && onClose()}>
-      <div className="modal spaces-modal" style={{ width: 640, maxWidth: "92%", maxHeight: "85vh" }}>
+      <div className="modal spaces-modal" role="dialog" aria-modal="true" aria-label="Projects" style={{ width: 640, maxWidth: "92%", maxHeight: "85vh" }}>
         <div className="modal-topbar">
           <h3 className="modal-title"><FolderClosed size={17} /> Projects</h3>
-          <button className="modal-x" onClick={onClose}><X size={18} /></button>
+          <button type="button" className="modal-x" onClick={onClose} aria-label="Close projects" title="Close"><X size={18} /></button>
         </div>
         <div className="modal-body" style={{ gap: 14 }}>
           <p style={{ margin: 0, fontSize: "0.85rem", color: "var(--ink-3)" }}>
             Projects keep chats, instructions, and knowledge files together for a specific task.
           </p>
+          {spaces.length === 0 ? (
+            // One centred empty state with one button.
+            <div className="spaces-empty">
+              <div className="spaces-empty-icon" aria-hidden="true"><FolderClosed size={26} /></div>
+              <p className="spaces-empty-title">No projects yet</p>
+              <p className="spaces-empty-text">Create one to keep related chats, instructions and files together.</p>
+              <button type="button" className="spaces-empty-btn" onClick={onNewSpace}><Plus size={16} /> New project</button>
+            </div>
+          ) : (
           <div className="spaces-grid">
             <button className="space-card space-card-new" onClick={onNewSpace}>
               <Plus size={22} />
@@ -3694,8 +3703,6 @@ function SpacesPanel({ spaces, currentSpaceId, onOpenSpace, onNewSpace, onEditSp
               );
             })}
           </div>
-          {spaces.length === 0 && (
-            <p style={{ textAlign: "center", color: "var(--ink-4)", fontSize: "0.82rem", padding: "8px 0" }}>No projects yet — create one to keep related chats and files together.</p>
           )}
         </div>
       </div>
@@ -6595,7 +6602,9 @@ export default function App() {
         if (showSysPrompt)  { setShowSysPrompt(false); return; }
         if (showShare)      { setShowShare(false); return; }
         if (showBookmarks)  { setShowBookmarks(false); return; }
+        if (showSpaceModal) { setShowSpaceModal(false); setEditingSpace(null); return; }
         if (showSpaces)     { setShowSpaces(false); return; }
+        if (showJobs)       { setShowJobs(false); return; }
         if (showArtifactsGallery) { setShowArtifactsGallery(false); return; }
         if (isSidebarOpen)  { setIsSidebarOpen(false); return; }
         if (isVoiceOpen)    { closeVoice(); return; }
@@ -6610,7 +6619,7 @@ export default function App() {
     };
     window.addEventListener("keydown", h);
     return () => window.removeEventListener("keydown", h);
-  }, [chatSearchOpen, closeVoice, confirmDelete, isSidebarOpen, isVoiceOpen, newChat, showBookmarks, showCalc, showProfile, showShare, showSysPrompt]);
+  }, [chatSearchOpen, closeVoice, confirmDelete, isSidebarOpen, isVoiceOpen, newChat, showArtifactsGallery, showBookmarks, showCalc, showJobs, showProfile, showShare, showSpaceModal, showSpaces, showSysPrompt]);
 
   // ── Scroll ────────────────────────────────────────────────────────────────────
   // Auto-follow of a streaming answer stops the moment the user scrolls up,
@@ -9519,6 +9528,15 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [sidebarMobileOpen, setSidebarMobileOpen] = useState(false);
   const [activeNav, setActiveNav] = useState('chats');
+  // A side-menu item stays highlighted only while its panel is open: closing
+  // Artifacts (X, Escape or a tap outside) puts the highlight back on Chats.
+  const navPanelOpen = {
+    projects: showSpaces, artifacts: showArtifactsGallery, customize: showSysPrompt,
+    plugins: showPlugins, code: showPlayground, design: showDesign, computer: showComputer,
+  }[activeNav];
+  useEffect(() => {
+    if (navPanelOpen === false) setActiveNav("chats");
+  }, [navPanelOpen]);
   // Set when Computer was opened from the header switch, so shrinking the
   // window to phone/tablet width can return to Chat. Computer opened from a
   // Dispatch pairing (a phone that scanned a QR code) is left alone.
@@ -10362,7 +10380,7 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
 
         <header className="chat-header">
           <div className="ch-left" style={{ position: "relative" }}>
-            <button type="button" onClick={() => setSidebarMobileOpen(true)} title="Open menu" className="claude-sb-item claude-sb-icon-btn flex md:hidden items-center justify-center rounded-md" style={{ marginRight: 4, width: 30, height: 30 }}>
+            <button type="button" onClick={() => setSidebarMobileOpen(true)} title="Open menu" aria-label="Open menu" className="claude-sb-item claude-sb-icon-btn flex md:hidden items-center justify-center rounded-md" style={{ marginRight: 4, width: 30, height: 30 }}>
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
             </button>
             {sidebarCollapsed && (

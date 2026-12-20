@@ -75,13 +75,16 @@ function isQuestionBatch(q) {
  * PDF/Word request) or a batch of separate questions, at any effort.
  * effort: "quick" | "balanced" | "deep" | "max" (the app's effort picker).
  */
-function needsCouncil({ query = "", effort = "balanced", mode = "", isGreeting = false, light = false, drawing = false, needsVision = false, hasAttachments = false, document = false, enabled = true } = {}) {
+function needsCouncil({ query = "", effort = "balanced", mode = "", isGreeting = false, light = false, drawing = false, needsVision = false, hasAttachments = false, document = false, enabled = true, picked = false } = {}) {
   if (!enabled) return false;
   const q = String(query || "").trim();
   if (q.length < 25 || isGreeting || light || drawing || needsVision || hasAttachments || document) return false;
   if (SKIP_MODES.has(String(mode || "")) || isQuestionBatch(q) || isMathsProblem(q)) return false;
   const level = String(effort || "balanced").toLowerCase();
   if (level === "max" || level === "deep") return true;
+  // A model the person picked answers alone: asking three others first made
+  // even one-line answers take 14s. Deep and Max still cross-check.
+  if (picked) return false;
   if (level === "quick") return CLEARLY_HARD.test(q);
   // A long message is often pasted material, not a hard question: length
   // alone no longer convenes it. A few short questions at once still do.

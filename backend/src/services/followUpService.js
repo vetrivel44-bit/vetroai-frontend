@@ -146,6 +146,7 @@ HOW TO WRITE THEM
 - Give four genuinely different angles. Vary across: going deeper on a mechanism, comparing against a named alternative, applying it in practice, and probing a limit, risk, cost, or edge case.
 - Phrase them the way a curious person actually types: 5 to 14 words, sentence case, ending in a question mark.
 - No numbering, no bullets, no markdown, no preamble.
+- Ask about the subject, never about how the answer was written: no questions about quiz or chart data, LaTeX commands, markdown formatting or the app itself.
 
 NEVER produce generic shells like these — they say nothing about the topic:
 - "What are the benefits of X?"
@@ -245,10 +246,35 @@ function cleanSuggestions(items, { userQuery = "", answer = "" } = {}) {
   return out;
 }
 
+// Only what the person can read is used. A quiz, chart or slide block is
+// JSON the app draws, a formula is LaTeX, and the app's own instructions can
+// sit in a message: questions were written about those ("the accept field in
+// this JSON", "the frac command") instead of the subject.
+const APP_BLOCK_FENCE = /(^|\n)[ \t]*(`{3,}|~{3,})[ \t]*(quiz|flashcards?|slides?|chart|map|compare|ratings|verdict|json|mermaid|svg|timeline|table-data|diagram|run_code[^\n]*)[^\n]*\n[\s\S]*?(\n[ \t]*\2[ \t]*(?=\n|$)|$)/gi;
+function visibleText(text) {
+  return String(text || "")
+    .replace(APP_BLOCK_FENCE, "$1")
+    .replace(/\$\$[\s\S]*?\$\$|\\\[[\s\S]*?\\\]|\\\([\s\S]*?\\\)/g, " ")
+    .replace(/\$[^$\n]{1,200}\$/g, " ")
+    .replace(/\{\s*"[a-z_]+"\s*:[^\n]{20,}\}/gi, " ")
+    .replace(/\\[a-zA-Z]+\{?/g, " ")
+    .replace(/<[^>\n]{1,200}>/g, " ")
+    .replace(/[ \t]{2,}/g, " ")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
 // `callModel({ system, user, maxTokens, temperature })` must resolve to the raw
 // model text. Kept injectable so the controller can supply whichever provider
 // it has configured, and so this is testable without a network.
 async function generateFollowUps({ userQuery, answer, history, callModel }) {
+  answer = visibleText(answer);
+  userQuery = visibleText(userQuery);
+  history = (Array.isArray(history) ? history : [])
+    .map((m) => ({ ...m, content: visibleText(m.content) }))
+    .filter((m) => m.content);
+  // A reply that is only a quiz or a drawing has nothing to follow up on.
+  if (answer.length < 40) return [];
   const ask = async (strict) => {
     const { system, user } = buildPrompt({ userQuery, answer, history, strict });
     const raw = await callModel({
@@ -286,6 +312,7 @@ async function generateFollowUps({ userQuery, answer, history, callModel }) {
 
 module.exports = {
   generateFollowUps,
+  visibleText,
   buildPrompt,
   parseSuggestions,
   cleanSuggestions,

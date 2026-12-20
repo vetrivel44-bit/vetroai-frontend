@@ -13398,3 +13398,11 @@ button:active{transform:scale(0.97)}
   font: inherit; font-size: 13.5px; cursor: pointer;
 }
 .fc-reminder:hover, .fc-reminder:focus-visible { background: var(--bg-hover, rgba(127, 127, 127, .1)); outline: none; }
+
+/* Projects: one centred empty state with one button. */
+.spaces-empty { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 6px; padding: 28px 12px 18px; }
+.spaces-empty-icon { width: 52px; height: 52px; border-radius: 14px; display: grid; place-items: center; background: var(--bg-hover, rgba(127,127,127,.12)); color: var(--ink-2); margin-bottom: 6px; }
+.spaces-empty-title { margin: 0; font-size: 1rem; font-weight: 600; color: var(--ink-1, var(--ink)); }
+.spaces-empty-text { margin: 0 0 10px; font-size: 0.85rem; color: var(--ink-3); max-width: 340px; }
+.spaces-empty-btn { display: inline-flex; align-items: center; gap: 6px; padding: 9px 16px; border-radius: 10px; border: 0; cursor: pointer; font-weight: 600; font-size: 0.88rem; background: var(--ink); color: var(--bg); }
+.spaces-empty-btn:hover { filter: brightness(1.08); }

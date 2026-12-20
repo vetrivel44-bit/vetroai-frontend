@@ -111,8 +111,8 @@ const ResponseProcess = React.memo(function ResponseProcess({
   ));
   const hasCouncil = members.length > 0;
   const councilSitting = hasCouncil && !councilOver;
-  // Seats, not everyone asked: a stand-in takes a seat, it doesn't add one.
-  const seatCount = members.filter((m) => !m.standsInFor).length;
+  // Every model asked, stand-ins included, so the count matches the rows listed.
+  const seatCount = members.length;
   const answeredCount = members.filter((m) => m.status === "answered").length;
 
   // The steps it has been through, from the app's status line: each new one
@@ -284,6 +284,12 @@ const ResponseProcess = React.memo(function ResponseProcess({
               <li className={`vrp-step${isThinking || waitingOnly ? " is-now" : ""}`}>
                 <span className="vrp-icon" aria-hidden="true"><Settings size={19} strokeWidth={1.8} /></span>
                 <div className="vrp-step-body">
+                  {/* Named, so the step is never a bare "Show details". */}
+                  <div className="vrp-step-title">
+                    <span className="vrp-query">
+                      {isThinking || waitingOnly ? "Thinking" : durationMs ? `Thought for ${Math.max(1, Math.round(durationMs / 1000))}s` : "Thought it through"}
+                    </span>
+                  </div>
                   <details className="vrp-step-details">
                     <summary>Show details</summary>
                     <div className="vrp-think" ref={thinkRef}>
