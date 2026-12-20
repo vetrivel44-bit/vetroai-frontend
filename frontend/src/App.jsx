@@ -62,6 +62,7 @@ import { ReplyContext, findChoices } from "./lib/choices";
 import ChoicePanel from "./components/chat/visuals/ChoicePanel";
 import QuizSetupPanel from "./components/chat/visuals/QuizSetupPanel";
 import { QUIZ_MAX_TOKENS, askedType, asksForQuiz, quizSettingsText, shouldAskQuizSettings, typedQuizBrief, wantsQuiz } from "./lib/quizSetup";
+import { decodeShare, looksEncoded, shareDataIn, shareUrl } from "./lib/shareLink";
 import { shrinkImage } from "./lib/shrinkImage";
 import { looksLikeTextQuiz, quizCardReply, requestQuizCard } from "./lib/quizRepair";
 import { OpenBlockContext, openFenceTail, isStillStreaming } from "./lib/visualStream";
@@ -2074,18 +2075,38 @@ function SysPromptModal({ onClose, t, value, setValue, memories = [], onAddMemor
   );
 }
 
+// Recents titled with encoded share-link text (from opening a link before
+// links were read properly) get a title from their first readable message,
+// or "Shared chat".
+function cleanSessionTitles(list) {
+  if (!Array.isArray(list)) return list;
+  return list.map((s) => {
+    if (!s || !looksEncoded(s.title)) return s;
+    const first = (s.messages || []).map((m) => String(m?.content || "")).find((c) => c.trim() && !looksEncoded(c.slice(0, 40)));
+    const words = first ? first.replace(/[#*_`>|]/g, " ").trim().split(/\s+/) : [];
+    return { ...s, title: words.length ? words.slice(0, 4).join(" ") + (words.length > 4 ? "…" : "") : "Shared chat" };
+  });
+}
+
 function ShareModal({ onClose, t, messages }) {
-  const [selectedOption, setSelectedOption] = useState("public");
+  // Private unless they choose to make a link.
+  const [selectedOption, setSelectedOption] = useState("private");
   const [step, setStep] = useState(1);
   const [cp, setCp] = useState(false);
 
-  const url = useMemo(() => {
-    const compact = messages.slice(-20).map(m => `${m.role === "user" ? "U" : "A"}|${(m.content || "").slice(0, 500).replace(/\n/g, "⏎")}`).join("\n");
-    const encoded = btoa(unescape(encodeURIComponent(compact)));
-    return `${window.location.origin}${window.location.pathname}?share=${encodeURIComponent(encoded)}`;
+  // The whole conversation, compressed, after "#share=" (lib/shareLink.js):
+  // the old link cut each message at 500 characters and the chat at 20.
+  const [url, setUrl] = useState("");
+  useEffect(() => {
+    let live = true;
+    shareUrl(messages, { origin: window.location.origin, path: window.location.pathname })
+      .then((link) => { if (live) setUrl(link); })
+      .catch(() => {});
+    return () => { live = false; };
   }, [messages]);
 
   const copy = () => {
+    if (!url) return;
     navigator.clipboard.writeText(url);
     setCp(true);
     setTimeout(() => setCp(false), 2500);
@@ -2166,7 +2187,7 @@ function ShareModal({ onClose, t, messages }) {
             </div>
 
             <p className="claude-modal-policy-note">
-              Don't share personal information or third-party content without permission, and see our <a href="https://vetroai-frontend.pages.dev/privacy" target="_blank" rel="noopener noreferrer">Usage Policy</a>.
+              Don't share personal information or third-party content without permission, and see our <a href="/privacy" target="_blank" rel="noopener noreferrer">Privacy Policy</a>.
             </p>
 
             <div className="claude-modal-footer">
@@ -5183,7 +5204,7 @@ export default function App() {
       applied[kind] = mergeLists(remote[kind], readLocalList(localKeyForUser, kind), tombstones);
     }
 
-    setSessions(applied.sessions);
+    setSessions(cleanSessionTitles(applied.sessions));
     setSpaces(applied.spaces);
     setArtifacts(applied.artifacts);
 
@@ -5273,6 +5294,9 @@ export default function App() {
   const [editingSpace, setEditingSpace] = useState(null);
   // ── Chat ──────────────────────────────────────────────────────────────────────
   const [messages, setMessages]             = useState([]);
+  // Showing a chat opened from a share link: read-only, not saved to
+  // Recents, until they choose "Continue this chat".
+  const [sharedView, setSharedView]         = useState(false);
   // The reply whose docked ```choices panel the user closed to type instead.
   const [closedChoiceFor, setClosedChoiceFor] = useState(null);
   // Lets callbacks with stable identity (e.g. generateFollowUps) read the
@@ -5874,7 +5898,7 @@ export default function App() {
     const cachedSessions  = readLocalList(userKey, "sessions");
     const cachedSpaces    = readLocalList(userKey, "spaces");
     const cachedArtifacts = readLocalList(userKey, "artifacts");
-    if (cachedSessions)  setSessions(cachedSessions);
+    if (cachedSessions)  setSessions(cleanSessionTitles(cachedSessions));
     if (cachedSpaces)    setSpaces(cachedSpaces);
     if (cachedArtifacts) setArtifacts(cachedArtifacts);
     try {
@@ -5925,29 +5949,30 @@ export default function App() {
     window.history.replaceState({}, "", cleanUrl);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // A shared chat (lib/shareLink.js: new "#share=" links and every older
+  // format). Shown read-only, each message as its own bubble; never the raw
+  // encoded text, and nothing saved to Recents unless they continue it.
   useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const shareData = params.get("share");
+    const shareData = shareDataIn(window.location);
     if (!shareData) return;
-    try {
-      const decoded = decodeURIComponent(escape(atob(decodeURIComponent(shareData))));
-      const shared = decoded.split("\n").map(line => {
-        const role = line.startsWith("U|") ? "user" : "assistant";
-        const content = line.slice(2).replace(/⏎/g, "\n");
-        return { role, content };
-      }).filter(m => m.content);
-      if (shared.length) {
-        setMessages(shared);
-        addToast("Viewing a shared conversation", "info", 3000);
-      }
-    } catch { /* invalid share data */ }
+    const params = new URLSearchParams(window.location.search);
     params.delete("share");
     const cleanUrl = window.location.pathname + (params.toString() ? `?${params}` : "");
     window.history.replaceState({}, "", cleanUrl);
+    decodeShare(shareData).then((shared) => {
+      if (shared?.length) {
+        currentSessionIdRef.current = null;
+        setCurrentSessionId(null);
+        setSharedView(true);
+        setMessages(shared);
+      } else {
+        addToast("This share link couldn't be opened. It may be incomplete.", "error", 4000);
+      }
+    }).catch(() => addToast("This share link couldn't be opened.", "error", 4000));
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
-    if (messages.length === 0 || !user || isIncognito) return;
+    if (messages.length === 0 || !user || isIncognito || sharedView) return;
     try {
       const content = messages[0]?.content || "Chat";
       const words = content.split(/\s+/);
@@ -5974,7 +5999,7 @@ export default function App() {
         return list;
       });
     } catch (err) { swallowError(err); }
-  }, [messages, currentSessionId, user]);
+  }, [messages, currentSessionId, user, sharedView]);
 
   const updateSessionTitle = useCallback(async (userMsg, botMsg) => {
     if (!userMsg || !currentSessionId || isIncognito) return;
@@ -6065,7 +6090,7 @@ export default function App() {
     // The reply in the chat being left goes on in the background (or is stopped).
     detachReply();
     currentSessionIdRef.current = null;
-    setMessages([]); setCurrentSessionId(null); setInput(""); setIsIncognito(false); stopSpeak();
+    setMessages([]); setCurrentSessionId(null); setInput(""); setIsIncognito(false); setSharedView(false); stopSpeak();
     setIsSidebarOpen(false); setReactions({}); setFollowUps([]); setMsgFeedback({});
     setIsLoading(false); setIsTyping(false); setIsWebSearching(false); setIsYtFetching(false);
     setStreamingContent(""); setIsContinuing(false); setGroundedMode(false);
@@ -9864,7 +9889,8 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
     </div>
   );
 
-  if (!user) return (
+  // A shared chat can be read without signing in (read-only).
+  if (!user && !sharedView) return (
     <div className="auth-page-v3">
       {/* Hero side: an interactive dawn horizon under the content */}
       <div className="auth-hero-side auth-hero-sunrise">
@@ -10389,7 +10415,7 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
             <button type="button" className="claude-sb-item claude-sb-icon-btn flex items-center justify-center rounded-md ch-incognito" onClick={() => { setMessages([]); setCurrentSessionId(null); setIsIncognito(true); addToast("Incognito mode — this chat won't be saved.", "info", 2500); }} title="Incognito chat" style={isIncognito ? { color: "var(--accent)" } : undefined}>
               <Ghost size={18} />
             </button>
-            {messages.length > 0 && (
+            {messages.length > 0 && !sharedView && (
               <button type="button" className="share-btn" onClick={() => setShowShare(true)} title="Share chat">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>
                 <span>Share</span>
@@ -10580,7 +10606,7 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
                                <div className="chat-user-bubble">{m.content}</div>
                                <div className="user-msg-acts">
                                  <MessageTime ts={m.sentAt} fallback={m.timestamp} />
-                                 {!isLoading && (
+                                 {!isLoading && !sharedView && (
                                    <button className="msg-action-btn user-msg-icon" onClick={() => submitEdit(i, m.content)} title="Retry" aria-label="Retry this message">
                                      <RotateCcw size={14} />
                                    </button>
@@ -10815,7 +10841,7 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
                                onStop={stopSpeak}
                              />
                            )}
-                           {m.content && !isLoading && (
+                           {m.content && !isLoading && !sharedView && (
                              <div className="msg-action-row">
                                <button className="msg-action-btn" onClick={() => copyAiMsg(i, m.content)} title={copiedAiIdx === i ? "Copied" : "Copy"} aria-label="Copy response">
                                  {copiedAiIdx === i ? <CheckIcon /> : <CopyIcon />}
@@ -10893,7 +10919,19 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
                  )}
                  <div ref={composerOverlayRef} style={{ position: 'absolute', bottom: 0, left: 0, right: 0, paddingTop: 0, paddingBottom: 'max(12px, env(safe-area-inset-bottom, 12px))', background: 'none', pointerEvents: 'none' }} className="px-4 sm:px-6 vc-composer-dock">
                    <div style={{ maxWidth: 720, margin: '0 auto', pointerEvents: 'auto' }}>
-                    {renderInputBox()}
+                    {sharedView ? (
+                      <div className="vc-shared-banner" role="status">
+                        <span className="vc-shared-banner-text">Viewing a shared conversation</span>
+                        <div className="vc-shared-banner-actions">
+                          <button type="button" className="vc-shared-btn" onClick={() => newChat()}>New chat</button>
+                          {user ? (
+                            <button type="button" className="vc-shared-btn primary" onClick={() => { setSharedView(false); addToast("Saved to your chats. Reply to carry on.", "info", 2500); }}>Continue this chat</button>
+                          ) : (
+                            <button type="button" className="vc-shared-btn primary" onClick={() => { setSharedView(false); setMessages([]); }}>Sign in to chat</button>
+                          )}
+                        </div>
+                      </div>
+                    ) : renderInputBox()}
                   </div>
                  </div>
                </div>
