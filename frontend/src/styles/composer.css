@@ -405,3 +405,23 @@
   background: rgba(15, 118, 110, .12); border-color: rgba(15, 118, 110, .45); color: #0f766e;
 }
 [data-theme="dark"] .vc-grounded.is-on { background: rgba(45, 212, 191, .14); border-color: rgba(45, 212, 191, .45); color: #5eead4; }
+
+/* A chat opened from a share link (App.jsx sharedView): read-only, in place
+   of the message box, until "Continue this chat". */
+.vc-shared-banner {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  padding: 12px 14px; border-radius: 18px;
+  background: var(--vc-surface, #1d1e22); border: 1px solid var(--vc-line, rgba(127,127,127,.25));
+  color: var(--vc-text, inherit);
+}
+.vc-shared-banner-text { font-size: 14px; font-weight: 550; }
+.vc-shared-banner-actions { display: flex; gap: 8px; }
+.vc-shared-btn {
+  min-height: 36px; padding: 0 14px; border-radius: 999px; cursor: pointer;
+  font: inherit; font-size: 13.5px; font-weight: 600;
+  border: 1px solid var(--vc-line, rgba(127,127,127,.3));
+  background: transparent; color: var(--vc-text, inherit);
+}
+.vc-shared-btn:hover { background: var(--vc-fill-hover, rgba(127,127,127,.12)); }
+.vc-shared-btn.primary { background: var(--vc-primary, #f4f4f5); color: var(--vc-on-primary, #111); border-color: transparent; }
+.vc-shared-btn:focus-visible { outline: 2px solid var(--vc-focus, #60a5fa); outline-offset: 2px; }
