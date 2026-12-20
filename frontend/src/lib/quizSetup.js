@@ -146,9 +146,19 @@ export function typedQuizBrief(text, photoCount = 0) {
 // A message that asks for a quiz to be made now, not one that only
 // mentions the word ("what is a quiz bowl?").
 const MAKE_WORDS = /\b(make|create|generate|give|prepare|set|write|build|conduct|take|start|another|new)\b|\b(quiz|test) me\b|\bi want (a|an|some)\b/i;
+// Written output, not a quiz card: an answer key, solutions or a marking
+// scheme, or a layout spelled out (headings, a table, a numbered list). The
+// card's rules forbid writing an answer key as text, so "give the answer key
+// for this question paper, with a table" could never be honoured.
+const WRITTEN_OUTPUT = /\b(answer[-\s]?keys?|answers?\s+(?:to|for|of)|solutions?|solve[ds]?|marking\s+scheme|model\s+answers?|explain\s+(?:the\s+)?answers?|as\s+(?:plain\s+)?text|in\s+(?:a\s+)?table|table\s+format|headings?|sections?|numbered\s+list|bullet(?:s|\s+points?)?|pdf|docx?|word\s+(?:file|document)|printable)\b|#{2,}/i;
+export function wantsWrittenOutput(text) {
+  return WRITTEN_OUTPUT.test(String(text || ""));
+}
+
 export function asksForQuiz(text, plugins = []) {
   const s = String(text || "").trim();
   if (plugins.includes("quiz-master")) return true;
   if (!wantsQuiz(s)) return false;
+  if (wantsWrittenOutput(s)) return false;
   return MAKE_WORDS.test(s) || /^\s*(quiz|mcqs?|fill)/i.test(s) || /\b\d{1,3}\s*(marks?|questions?|mcqs?)\b/i.test(s);
 }
