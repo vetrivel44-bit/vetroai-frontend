@@ -56,11 +56,19 @@
 .vetro-quiz-btn { display: inline-flex; align-items: center; gap: 6px; padding: 8px 18px; border-radius: 99px; font: inherit; font-size: 14px; font-weight: 500; cursor: pointer; color: var(--ink, #1F1E1D); background: var(--bg-elevated, #FFFFFF); border: 1px solid var(--border-med, rgba(31, 30, 29, 0.13)); }
 .vetro-quiz-btn.is-primary { background: var(--q-accent); border-color: var(--q-accent); color: #fff; }
 .vetro-quiz-btn:disabled { opacity: 0.45; cursor: default; }
+/* "Lock answer" before an answer is picked: a plain grey button with
+   readable text, not a faded orange one. */
+.vetro-quiz-btn.is-primary:disabled {
+  opacity: 1; background: var(--bg-hover, rgba(127, 127, 127, 0.16)); border-color: var(--border-med, rgba(127, 127, 127, 0.3));
+  color: var(--ink-2, var(--ink, #6b6b6b));
+}
 .vetro-quiz-score { display: flex; align-items: center; gap: 14px; padding: 14px 16px; border-radius: 14px; background: var(--q-accent-soft); color: var(--q-accent); }
 .vetro-quiz-score strong { display: block; font-size: 24px; }
 .vetro-quiz-score span { color: var(--ink-2, #4A4744); font-size: 14px; }
 .vetro-quiz-subhead { margin: 18px 0 8px; font-size: 15px; }
 .vetro-quiz-mistakes { margin: 0 0 14px; padding-left: 0; list-style: none; display: grid; gap: 10px; }
+/* The reply's own list padding (.claude-prose ol) pushed the cards in. */
+.vetro-quiz-results .vetro-quiz-mistakes { padding-left: 0; padding-inline-start: 0; margin-left: 0; }
 .vetro-quiz-mistakes li { padding: 12px 14px; border-radius: 12px; background: var(--bg, #F6F3ED); border: 1px solid var(--border, rgba(31, 30, 29, 0.08)); font-size: 14px; line-height: 1.5; }
 .vetro-quiz-mistakes p { margin: 4px 0; }
 .vetro-quiz-mq { font-weight: 600; }
