@@ -34,7 +34,7 @@ function Results({ quiz, picks, onRetry }) {
                   {m.spelling && <span className="vetro-quiz-spell"> · spelling mistake</span>}
                 </p>
                 <p className="vetro-quiz-right">
-                  {isBlank(m) ? <>Correct spelling: <strong>{m.answer}</strong></> : <>Correct answer: {LETTERS[m.answer]}. {m.options[m.answer]}</>}
+                  {isBlank(m) ? <>{m.spelling ? "Correct spelling" : "Correct answer"}: <strong>{m.answer}</strong></> : <>Correct answer: {LETTERS[m.answer]}. {m.options[m.answer]}</>}
                 </p>
                 {m.explanation && <p><strong>In simple words:</strong> {m.explanation}</p>}
                 {m.example && <p className="vetro-quiz-example"><strong>Example:</strong> {m.example}</p>}

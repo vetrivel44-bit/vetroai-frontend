@@ -81,7 +81,7 @@ export function coverageText(photoCount = 0, questions = 0) {
 export const CARD_RULE = "Your whole reply is one short encouraging line and then one ```quiz block of strict JSON; the app shows the questions one at a time and scores them itself. Never write the questions, options, a marks table or an answer key as text, a list or a table, before or after the block.";
 
 // Every answer must be right: a wrong key teaches the wrong fact.
-export const ACCURACY_RULE = "Every answer must be correct by standard textbooks: check each one before writing it, and leave out any question you are not sure of. A blank's sentence must not contain or give away its own answer, and a multiple-choice question has exactly one correct option.";
+export const ACCURACY_RULE = "Every answer must be correct by standard textbooks: check each one before writing it, and leave out any question you are not sure of. Every question must be different: never repeat a question, even reworded. A blank's sentence must not contain or give away its own answer, and a multiple-choice question has exactly one correct option.";
 
 // Spelling has to be perfect: medical students lose marks for it.
 export const SPELLING_RULE = "Spelling must be perfect: spell every term exactly as standard textbooks do (for medicine: Gray's Anatomy, Guyton, Robbins, KD Tripathi) and as the photos show; check each word before writing it. If a photo itself has a spelling mistake, use the correct spelling.";
