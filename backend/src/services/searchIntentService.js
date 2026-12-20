@@ -85,6 +85,21 @@ function plainWords(q) {
  * Resolves to { search, by }: by is "model" when the model decided, "rules"
  * when the word list did.
  */
+// A plain request to write or change code ("write a deepClone in JS",
+// "Now JavaScript only: …") is answered from what the model knows; only a
+// clearly current one ("latest version of React") searches, via the rules.
+const LANGS = "javascript|typescript|js|ts|python|java|c\\+\\+|c#|golang|rust|ruby|php|kotlin|swift|sql|bash|html|css|react|node(?:\\.js)?";
+const CODE_TASK_RE = new RegExp(String.raw`\b(write|implement|create|build|make|code|fix|debug|refactor|rewrite|convert|optimi[sz]e|add)\b[\s\S]{0,80}\b(function|method|class|script|program|code|snippet|component|hook|regex|query|algorithm|api|endpoint|test|tests|loop|module|cli)\b`, "i");
+// "now in Python", "JavaScript only: …", "use TypeScript instead"
+const LANG_FOLLOW_UP_RE = new RegExp(String.raw`^(?:now\s+|ok\s+|okay\s+)?(?:(?:in|use|using)\s+(?:${LANGS})\b|(?:${LANGS})(?:\s+only|\s+version|\s+instead)?\s*:|(?:${LANGS})\s+(?:only|version|instead)\b)`, "i");
+// What makes a code question need the web: a version or release.
+const CODE_NEEDS_WEB_RE = /\b(latest|newest|current|recent|release[sd]?|changelog|deprecated|new in|this year|20\d\d)\b/i;
+
+function isCodeRequest(q) {
+  const s = String(q || "").trim();
+  return CODE_TASK_RE.test(s.slice(0, 400)) || LANG_FOLLOW_UP_RE.test(s) || /```/.test(s);
+}
+
 async function decideSearch({ query, history = [], mode, clock, fast = false } = {}) {
   const q = String(query || "").trim();
   const rules = (reason) => ({ search: needsLiveInfo(q, { mode }), by: "rules", reason });
@@ -105,6 +120,7 @@ async function decideSearch({ query, history = [], mode, clock, fast = false } =
   // Coding, writing and similar modes: only clearly-current questions search,
   // which the word list knows well enough.
   if (TIMELESS_MODES.has(String(mode || "").toLowerCase())) return rules("mode");
+  if (isCodeRequest(q)) return { search: CODE_NEEDS_WEB_RE.test(q), by: "rules", reason: "code" };
 
   const recent = (Array.isArray(history) ? history : [])
     .filter((m) => (m?.role === "user" || m?.role === "assistant") && turnText(m))
@@ -219,6 +235,7 @@ async function searchQueryForTurn({ query, history = [], clock } = {}) {
 
 module.exports = {
   decideSearch,
+  isCodeRequest,
   searchQueryForTurn,
   DECIDE_TIMEOUT_MS,
   // Tests stand in for the model, and start from an empty cache.
