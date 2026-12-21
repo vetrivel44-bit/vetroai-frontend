@@ -231,3 +231,15 @@ test("Highlightly: a refused key is reported, not guessed", async (t) => {
   assert.equal(result.error, "Invalid API key");
   assert.match(live.liveBlock(result), /couldn't be fetched right now/);
 });
+
+test("a plain price, rate or weather question gets the figure from its own source", () => {
+  const { autoLiveKinds } = require("../src/services/pluginLiveService");
+  assert.deepEqual(autoLiveKinds("What is the price of Bitcoin right now in US dollars?"), ["markets"]);
+  assert.deepEqual(autoLiveKinds("convert 100 usd to inr"), ["currency"]);
+  assert.deepEqual(autoLiveKinds("dollar to rupee today"), ["currency"]);
+  assert.deepEqual(autoLiveKinds("weather in Chennai today"), ["weather"]);
+  // Not asking for a live figure, or only looking like it.
+  for (const q of ["what is bitcoin", "climate of Chennai in May", "try to convert real numbers to integers", "how much did india won by"]) {
+    assert.deepEqual(autoLiveKinds(q), [], q);
+  }
+});

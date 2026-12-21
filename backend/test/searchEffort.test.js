@@ -46,9 +46,37 @@ test("search effort: searchWeb asks Tavily for the effort's depth and page text"
     assert.equal(calls[0].maxResults, 5);
     assert.equal(calls[1].searchDepth, "advanced");
     assert.equal(calls[1].maxResults, 12);
-    assert.equal((quick.context.match(/Full Content/g) || []).length, 1);
-    assert.equal((max.context.match(/Full Content/g) || []).length, 6);
+    assert.equal((quick.context.match(/From result \[/g) || []).length, 1);
+    assert.equal((max.context.match(/From result \[/g) || []).length, 6);
+    assert.equal(calls[0].includeRawContent, "text", "page text is asked for");
     assert.ok(max.context.length > quick.context.length * 3);
+  } finally {
+    require.cache[tavilyPath].exports = realExports;
+    config.tavilyApiKey = prevKey;
+    delete require.cache[require.resolve("../src/controllers/searchController")];
+  }
+});
+
+test("search: the passage that answers the question goes to the model, not the page's menu", async () => {
+  const { config } = require("../src/config/env");
+  const tavilyPath = require.resolve("@tavily/core");
+  require(tavilyPath);
+  const realExports = require.cache[tavilyPath].exports;
+  const filler = Array.from({ length: 60 }, (_, i) => `Menu item and unrelated story number ${i} about traffic, weather and local events this season.`).join("\n\n");
+  const rawContent = `${filler}\n\nThe chief minister of Tamil Nadu was sworn in on 10 May 2026 in Chennai.\n\n${filler}`;
+  require.cache[tavilyPath].exports = { tavily: () => ({ search: async () => ({
+    answer: "Someone else is CM.",
+    results: [{ title: "TN CM", url: "https://news.test/cm", content: "short snippet", rawContent, published_date: "2026-05-10" }],
+  }) }) };
+  const prevKey = config.tavilyApiKey;
+  config.tavilyApiKey = "test";
+  try {
+    delete require.cache[require.resolve("../src/controllers/searchController")];
+    const fresh = require("../src/controllers/searchController");
+    const res = await fresh.searchWeb("who is the CM of Tamil Nadu", { effort: "balanced" });
+    assert.match(res.context, /sworn in on 10 May 2026/);
+    assert.match(res.context, /short summary\*\* \(automatic; it can be wrong/);
+    assert.equal(res.results[0].rawContent, undefined, "page text isn't passed on with the results");
   } finally {
     require.cache[tavilyPath].exports = realExports;
     config.tavilyApiKey = prevKey;

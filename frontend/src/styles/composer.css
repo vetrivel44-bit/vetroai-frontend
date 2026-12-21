@@ -407,21 +407,36 @@
 [data-theme="dark"] .vc-grounded.is-on { background: rgba(45, 212, 191, .14); border-color: rgba(45, 212, 191, .45); color: #5eead4; }
 
 /* A chat opened from a share link (App.jsx sharedView): read-only, in place
-   of the message box, until "Continue this chat". */
+   of the message box, until "Continue this chat". Its own colours for each
+   theme: it sits outside .vc-composer, so the composer's --vc-* colours
+   don't reach it (in the light theme its text was dark on a dark card). */
 .vc-shared-banner {
-  display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
-  padding: 12px 14px; border-radius: 18px;
-  background: var(--vc-surface, #1d1e22); border: 1px solid var(--vc-line, rgba(127,127,127,.25));
-  color: var(--vc-text, inherit);
+  --sb-surface: #262624; --sb-line: rgba(255,255,255,.12); --sb-text: #f4f3ee; --sb-soft: #c3c1b8;
+  --sb-hover: rgba(255,255,255,.1); --sb-primary: #f9f9f7; --sb-on-primary: #141413;
+  display: flex; align-items: center; justify-content: space-between; gap: 10px 14px; flex-wrap: wrap;
+  padding: 12px 12px 12px 18px; border-radius: 22px;
+  background: var(--sb-surface); border: 1px solid var(--sb-line); color: var(--sb-text);
+  box-shadow: 0 4px 18px -8px rgba(0,0,0,.45);
 }
-.vc-shared-banner-text { font-size: 14px; font-weight: 550; }
+[data-theme="light"] .vc-shared-banner {
+  --sb-surface: #ffffff; --sb-line: rgba(31,30,29,.13); --sb-text: #1f1e1d; --sb-soft: #73726c;
+  --sb-hover: rgba(31,30,29,.07); --sb-primary: #1f1e1d; --sb-on-primary: #ffffff;
+  box-shadow: 0 4px 18px -10px rgba(31,30,29,.25);
+}
+.vc-shared-banner-text { font-size: 14px; font-weight: 550; color: var(--sb-text); }
 .vc-shared-banner-actions { display: flex; gap: 8px; }
 .vc-shared-btn {
-  min-height: 36px; padding: 0 14px; border-radius: 999px; cursor: pointer;
-  font: inherit; font-size: 13.5px; font-weight: 600;
-  border: 1px solid var(--vc-line, rgba(127,127,127,.3));
-  background: transparent; color: var(--vc-text, inherit);
+  min-height: 38px; padding: 0 16px; border-radius: 999px; cursor: pointer;
+  font: inherit; font-size: 13.5px; font-weight: 600; white-space: nowrap;
+  border: 1px solid var(--sb-line); background: transparent; color: var(--sb-text);
 }
-.vc-shared-btn:hover { background: var(--vc-fill-hover, rgba(127,127,127,.12)); }
-.vc-shared-btn.primary { background: var(--vc-primary, #f4f4f5); color: var(--vc-on-primary, #111); border-color: transparent; }
-.vc-shared-btn:focus-visible { outline: 2px solid var(--vc-focus, #60a5fa); outline-offset: 2px; }
+.vc-shared-btn:hover { background: var(--sb-hover); }
+.vc-shared-btn.primary { background: var(--sb-primary); color: var(--sb-on-primary); border-color: transparent; }
+.vc-shared-btn.primary:hover { opacity: .88; }
+.vc-shared-btn:focus-visible { outline: 2px solid #60a5fa; outline-offset: 2px; }
+@media (max-width: 520px) {
+  .vc-shared-banner { padding: 14px; }
+  .vc-shared-banner-text { width: 100%; text-align: center; }
+  .vc-shared-banner-actions { width: 100%; }
+  .vc-shared-btn { flex: 1; }
+}

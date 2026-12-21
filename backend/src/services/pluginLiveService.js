@@ -424,6 +424,29 @@ async function liveContextFor(pluginIds = [], query = "", options = {}) {
   return { prompt: `\n\n# LIVE DATA FROM PLUGINS\n${results.map(liveBlock).join("\n\n")}`, results };
 }
 
+// ── Live figures for an ordinary question ─────────────────────────────────
+// A searched question that asks for a price, a rate or the weather gets the
+// figure from the source itself as well as web pages: "price of Bitcoin right
+// now" was answered from a stale finance page ($64k when it was $45k). Only
+// the keyless sources, and only when the question plainly asks for one.
+const PRICE_WORDS = /\b(price|prices|rate|rates|worth|value|trading at|how much|cost|quote|market cap)\b/i;
+const CURRENCY_WORD = /(?:^|[^a-z])(usd|inr|eur|gbp|jpy|cny|aud|cad|sgd|chf|aed|sar|myr|thb|krw|nzd|hkd|zar|sek|nok|dkk|pln|mxn|brl|idr|php|bdt|lkr|npr|dollars?|rupees?|euros?|yen|yuan|dirhams?|riyals?|ringgit|baht|british pounds?|pounds? sterling|[$₹€£])(?=$|[^a-z])/gi;
+const CONVERT_WORDS = /\b(convert|conversion|exchange|rate|to|in|into|equals?|worth|vs)\b/i;
+const WEATHER_WORDS = /\b(weather|forecast|temperature|raining|rain today|humidity)\b/i;
+const NOT_NOW_WEATHER = /\b(climate|average|usually|typical|best time|season|in (january|february|march|april|may|june|july|august|september|october|november|december))\b/i;
+
+/** The keyless live sources a plain question asks for: "markets", "currency", "weather". */
+function autoLiveKinds(query) {
+  const q = String(query || "");
+  const kinds = [];
+  const { coins } = marketsFor(q);
+  if (coins.length && PRICE_WORDS.test(q)) kinds.push("markets");
+  const currencies = new Set([...q.matchAll(CURRENCY_WORD)].map((m) => m[1].toLowerCase().replace(/s$/, "")));
+  if (!kinds.includes("markets") && (currencies.size >= 2 || (currencies.size === 1 && /\b(rate|exchange)\b/i.test(q))) && CONVERT_WORDS.test(q) && conversionFor(q)) kinds.push("currency");
+  if (WEATHER_WORDS.test(q) && !NOT_NOW_WEATHER.test(q) && placeFor(q)) kinds.push("weather");
+  return kinds;
+}
+
 /** Which keyed connectors are set up, for the Plugins page. No values. */
 function connectorStatus() {
   return {
@@ -444,7 +467,7 @@ function connectorStatus() {
 const clearCache = () => cache.clear();
 
 module.exports = {
-  LIVE_KIND_BY_PLUGIN, PLUGIN_NAME, fetchLive, liveBlock, liveContextFor, connectorStatus, clearCache,
+  LIVE_KIND_BY_PLUGIN, PLUGIN_NAME, fetchLive, liveBlock, liveContextFor, connectorStatus, clearCache, autoLiveKinds,
   // for tests
   sportFor, teamWords, placeFor, marketsFor, conversionFor, dateIn,
 };

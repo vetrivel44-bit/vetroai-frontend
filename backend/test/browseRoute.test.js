@@ -91,7 +91,7 @@ test("a Computer task opens the pages it finds, streams each step and is answere
   assert.match(question, /My question: Find Pixel 10 Pro reviews on YouTube/);
   assert.match(system, /\[COMPUTER BROWSING — ANSWER FROM WHAT WAS READ\]/);
   assert.match(system, /listed under VETROAI'S BROWSER FOR THIS TASK \(given with the task\)/);
-  assert.doesNotMatch(`${system}\n${question}`, /Quick Answer/);
+  assert.doesNotMatch(`${system}\n${question}`, /Quick Answer|short summary/);
 });
 
 test("a follow-up in the task is searched together with the task it follows", async (t) => {
