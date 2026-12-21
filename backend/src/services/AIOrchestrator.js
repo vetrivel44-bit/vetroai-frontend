@@ -11,7 +11,7 @@ const { webSearchProfile, researchProfile, smartEffort } = require("./searchEffo
 const { clockLine, describeClock, detectClockQuestion, timeZoneForPlace, weekdayNote } = require("./clockService");
 const { buildAstrologyContext } = require("./astrologyContext");
 const { LIVE_INFO_PATTERNS, needsLiveInfo, isAboutSelf, isSmallTalk, isFollowUpRequest, plainReading } = require("./liveInfoIntent");
-const { decideSearch, searchQueryForTurn } = require("./searchIntentService");
+const { decideSearch, searchQueryForTurn, isCodeRequest } = require("./searchIntentService");
 const { GROUNDING_RULE, SEARCH_ANSWER_STYLE, SEARCH_ANSWER_STYLE_SHORT, FOLLOW_UP_NOTE, leansOnContext, searchQueryFor, stripGalleryBlocks, withLocalTerms } = require("./searchGrounding");
 const { ABOUT_VETROAI } = require("../config/aboutVetroAI");
 const { READING_THE_USER, thisMessageNote } = require("../config/readingTheUser");
@@ -22,6 +22,7 @@ const { buildPluginPrompt } = require("../config/plugins");
 const pluginLive = require("./pluginLiveService");
 const responseCache = require("./responseCache");
 const codeRunner = require("./codeRunner");
+const codeCheck = require("./codeCheck");
 const { withTimeout } = require("../utils/withTimeout");
 const { loopCut, openSketchAt, asksForRepeats } = require("../utils/loopGuard");
 const council = require("./councilService");
@@ -104,6 +105,9 @@ Paragraphs by default. Advice and personal topics: prose only; never chop reason
 // the answer is written from its output.
 const MATH_FAST_PROMPT = `[MATHS PROBLEM — SOLVE IT WITH CODE, FAST]
 Don't work this out at length in your head. Think only long enough to choose the method (a short derivation that narrows the search is worth it), then at once write ONE \`\`\`run_code(python) block that finds, counts or checks the answer and prints it. Plain Python only (no numpy or sympy): integers, math, itertools, fractions. It must finish within 25 seconds: reduce the search mathematically first (bounds, divisors, substitutions) instead of looping over huge ranges, and verify each solution it prints. Write nothing after the block; the result comes back to you. A proof or explanation that needs no computing is answered directly instead.`;
+// One step of testing an answer's code (writing the test, or a fix): a
+// side request after the answer is on screen, not the reply itself.
+const CODE_CHECK_STEP_MS = 90000;
 const CODE_ANSWER_PROMPT = "Write the answer now from these results: in a few lines how it was solved (the key step of the method), then the results themselves, clearly. Don't redo the working in your head, and don't doubt numbers the program computed and checked.";
 const CODE_FIX_PROMPT = "The program failed or ran out of time (see above). Don't switch to working it out by hand: write ONE corrected, faster \`\`\`run_code(python) block (narrow the search mathematically first) and nothing after it.";
 
@@ -1690,6 +1694,44 @@ How to use them:
           return this.processRequest(reqId, { ...params, forceSearch: true }, res);
         }
 
+        // A coding answer on Auto: its program is tested in the sandbox, and
+        // fixed if a test fails, before the reply is finished (codeCheck.js).
+        // The answer is already on screen; a fixed program replaces the code
+        // in it, and the app says under the reply that it was tested.
+        let finalText = soFar;
+        if (autoOnRouter && currentProviderName === "airouter" && !needsVision && !voiceMode && !drawing && !params._codeRanAlready
+          && !params.signal?.aborted && !isDocumentRequest(params.systemPrompt) && isCodeRequest(userQuery)) {
+          const block = codeCheck.testableBlock(soFar);
+          if (block) {
+            this.sendVetroEvent(res, "status", "Testing the code…");
+            // Auto's first model writes the test and any fix. GPT-OSS is told
+            // to think briefly ("Reasoning: low"): the same test in about half
+            // the time. Thinking counts against max_tokens on AI Router.
+            const model = autoModels[0];
+            const brief = /gpt-oss/i.test(model) ? [{ role: "system", content: "Reasoning: low" }] : [];
+            const ask = (prompt) => airouterAdapter.complete([...brief, { role: "user", content: prompt }], { temperature: 0.2, maxTokens: 16000, timeoutMs: CODE_CHECK_STEP_MS, model });
+            const checkStarted = Date.now();
+            try {
+              const result = await codeCheck.checkCode({ question: userQuery, block, ask, signal: params.signal });
+              if (result.status === "fixed") {
+                const fixed = codeCheck.withFixedCode(soFar, block, result.code);
+                if (fixed) {
+                  this.sendVetroEvent(res, "content_replace", { find: block.code, replace: result.code });
+                  finalText = fixed;
+                } else result.status = "unverified";
+              }
+              logger.info("AIOrchestrator.codeCheck", { reqId, status: result.status, lang: result.lang, checks: result.checks || 0, ms: Date.now() - checkStarted });
+              if (result.status === "passed" || result.status === "fixed") {
+                this.sendVetroEvent(res, "code_check", { status: result.status, lang: result.lang, checks: result.checks, bug: result.bug || "" });
+              }
+            } catch (err) {
+              // Couldn't test it (the model or the sandbox didn't answer): the
+              // answer stands as written.
+              logger.warn("AIOrchestrator.codeCheckFailed", { reqId, error: err.message });
+            }
+          }
+        }
+
         // Append a real-image gallery if this query warranted one — fetched in parallel
         // above, so it's typically already resolved by the time the text stream finishes.
         const images = await imagesPromise;
@@ -1714,7 +1756,7 @@ How to use them:
         if (res.locals) res.locals.answeredBy = answeredBy;
         this.sendVetroEvent(res, "model", answeredBy);
         if (cacheEligible && !resumeText && images.length === 0 && !params.signal?.aborted) {
-          responseCache.store(userQuery, cacheBucket, soFar, answeredBy);
+          responseCache.store(userQuery, cacheBucket, finalText, answeredBy);
         }
       } catch (err) {
         logger.error(`AIOrchestrator.error [${currentProviderName}]`, { reqId, error: err.message });

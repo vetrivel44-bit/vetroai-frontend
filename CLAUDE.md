@@ -49,6 +49,18 @@ moment that block closes (`stopAtCode` in `pipeStream`), the code runs
 failed program gets one fixed try, and the answer is written from the output
 (`CODE_ANSWER_PROMPT`). Tested in `backend/test/mathFast.test.js`.
 
+## Code in an answer is tested (owner's request)
+
+On Auto, a coding answer's main program (plain JavaScript or Python that
+defines a function or class and needs no input, files, network, page or
+outside library: `testableBlock` in `backend/src/services/codeCheck.js`) is
+tested after the answer is on screen: Auto's first model writes a test
+("Reasoning: low" for GPT-OSS), the sandbox runs it, and a failing program
+gets one fix that must pass the same test before it replaces the code
+(`content_replace` event). The app shows "Code tested · …" under the reply
+(`code_check`). A test that can't be trusted changes nothing. Tested in
+`backend/test/codeCheck.test.js`.
+
 ## Replies are shown the way Claude shows them (owner's standing request)
 
 - **When to use what** is decided by `CHOOSING_THE_FORMAT` in
