@@ -4974,7 +4974,7 @@ button:active{transform:scale(0.97)}
   font-size: 0.83rem; font-weight: 600; color: var(--ink);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%;
 }
-.artifact-gallery-card-meta { font-size: 0.7rem; color: var(--ink-4); text-transform: capitalize; }
+.artifact-gallery-card-meta { font-size: 0.7rem; color: var(--ink-4); }
 
 /* ── Design canvas ─────────────────────────────────────────────────────── */
 .design-canvas-overlay {

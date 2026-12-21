@@ -144,6 +144,7 @@ import { authHeaders, checkUsage, recordUsage, UsageLimitError } from "./lib/usa
 import UsagePanel from "./components/UsagePanel";
 import UsageLimitNotice from "./components/UsageLimitNotice";
 import { activeBlock, blockFromSummary } from "./lib/usageGate";
+import { artifactDate, artifactLanguage, artifactName, artifactNames, codeLangLabel, nameFromCode, newArtifactTitle } from "./lib/artifactNames";
 import UserAvatar from "./components/UserAvatar";
 import { useDictation } from "./hooks/useDictation";
 import { SPEECH_LANGUAGES, appendDictated, dictationHints, formatElapsed, joinRecognitionResults, micErrorMessage, recognitionLocale, rememberLanguage, rememberedLanguages, saveSpeechLanguage, savedSpeechLanguage, serverDictationAvailable, transcribeRecording } from "./lib/dictation";
@@ -1215,26 +1216,6 @@ function WritingBlockCard({ content }) {
 }
 
 // ─── CODE BLOCK ───────────────────────────────────────────────────────────────
-// Display names for fence tags, so a card reads "JavaScript", not "javascript".
-const CODE_LANG_LABELS = {
-  js: "JavaScript", javascript: "JavaScript", jsx: "JSX", ts: "TypeScript", typescript: "TypeScript", tsx: "TSX",
-  py: "Python", python: "Python", java: "Java", c: "C", cpp: "C++", "c++": "C++", cs: "C#", csharp: "C#",
-  go: "Go", rust: "Rust", rb: "Ruby", ruby: "Ruby", php: "PHP", swift: "Swift", kotlin: "Kotlin", dart: "Dart",
-  html: "HTML", css: "CSS", scss: "SCSS", json: "JSON", yaml: "YAML", yml: "YAML", xml: "XML", svg: "SVG",
-  sql: "SQL", bash: "Bash", sh: "Shell", shell: "Shell", zsh: "Shell", powershell: "PowerShell",
-  markdown: "Markdown", md: "Markdown", text: "Plain text", txt: "Plain text", dockerfile: "Dockerfile",
-};
-const codeLangLabel = (lang) => {
-  const key = String(lang || "text").toLowerCase();
-  return CODE_LANG_LABELS[key] || key.charAt(0).toUpperCase() + key.slice(1);
-};
-// Older artifacts were saved as "javascript snippet"; show them as "JavaScript snippet".
-const artifactDisplayTitle = (title, lang) => {
-  const m = /^(\S+) snippet$/i.exec(title || "");
-  if (m) return `${codeLangLabel(m[1])} snippet`;
-  return title || `${codeLangLabel(lang)} snippet`;
-};
-
 function CodeBlock({ match, codeString, copyLabel, onSaveArtifact, autoOpen = false }) {
   const [cp, setCp] = useState(false);
   const autoOpenedRef = useRef(false);
@@ -1336,6 +1317,7 @@ function ArtifactCard({ codeString, lang, onOpen, autoOpen = false }) {
     onOpen();
   }, [autoOpen, writing, onOpen]);
   const lines = codeString.split("\n").length;
+  const name = writing ? artifactTitleFor(lang) : nameFromCode(codeString, lang);
   const copy = (e) => {
     e.stopPropagation();
     navigator.clipboard?.writeText(codeString);
@@ -1347,16 +1329,16 @@ function ArtifactCard({ codeString, lang, onOpen, autoOpen = false }) {
     const ext = { javascript: "js", typescript: "ts", python: "py", "c++": "cpp", cpp: "cpp", text: "txt", markdown: "md", bash: "sh", shell: "sh" }[String(lang).toLowerCase()] || lang || "txt";
     const a = document.createElement("a");
     a.href = URL.createObjectURL(new Blob([codeString], { type: "text/plain" }));
-    a.download = `${artifactTitleFor(lang).toLowerCase().replace(/\s+/g, "-")}.${ext}`;
+    a.download = `${name.toLowerCase().replace(/[^\w.-]+/g, "-").replace(/^-+|-+$/g, "") || "artifact"}.${ext}`;
     a.click();
   };
   return (
     <div className={`vai-artifact-card${writing ? " is-writing" : ""}`} role="button" tabIndex={0}
       onClick={onOpen} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onOpen(); } }}
-      aria-label={`Open ${artifactTitleFor(lang)} in the side panel`}>
+      aria-label={`Open ${name} in the side panel`}>
       <span className="vai-artifact-icon" aria-hidden="true">{lang === "html" || lang === "svg" ? <LayoutGrid size={18} /> : <FileText size={18} />}</span>
       <span className="vai-artifact-text">
-        <span className="vai-artifact-title">{artifactTitleFor(lang)}</span>
+        <span className="vai-artifact-title">{name}</span>
         <span className="vai-artifact-meta">{writing ? `Writing… ${lines} lines` : `${codeLangLabel(lang)} · ${lines} lines · Click to open`}</span>
       </span>
       {!writing && (
@@ -1413,7 +1395,7 @@ const RichMarkdown = React.memo(function RichMarkdown({ content, autoOpen, onSav
             codeString={codeString}
             lang={langMatch[1]}
             autoOpen={opensItself}
-            onOpen={() => onSaveArtifact(codeString, langMatch[1], artifactTitleFor(langMatch[1]))}
+            onOpen={() => onSaveArtifact(codeString, langMatch[1])}
           />
         );
       }
@@ -1422,7 +1404,7 @@ const RichMarkdown = React.memo(function RichMarkdown({ content, autoOpen, onSav
           match={langMatch}
           codeString={codeString}
           autoOpen={opensItself}
-          onSaveArtifact={isArtifactWorthy ? () => onSaveArtifact(codeString, langMatch[1], `${codeLangLabel(langMatch[1])} snippet`) : null}
+          onSaveArtifact={isArtifactWorthy ? () => onSaveArtifact(codeString, langMatch[1]) : null}
         />
       );
     },
@@ -2671,7 +2653,8 @@ function ArtifactsPanel({ artifact, artifacts = [], onSelect, onUpdate, onDelete
     setIsEditing(false);
   };
   const lineCount = draft ? draft.split("\n").length : 0;
-  const displayTitle = artifactDisplayTitle(title, language);
+  const names = useMemo(() => artifactNames(artifacts.some(a => a.id === artifact.id) ? artifacts : [...artifacts, artifact]), [artifacts, artifact]);
+  const displayTitle = names.get(artifact.id) || artifactName(artifact);
   return (
     <aside className="artifacts-panel" aria-label="Artifact workspace">
       <div className="artifacts-header">
@@ -2683,7 +2666,7 @@ function ArtifactsPanel({ artifact, artifacts = [], onSelect, onUpdate, onDelete
           {artifacts.length > 1 && (
             <label className="artifact-switcher-wrap" title="Switch artifact">
               <select className="artifact-switcher" value={artifact.id} onChange={e => onSelect?.(artifacts.find(a => a.id === e.target.value))} aria-label="Switch artifact">
-                {artifacts.slice().reverse().map(a => <option key={a.id} value={a.id}>{artifactDisplayTitle(a.title, a.language)}</option>)}
+                {artifacts.slice().reverse().map(a => <option key={a.id} value={a.id}>{names.get(a.id)}</option>)}
               </select>
               <ChevronDown size={14} className="artifact-switcher-chevron" aria-hidden="true" />
             </label>
@@ -2699,7 +2682,7 @@ function ArtifactsPanel({ artifact, artifacts = [], onSelect, onUpdate, onDelete
           </div>
         ) : (
           <div className="artifact-meta">
-            <span className="artifact-lang-chip">{codeLangLabel(language)}</span>
+            <span className="artifact-lang-chip">{codeLangLabel(artifactLanguage(language, code))}</span>
             <span>{lineCount} {lineCount === 1 ? "line" : "lines"}</span>
           </div>
         )}
@@ -2740,6 +2723,7 @@ function ArtifactsPanel({ artifact, artifacts = [], onSelect, onUpdate, onDelete
 
 // ─── ARTIFACTS GALLERY ──────────────────────────────────────────────────────────
 function ArtifactsGallery({ artifacts, onOpen, onClose }) {
+  const names = useMemo(() => artifactNames(artifacts), [artifacts]);
   return (
     <div className="overlay" onClick={e => e.target === e.currentTarget && onClose()}>
       <div className="modal artifacts-gallery-modal" style={{ width: 680, maxWidth: "92%", maxHeight: "85vh" }}>
@@ -2757,8 +2741,8 @@ function ArtifactsGallery({ artifacts, onOpen, onClose }) {
               {artifacts.slice().reverse().map(a => (
                 <button key={a.id} className="artifact-gallery-card" onClick={() => onOpen(a)}>
                   <div className="artifact-gallery-card-icon"><FileText size={16} /></div>
-                  <span className="artifact-gallery-card-title">{a.title}</span>
-                  <span className="artifact-gallery-card-meta">{a.language} · {new Date(a.createdAt).toLocaleDateString()}</span>
+                  <span className="artifact-gallery-card-title">{names.get(a.id)}</span>
+                  <span className="artifact-gallery-card-meta">{codeLangLabel(artifactLanguage(a.language, a.code))} · {artifactDate(a.createdAt)}</span>
                 </button>
               ))}
             </div>
@@ -6179,14 +6163,22 @@ export default function App() {
   // artifact was saved would re-render every message in the feed.
   const artifactsRef = useRef(artifacts);
   useEffect(() => { artifactsRef.current = artifacts; }, [artifacts]);
+  // Search finds artifacts by the name they're shown under.
+  const namedArtifacts = useMemo(() => {
+    const names = artifactNames(artifacts);
+    return artifacts.map(a => ({ ...a, title: names.get(a.id) }));
+  }, [artifacts]);
 
-  const saveArtifact = useCallback((code, language, title) => {
-    const existing = artifactsRef.current.find(a => a.code === code && a.language === (language || "text"));
+  const saveArtifact = useCallback((code, rawLanguage, title) => {
+    const language = artifactLanguage(rawLanguage, code);
+    const existing = artifactsRef.current.find(a => a.code === code && artifactLanguage(a.language, a.code) === language);
     if (existing) {
       setActiveArtifact(existing);
       return existing;
     }
-    const artifact = { id: `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`, code, language: language || "text", title: title || "Untitled artifact", createdAt: Date.now() };
+    // Named from what's inside (a page's title, the top comment, the main
+    // function), never twice the same name.
+    const artifact = { id: `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`, code, language, title: newArtifactTitle(code, language, title, artifactsRef.current), createdAt: Date.now() };
     setArtifacts(prev => {
       const list = [...prev, artifact].slice(-50);
       try { persistList(userKey, "artifacts", list); } catch (err) { swallowError(err); }
@@ -10103,7 +10095,7 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
           <GlobalSearch
             sessions={sessions}
             spaces={spaces}
-            artifacts={artifacts}
+            artifacts={namedArtifacts}
             onOpenChat={(id) => { loadSession(id); setActiveNav("chats"); setSidebarMobileOpen(false); }}
             onOpenSpace={(id) => { handleSwitchSpace(id); setSidebarMobileOpen(false); }}
             onOpenArtifact={(artifact) => setActiveArtifact(artifact)}
