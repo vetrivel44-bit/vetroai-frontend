@@ -211,6 +211,17 @@ const readSSEStream = async (reader, onChunk, onStatus, onError, isActive, reqId
         // Tokenizer placeholders from a degraded model are never for the reader.
         accumulated += String(data).replace(/<unk>|<\|[a-z_]{1,24}\|>/gi, "");
         onChunk(accumulated);
+      } else if (type === "content_replace" && data?.find && typeof data.replace === "string") {
+        // The server tested the code in the answer and fixed it: the program
+        // on screen is swapped for the fixed one, the rest stays as it is.
+        const at = accumulated.indexOf(data.find);
+        if (at >= 0) {
+          accumulated = accumulated.slice(0, at) + data.replace + accumulated.slice(at + data.find.length);
+          onChunk(accumulated);
+        }
+      } else if (type === "code_check" && data?.status) {
+        // How the code in the answer was tested, shown under the reply.
+        onMeta?.("code_check", data);
       } else if (type === "clear") {
         accumulated = "";
         reasoning = "";
@@ -8604,6 +8615,7 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
                 if (metaType === "realtime_notice") last.realtimeNotice = metaData;
                 if (metaType === "council") last.council = metaData;
                 if (metaType === "plugin_live") last.pluginLive = metaData;
+                if (metaType === "code_check") last.codeCheck = metaData;
                 if (metaType === "research") last.research = metaData;
                 if (metaType === "research_reset") last.research = null;
                 u[u.length - 1] = last;
@@ -10950,6 +10962,16 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
                                    {p.kind === "page" ? <>Read: {p.source.replace(/^https?:\/\//, "").slice(0, 60)}</> : <>Live data · {p.source}{p.fetchedAt ? ` · fetched ${p.fetchedAt}` : ""}</>}
                                  </span>
                                ))}
+                             </div>
+                           )}
+                           {m.content && (m.codeCheck?.status === "passed" || m.codeCheck?.status === "fixed") && (
+                             <div className="vai-live-source vai-code-check" aria-label="How the code was tested">
+                               <span title={m.codeCheck.bug ? `Fixed: ${m.codeCheck.bug}` : undefined}>
+                                 <CheckIcon />
+                                 {m.codeCheck.status === "fixed"
+                                   ? <>Code tested · a bug was found and fixed{m.codeCheck.bug ? `: ${m.codeCheck.bug.replace(/\.$/, "")}` : ""}</>
+                                   : <>Code tested · {m.codeCheck.checks} {m.codeCheck.checks === 1 ? "check" : "checks"} passed</>}
+                               </span>
                              </div>
                            )}
                            {m.content && !isLoading && messages[i - 1]?.role === "user" && filesAskedBy(messages[i - 1]).length > 0 && (
