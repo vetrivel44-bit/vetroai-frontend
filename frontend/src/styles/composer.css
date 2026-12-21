@@ -440,3 +440,13 @@
   .vc-shared-banner-actions { width: 100%; }
   .vc-shared-btn { flex: 1; }
 }
+
+/* A used-up usage limit, shown over the message box before anything is sent
+   (App.jsx usageNotice). The card itself is UsageLimitNotice. */
+.vc-usage-notice { position: relative; margin-bottom: 8px; }
+.vc-usage-notice .usage-limit-card { margin: 0; }
+.vc-usage-notice-x {
+  position: absolute; top: 8px; right: 8px; width: 28px; height: 28px; border-radius: 999px;
+  display: grid; place-items: center; border: 0; background: transparent; color: inherit; opacity: .7; cursor: pointer;
+}
+.vc-usage-notice-x:hover { opacity: 1; background: rgba(127,127,127,.15); }
