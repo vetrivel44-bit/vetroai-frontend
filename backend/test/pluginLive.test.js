@@ -243,3 +243,9 @@ test("a plain price, rate or weather question gets the figure from its own sourc
     assert.deepEqual(autoLiveKinds(q), [], q);
   }
 });
+
+test("\"US dollars\" isn't read as a stock symbol", () => {
+  const { marketsFor } = require("../src/services/pluginLiveService");
+  assert.deepEqual(marketsFor("What is the price of Bitcoin right now in US dollars?"), { coins: ["bitcoin"], stocks: [] });
+  assert.deepEqual(marketsFor("TSLA and AAPL price").stocks, ["TSLA", "AAPL"]);
+});

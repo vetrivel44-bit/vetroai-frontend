@@ -265,7 +265,9 @@ const STOCKS = {
   infosys: "INFY", wipro: "WIT", hdfc: "HDB", icici: "IBN", tata: "TTM",
 };
 const TICKER_RE = /\$?\b([A-Z]{2,5}(?:\.[A-Z]{2,4})?)\b/g;
-const NOT_TICKERS = new Set(["USD", "INR", "EUR", "GBP", "BTC", "ETH", "CEO", "IPO", "ETF", "NSE", "BSE", "API", "AI", "THE", "AND", "WHAT", "IS", "OF"]);
+// Capitalised words that aren't stock symbols ("US dollars", "UTC", "CM").
+const NOT_TICKERS = new Set(["USD", "INR", "EUR", "GBP", "JPY", "AUD", "CAD", "BTC", "ETH", "CEO", "IPO", "ETF", "NSE", "BSE", "API", "AI", "THE", "AND", "WHAT", "IS", "OF",
+  "US", "USA", "UK", "EU", "UAE", "UN", "IN", "TO", "AT", "ON", "OR", "MY", "ME", "IT", "BE", "DO", "IST", "UTC", "GMT", "AM", "PM", "CM", "MP", "MLA", "NOW", "PRICE", "RATE", "TODAY", "HOW", "MUCH"]);
 
 /** Coins and stock symbols a message asks about. */
 function marketsFor(query) {
