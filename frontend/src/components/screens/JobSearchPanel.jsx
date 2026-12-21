@@ -5,7 +5,7 @@ import { searchJobs, readResumeProfile, explainJobFit } from "../../lib/jobsApi"
 import { extractFileText } from "../../lib/fileText";
 import { cachedCompanyLogo, lookupCompanyLogo } from "../../utils/companyLogos";
 import NearbyMapCard from "../chat/NearbyMapCard";
-import { normalizeJob, closedReason, deadlineLabel, isInternshipQuery, searchParams, POSTED_OPTIONS, MAX_OPEN_DAYS, payPeriodSuffix, matchesWorkType } from "../../utils/jobListings";
+import { normalizeJob, closedReason, deadlineLabel, isInternshipQuery, searchParams, POSTED_OPTIONS, MAX_OPEN_DAYS, payPeriodSuffix, matchesWorkType, homeCountry, countryName, namesAPlace } from "../../utils/jobListings";
 
 // ─── CATEGORY DEFINITIONS ─────────────────────────────────────────────────────
 // Each category has: company pool, salary range, city pool, color, skill pool, description template
@@ -1029,10 +1029,12 @@ export default function JobSearchPanel({ onClose }) {
     // Internships need the word in the query too: a typed role alone mostly
     // brings back full-time jobs, which are then all filtered out.
     const roleText = wantInternships && !isInternshipQuery(role) ? `${role} internship`.trim() : role;
-    const apiQuery = useNear && nr.place ? `${roleText || "jobs"} in ${nr.place}` : (roleText || "jobs");
-    // JSearch looks in the US unless told the country, so near-me searches
-    // pass the country the user is in.
-    const radiusParam = useNear ? `&radius=${nr.radius}${nr.country ? `&country=${nr.country}` : ""}` : "";
+    // JSearch looks in the US unless told the country, so a search that
+    // names no place looks in the user's own country ("Anywhere in India"),
+    // and near-me searches pass the country the user is in.
+    const home = !useNear && !namesAPlace(roleText) ? homeCountry() : "";
+    const apiQuery = useNear && nr.place ? `${roleText || "jobs"} in ${nr.place}` : home ? `${roleText || "jobs"} in ${countryName(home)}` : (roleText || "jobs");
+    const radiusParam = useNear ? `&radius=${nr.radius}${nr.country ? `&country=${nr.country}` : ""}` : home ? `&country=${home}` : "";
     const fetchJobs = async (extra) => {
       // Through the backend, which holds the JSearch key (lib/jobsApi.js).
       const json = await searchJobs(`query=${encodeURIComponent(apiQuery)}&page=1&num_pages=1${radiusParam}${extra}`);
@@ -1376,7 +1378,7 @@ export default function JobSearchPanel({ onClose }) {
                   </div>
                   <div className="jsp-locrow">
                     <MapPin size={18} strokeWidth={2} />
-                    <span>{near.status === "locating" ? "Finding your location…" : nearReady ? `${nearPlace(near) || "Your location"} · within ${near.radius} km` : "Anywhere · add a city to your search"}</span>
+                    <span>{near.status === "locating" ? "Finding your location…" : nearReady ? `${nearPlace(near) || "Your location"} · within ${near.radius} km` : `Anywhere${homeCountry() ? ` in ${countryName(homeCountry())}` : ""} · add a city to your search`}</span>
                     <button type="button" className="jsp-link" onClick={() => setShowLoc(true)} aria-label="Change location">Change</button>
                   </div>
                   <button type="submit" className="jsp-primary" disabled={near.status === "locating"}>
