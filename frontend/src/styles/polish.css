@@ -242,16 +242,10 @@ div:has(> .chat-user-bubble) { max-width: min(85%, 620px); }
   .chat-header .vetro-mode-chat-pill svg { width: 18px; height: 18px; }
 }
 
-/* Products are split by device: Code and Design are desktop tools, while
-   Flashcards, Camera translate and Doodle to picture are the phone and tablet
-   ones. The 1024px breakpoint matches COMPUTER_MIN_WIDTH in App.jsx. Only the
-   rows are hidden, so the rest of the Products list is unchanged. */
-@media (max-width: 1023.98px) {
-  .claude-sb-item.sb-product-desktop { display: none !important; }
-}
-@media (min-width: 1024px) {
-  .claude-sb-item.sb-product-mobile { display: none !important; }
-}
+/* Products are the same on every device: Code, Design, Flashcards, Camera
+   translate and Doodle to picture all work on a phone and on a computer (a
+   webcam for Camera translate, a mouse for Doodle). They used to be split by
+   screen size, so the two apps offered different things. */
 
 /* The switch sits in the middle of the chat's top bar. */
 .chat-header { position: relative; }
@@ -290,7 +284,6 @@ div:has(> .chat-user-bubble) { max-width: min(85%, 620px); }
   .chat-header .ch-center { position: static; transform: none; flex: none; }
   .chat-header .ch-right { gap: 4px !important; flex: none; margin-left: auto; }
   .chat-header .ch-right .claude-sb-icon-btn { width: 36px !important; min-width: 36px !important; height: 36px !important; }
-  .chat-header .ch-incognito { display: none !important; }
   .chat-header .share-btn span { display: none; }
   .vetro-mode-switch { height: 40px; }
   .vetro-mode-switch.vetro-mode-switch button { height: 34px; padding: 0 12px; font-size: 14px; gap: 6px; }

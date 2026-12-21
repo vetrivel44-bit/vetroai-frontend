@@ -143,6 +143,7 @@ import { documentText, isTextDocument, historyForServer, withEarlierDocuments, w
 import { authHeaders, checkUsage, recordUsage, UsageLimitError } from "./lib/usageClient";
 import UsagePanel from "./components/UsagePanel";
 import UsageLimitNotice from "./components/UsageLimitNotice";
+import { activeBlock, blockFromSummary } from "./lib/usageGate";
 import UserAvatar from "./components/UserAvatar";
 import { useDictation } from "./hooks/useDictation";
 import { SPEECH_LANGUAGES, appendDictated, dictationHints, formatElapsed, joinRecognitionResults, micErrorMessage, recognitionLocale, rememberLanguage, rememberedLanguages, saveSpeechLanguage, savedSpeechLanguage, serverDictationAvailable, transcribeRecording } from "./lib/dictation";
@@ -2484,8 +2485,8 @@ function CodePlayground({ onClose }) {
           </div>
         </div>
         <div className="pg-topbar-right">
-          <button className="pg-icon-btn" title="Decrease font" onClick={() => setFontSize(f => Math.max(10, f - 1))}>A-</button>
-          <button className="pg-icon-btn" title="Increase font" onClick={() => setFontSize(f => Math.min(22, f + 1))}>A+</button>
+          <button className="pg-icon-btn pg-font-btn" title="Decrease font" onClick={() => setFontSize(f => Math.max(10, f - 1))}>A-</button>
+          <button className="pg-icon-btn pg-font-btn" title="Increase font" onClick={() => setFontSize(f => Math.min(22, f + 1))}>A+</button>
           <button className="pg-icon-btn" title="Toggle theme" onClick={() => setTheme(t => t === "dark" ? "light" : "dark")}>{isDark ? "☀️" : "🌙"}</button>
           <button className="pg-icon-btn" title="Reset code" onClick={resetCode}>↺</button>
           <button className="pg-icon-btn" title="Copy code" onClick={copyCode}>⎘</button>
@@ -5498,6 +5499,37 @@ export default function App() {
   // Which Settings tab opens: "View usage" on a limit notice opens "usage".
   const [profileTab, setProfileTab]         = useState("profile");
   const openUsageSettings = () => { setProfileTab("usage"); setShowProfile(true); };
+  // A used-up usage limit stops a message before it is sent (lib/usageGate.js):
+  // known from the usage summary, refreshed after every reply, and from any
+  // refusal. usageNotice is the card shown over the message box instead.
+  const [usageBlock, setUsageBlock] = useState(null);
+  const [usageNotice, setUsageNotice] = useState(null);
+  const refreshUsageBlock = useCallback(async () => {
+    try {
+      const res = await fetch(`${API}/usage`, { headers: authHeaders() });
+      if (!res.ok) return;
+      const data = (await res.json().catch(() => null))?.data;
+      if (data) setUsageBlock((previous) => blockFromSummary(data) || (activeBlock(previous, previous?.model) ? previous : null));
+    } catch { /* a usage check must never get in the way of chat */ }
+  }, []);
+  useEffect(() => { if (user) refreshUsageBlock(); }, [user, refreshUsageBlock]);
+  const wasLoadingRef = useRef(false);
+  useEffect(() => {
+    if (wasLoadingRef.current && !isLoading && user) refreshUsageBlock();
+    wasLoadingRef.current = isLoading;
+  }, [isLoading, user, refreshUsageBlock]);
+  // A refusal from the server is the surest sign.
+  useEffect(() => {
+    const limit = messages[messages.length - 1]?.usageLimit;
+    if (limit && activeBlock(limit, limit.model)) setUsageBlock((previous) => (previous?.resetsAt === limit.resetsAt && previous?.window === limit.window ? previous : { ...limit }));
+  }, [messages]);
+  // The card goes once the limit resets or another model is picked that isn't stopped.
+  useEffect(() => {
+    if (!usageNotice) return undefined;
+    if (!activeBlock(usageNotice, selectedProvider)) { setUsageNotice(null); return undefined; }
+    const t = setTimeout(() => setUsageNotice(null), Math.max(1000, Number(usageNotice.resetsAt) - Date.now() + 500));
+    return () => clearTimeout(t);
+  }, [usageNotice, selectedProvider]);
   const [showSysPrompt, setShowSysPrompt]   = useState(false);
   const [showShare, setShowShare]           = useState(false);
   const [showNews, setShowNews]             = useState(false);
@@ -8901,6 +8933,14 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
     const slash = prefill ? null : expandSlashCommand(typed, pluginState);
     const text = slash ? slash.text : typed;
     if (!text && !selFiles.length) return;
+    // A usage limit that's used up: say so now and keep the message in the
+    // box, instead of sending it to be refused after "Thinking… Done".
+    const stopped = activeBlock(usageBlock, selectedProvider);
+    if (stopped) {
+      setUsageNotice({ ...stopped, model: stopped.model || selectedProvider });
+      return;
+    }
+    if (usageNotice) setUsageNotice(null);
     // The plugins this message uses by name: the chips in the box, and the
     // command's plugin. Kept on the user message, so a retry uses them too.
     const draftPlugins = [...new Set([...(prefill ? [] : composerPlugins), ...(slash ? [slash.pluginId] : [])])];
@@ -9314,6 +9354,12 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
   const renderInputBox = () => {
     return (
       <>
+        {usageNotice && (
+          <div className="vc-usage-notice">
+            <UsageLimitNotice limit={usageNotice} onOpenUsage={openUsageSettings} />
+            <button type="button" className="vc-usage-notice-x" onClick={() => setUsageNotice(null)} aria-label="Dismiss"><X size={14} /></button>
+          </div>
+        )}
         {renderChoicePanel()}
         {quizSetupOpen && selFiles.length > 0 && !isLoading && (
           <QuizSetupPanel initialType={askedType(input) || "both"} onMake={(settings) => sendMessage(null, undefined, settings)} onClose={() => { quizSetupSkipRef.current = true; setQuizSetupOpen(false); }} />
@@ -10668,7 +10714,7 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
                                )}
                              </div>
                            )}
-                           {((m.content && !m.research) || m.reasoning || m.isThinking || m.searchQuery || m.sources?.length > 0 || m.council?.members?.length > 0 || (isLoading && i === messages.length - 1 && !m.research)) && (
+                           {!m.usageLimit && ((m.content && !m.research) || m.reasoning || m.isThinking || m.searchQuery || m.sources?.length > 0 || m.council?.members?.length > 0 || (isLoading && i === messages.length - 1 && !m.research)) && (
                              <ResponseProcess
                                council={m.council}
                                writer={m.answeredBy}
