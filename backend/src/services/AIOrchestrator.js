@@ -1078,6 +1078,14 @@ How to use them:
       shouldSearch = decision.search;
       logger.info("AIOrchestrator.searchDecision", { reqId, search: decision.search, by: decision.by, ...(decision.reason ? { reason: decision.reason } : {}) });
     }
+    // A searched price, exchange rate or weather question also gets the figure
+    // from its own source (CoinGecko, Frankfurter, Open-Meteo), fetched while
+    // the web is searched: web pages are often hours or days out of date.
+    const pluginBringsLive = (params.activePlugins || []).some((id) => pluginLive.LIVE_KIND_BY_PLUGIN[id]);
+    const autoLiveKinds = shouldSearch && !pluginBringsLive ? pluginLive.autoLiveKinds(userQuery) : [];
+    const autoLive = autoLiveKinds.length
+      ? Promise.all(autoLiveKinds.map((kind) => pluginLive.fetchLive(kind, userQuery, { timezone: params.clock?.known ? params.clock.timeZone : "" })))
+      : null;
     let webContext = null;
     // A document for download (PDF/Word) is its own figures and text: a gallery
     // of web photos appended to it only landed as stray data in the file.
@@ -1291,6 +1299,21 @@ How to use them:
         connected: r.connected !== false && !r.error, notice: r.notice || null, error: r.error ? "unavailable" : null,
       })));
       logger.info("AIOrchestrator.pluginLive", { reqId, results: live.results.map((r) => `${r.kind}:${r.error ? "error" : r.connected === false ? "not-connected" : "ok"}`) });
+    }
+    if (autoLive) {
+      // Only figures that arrived: a source that failed leaves the web results to answer.
+      const live = (await autoLive).filter((r) => r && !r.error && r.connected !== false);
+      if (live.length) {
+        // First in the search results, where the model reads for figures: at
+        // the end of the prompt it was passed over for a stale page's number.
+        const figures = `**LIVE FIGURES — fetched from the source just now (the current values; any web result below that shows a different current value is out of date: don't quote it as the current one)**\n${live.map(pluginLive.liveBlock).join("\n\n")}`;
+        if (webContext) webContext = `${figures}\n\n---\n\n${webContext}`;
+        else promptExtras += `\n\n# ${figures}`;
+        this.sendVetroEvent(res, "plugin_live", live.map((r) => ({
+          kind: r.kind, plugin: pluginLive.PLUGIN_NAME[r.kind] || r.kind, source: r.source || null, fetchedAt: r.fetchedAt || null, connected: true, notice: null, error: null,
+        })));
+      }
+      logger.info("AIOrchestrator.autoLive", { reqId, kinds: autoLiveKinds, used: live.map((r) => r.kind) });
     }
     if (FLASHCARDS_REQUEST.test(userQuery || "") && !formatGuide.includes("[FLASHCARDS]")) promptExtras += FLASHCARDS_PROMPT;
     const finalSysPrompt = await this.buildSystemPrompt(mode, { userQuery, followUp: isFollowUp, webContext, memories, customInstructions: params.systemPrompt, clock: params.clock, researched }) + promptExtras;

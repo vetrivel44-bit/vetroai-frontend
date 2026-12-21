@@ -7,6 +7,7 @@ const logger = require("../utils/logger");
 const { config } = require("../config/env");
 const { describeClock } = require("../services/clockService");
 const { webSearchProfile } = require("../services/searchEffort");
+const { relevantPassages } = require("../services/searchPassages");
 const {
   detectFreshness, sortByRecency, GOOGLE_NEWS_WHEN, DDG_TIME, BING_FRESHNESS,
 } = require("../services/searchFreshness");
@@ -64,7 +65,10 @@ async function searchTavily(query, profile = webSearchProfile("balanced")) {
       searchDepth: profile.depth,
       maxResults: profile.maxResults,
       includeAnswer: profile.depth === "advanced" ? "advanced" : true,
-      includeRawContent: false,
+      // Each page's text, so the passages that answer the question can be
+      // picked out (searchPassages.js). Tavily charges by search depth, not
+      // for this.
+      includeRawContent: "text",
     }, profile.timeoutMs - 1000);
   } catch (err) {
     logger.warn("Tavily search failed", { error: err.message });
@@ -210,6 +214,7 @@ function datedLabel(r) {
 async function searchWeb(query, { clock, effort } = {}) {
   if (!query) throw new Error("Query is required");
   const profile = webSearchProfile(effort);
+  const deadline = Date.now() + profile.timeoutMs;
 
   // The user's date, not the server's (UTC) — see clockService.
   const todayStr = describeClock(clock || {}).date;
@@ -224,9 +229,10 @@ async function searchWeb(query, { clock, effort } = {}) {
   const tavilyRes = await searchTavily(query, profile);
 
   if (tavilyRes) {
-    // Tavily provides a direct AI answer
+    // Tavily's own one-line answer is a machine summary, sometimes wrong or
+    // out of date: it is shown as that, to be checked against the pages.
     if (tavilyRes.answer) {
-      snippets.push(`**Quick Answer**: ${tavilyRes.answer}`);
+      snippets.push(`**Search engine's short summary** (automatic; it can be wrong, so check it against the results below): ${tavilyRes.answer}`);
     }
 
     if (tavilyRes.results?.length) {
@@ -235,15 +241,17 @@ async function searchWeb(query, { clock, effort } = {}) {
       ).join("\n\n");
       snippets.push(`**Web Results for "${query}"**:\n\n${orgText}`);
 
-      // Include raw content from top results if available
-      const fullContent = tavilyRes.results
-        .slice(0, profile.fullPages)
-        .filter(r => r.content && r.content.length > 200)
-        .map((r, i) => `**Full Content [${i + 1}] — "${r.title}"**:\n${r.content.slice(0, profile.pageChars)}`);
-      fullContent.forEach(c => snippets.push(c));
+      // From the top pages, the passages that answer the question (not the
+      // page's first few thousand characters, which are mostly its menu).
+      tavilyRes.results.slice(0, profile.fullPages).forEach((r, i) => {
+        const text = relevantPassages(r.rawContent || r.raw_content || r.content || "", query, profile.pageChars);
+        if (text.length > 40) snippets.push(`**From result [${i + 1}] — "${r.title}"${datedLabel(r)}**:\n${text}`);
+      });
     }
 
-    return { context: snippets.join("\n\n---\n\n"), results: tavilyRes.results || [] };
+    // The page text stays here: only the passages above go on.
+    const results = (tavilyRes.results || []).map(({ rawContent, raw_content, ...r }) => r);
+    return { context: snippets.join("\n\n---\n\n"), results };
   }
 
   // ── Fallback: keyless search (DuckDuckGo → Bing → Google News) ───────────
@@ -262,22 +270,24 @@ async function searchWeb(query, { clock, effort } = {}) {
 
   // The keyless engines give snippets only: at Deep and Max effort the top
   // pages are read too, so the answer rests on more than a line per result.
-  for (const page of await readTopPages(results, profile)) snippets.push(page);
+  for (const page of await readTopPages(results, profile, query, deadline - Date.now() - 500)) snippets.push(page);
 
   return { context: snippets.join("\n\n---\n\n"), results };
 }
 
-async function readTopPages(results, profile) {
-  if (!profile.readPages) return [];
+async function readTopPages(results, profile, query = "", timeLeftMs = 6000) {
+  // Only within the search's own time: a late page is skipped, never waited for.
+  const waitMs = Math.min(6000, timeLeftMs);
+  if (!profile.readPages || waitMs < 1500) return [];
   const { readPage } = require("../services/pageReader");
   const top = results.slice(0, profile.readPages);
   const pages = await Promise.all(top.map((r) => Promise.race([
     readPage(r.url).catch(() => null),
-    new Promise((resolve) => setTimeout(() => resolve(null), 6000)),
+    new Promise((resolve) => setTimeout(() => resolve(null), waitMs)),
   ])));
   return pages
     .map((page, i) => (page?.status === "read" && page.text && page.text.length > 200
-      ? `**Full Content [${i + 1}] — "${top[i].title}"**:\n${page.text.slice(0, profile.pageChars)}`
+      ? `**From result [${i + 1}] — "${top[i].title}"**:\n${relevantPassages(page.text, query, profile.pageChars)}`
       : null))
     .filter(Boolean);
 }

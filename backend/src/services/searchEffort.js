@@ -17,7 +17,7 @@ const PROFILES = {
     research: { maxAngles: 3, maxRounds: 1, maxQueries: 10, followUpQueries: 2, verifyClaims: 1, readPages: 5, maxSources: 12, contextChars: 26000, searchDepth: "basic", resultsPerQuery: 5 },
   },
   balanced: {
-    web: { depth: "basic", maxResults: 8, fullPages: 3, pageChars: 3000, readPages: 0, timeoutMs: 10000 },
+    web: { depth: "basic", maxResults: 8, fullPages: 3, pageChars: 3000, readPages: 2, timeoutMs: 10000 },
     research: { searchDepth: "basic", resultsPerQuery: 6 },
   },
   deep: {

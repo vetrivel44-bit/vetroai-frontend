@@ -16,7 +16,7 @@ const logger = require("../utils/logger");
 const { withGroqModel, quietReasoning } = require("../utils/groqModel");
 const { clockLine } = require("./clockService");
 const { searchQueryFor } = require("./searchGrounding");
-const { needsLiveInfo, TIMELESS_MODES, LIVE_INFO_PATTERNS, normalizeChatSpeak, plainReading, isAboutSelf, isSmallTalk, isFollowUpRequest } = require("./liveInfoIntent");
+const { needsLiveInfo, TIMELESS_MODES, LIVE_INFO_PATTERNS, CHAT_REFERENCE_PATTERNS, normalizeChatSpeak, plainReading, isAboutSelf, isSmallTalk, isFollowUpRequest } = require("./liveInfoIntent");
 const decider = require("./deciderService");
 
 // Waiting longer than this for a yes/no would hold up every reply.
@@ -100,6 +100,25 @@ function isCodeRequest(q) {
   return CODE_TASK_RE.test(s.slice(0, 400)) || LANG_FOLLOW_UP_RE.test(s) || /```/.test(s);
 }
 
+// Asking plainly for what is true now. The small judge model said "no
+// search" to "What is the latest version of Node.js right now?" (it read it
+// as a coding question) and the answer was a year out of date: these never
+// go to the judge.
+const CLEARLY_CURRENT = [
+  /\b(latest|newest|right now|as of (now|today)|at the moment|today'?s?|tonight|yesterday|this (week|month)|breaking|headlines|live (score|updates?|stream))\b/i,
+  /\b(currently|the current|current (version|release|price|rate|status|score|ceo|president|prime minister|chief minister|leader|captain|champion|holder|record|ranking|standings|news|situation|weather|government))\b/i,
+  /\b(just (announced|released|launched)|recently (announced|released|launched))\b/i,
+];
+
+function isClearlyCurrent(q, now = new Date()) {
+  const s = String(q || "");
+  if (CHAT_REFERENCE_PATTERNS.some((p) => p.test(s))) return false;
+  if (CLEARLY_CURRENT.some((p) => p.test(s))) return true;
+  // Naming this year or next: "IPL 2026 winner", "budget 2027".
+  const year = now.getFullYear();
+  return new RegExp(`\\b(${year}|${year + 1})\\b`).test(s);
+}
+
 async function decideSearch({ query, history = [], mode, clock, fast = false } = {}) {
   const q = String(query || "").trim();
   const rules = (reason) => ({ search: needsLiveInfo(q, { mode }), by: "rules", reason });
@@ -121,6 +140,7 @@ async function decideSearch({ query, history = [], mode, clock, fast = false } =
   // which the word list knows well enough.
   if (TIMELESS_MODES.has(String(mode || "").toLowerCase())) return rules("mode");
   if (isCodeRequest(q)) return { search: CODE_NEEDS_WEB_RE.test(q), by: "rules", reason: "code" };
+  if (isClearlyCurrent(normalizeChatSpeak(q))) return { search: true, by: "rules", reason: "current" };
 
   const recent = (Array.isArray(history) ? history : [])
     .filter((m) => (m?.role === "user" || m?.role === "assistant") && turnText(m))
@@ -236,6 +256,7 @@ async function searchQueryForTurn({ query, history = [], clock } = {}) {
 module.exports = {
   decideSearch,
   isCodeRequest,
+  isClearlyCurrent,
   searchQueryForTurn,
   DECIDE_TIMEOUT_MS,
   // Tests stand in for the model, and start from an empty cache.
