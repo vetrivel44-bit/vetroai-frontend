@@ -144,6 +144,7 @@ import { authHeaders, checkUsage, recordUsage, UsageLimitError } from "./lib/usa
 import UsagePanel from "./components/UsagePanel";
 import UsageLimitNotice from "./components/UsageLimitNotice";
 import { activeBlock, blockFromSummary } from "./lib/usageGate";
+import { chatIdFromPath, chatPath, isChatPath } from "./lib/chatUrl";
 import { artifactDate, artifactLanguage, artifactName, artifactNames, codeLangLabel, nameFromCode, newArtifactTitle } from "./lib/artifactNames";
 import UserAvatar from "./components/UserAvatar";
 import { useDictation } from "./hooks/useDictation";
@@ -5167,7 +5168,7 @@ export default function App() {
       hydratedUidRef.current = firebaseUser.uid;
 
       upsertUserProfile(firebaseUser);
-      hydrateFromFirestore(firebaseUser.uid, info.email);
+      hydrateFromFirestore(firebaseUser.uid, info.email).catch(swallowError).finally(() => setChatsSynced(true));
     });
 
     return unsubscribe;
@@ -5273,6 +5274,10 @@ export default function App() {
     return sessions.filter(s => s.title?.toLowerCase().includes(recentsSearch.toLowerCase()));
   }, [sessions, recentsSearch]);
   const [currentSessionId, setCurrentSessionId] = useState(null);
+  // True once this sign-in's chats have come down from the server (or that
+  // failed), so a chat address that matches none of them can be given up on.
+  const [chatsSynced, setChatsSynced] = useState(false);
+  const [localChatsRead, setLocalChatsRead] = useState(false);
   const [histSearch, setHistSearch]         = useState("");
   const [pinnedIds, setPinnedIds]           = useState(() => JSON.parse(localStorage.getItem("vetroai_pins") || "[]"));
   const [isSidebarOpen, setIsSidebarOpen]   = useState(false);
@@ -5355,6 +5360,13 @@ export default function App() {
   const inFlightReplyRef = useRef(null);
   const backgroundRepliesRef = useRef(new Map());
   const currentSessionIdRef = useRef(null);
+  // Chat address (lib/chatUrl.js): the chat named by the address this page
+  // opened at, until it has been found; the chat just started from "/" (its
+  // address replaces "/" rather than adding a Back step); and whether the
+  // chat on screen was changed by Back/Forward (the address already says it).
+  const pendingChatIdRef = useRef(typeof window !== "undefined" ? chatIdFromPath(window.location.pathname) : null);
+  const freshChatIdRef = useRef(null);
+  const chatChangedByUrlRef = useRef(false);
   const transcriptCacheRef = useRef(new Map());
 
   // ── Web search ────────────────────────────────────────────────────────────────
@@ -5908,6 +5920,7 @@ export default function App() {
     localStorage.removeItem("refreshToken");
     setUser(null); setUserInfo(null); setMessages([]); setCurrentSessionId(null);
     setSessions([]); setSpaces([]); setArtifacts([]); setCurrentSpaceId(null);
+    setChatsSynced(false); setLocalChatsRead(false);
     setAuthEmail(""); setAuthPassword(""); setAuthName(""); setAuthError("");
     addToast("Signed out successfully", "info");
   };
@@ -5922,6 +5935,7 @@ export default function App() {
     const cachedSpaces    = readLocalList(userKey, "spaces");
     const cachedArtifacts = readLocalList(userKey, "artifacts");
     if (cachedSessions)  setSessions(cleanSessionTitles(cachedSessions));
+    setLocalChatsRead(true);
     if (cachedSpaces)    setSpaces(cachedSpaces);
     if (cachedArtifacts) setArtifacts(cachedArtifacts);
     try {
@@ -6005,6 +6019,8 @@ export default function App() {
         // leaving the leading timestamp intact for parseInt, which both the
         // recents sort and getDateGroup rely on.
         const id = `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+        freshChatIdRef.current = id;
+        pendingChatIdRef.current = null;
         setCurrentSessionId(id);
         setSessions((prev) => {
           const list = [{ id, title, messages, spaceId: currentSpaceId }, ...prev];
@@ -6091,6 +6107,7 @@ export default function App() {
   }, [userKey]);
 
   const loadSession = id => {
+    pendingChatIdRef.current = null;
     stopSpeak(); // a reply being read aloud stops when another chat opens
     const s = sessions.find(x => x.id === id);
     if (s) {
@@ -6110,6 +6127,7 @@ export default function App() {
   };
 
   const newChat = useCallback((spaceIdOverride) => {
+    pendingChatIdRef.current = null;
     // The reply in the chat being left goes on in the background (or is stopped).
     detachReply();
     currentSessionIdRef.current = null;
@@ -6126,6 +6144,55 @@ export default function App() {
       }
     }
   }, [currentSpaceId, spaces, setStreamingContent, detachReply]);
+
+  // ── Chat address ──────────────────────────────────────────────────────────────
+  // The address follows the chat on screen: /c/<id> for a saved chat, "/"
+  // for a new, incognito or shared one. Opening another chat adds a Back step;
+  // a new chat getting its first message only changes "/" to its address.
+  useEffect(() => {
+    const byUrl = chatChangedByUrlRef.current;
+    chatChangedByUrlRef.current = false;
+    if (pendingChatIdRef.current) return; // the linked chat is still loading
+    const { pathname, search, hash } = window.location;
+    if (!isChatPath(pathname)) return;
+    const id = currentSessionId && !isIncognito && !sharedView ? currentSessionId : null;
+    const path = chatPath(id);
+    if (pathname === path) return;
+    const fresh = id && freshChatIdRef.current === id && pathname === "/";
+    if (byUrl || fresh) window.history.replaceState(window.history.state, "", path + search + hash);
+    else window.history.pushState(null, "", path + search + hash);
+  }, [currentSessionId, isIncognito, sharedView]);
+
+  // Back/Forward (and an address opened at start-up): show the chat it names.
+  const openChatFromUrlRef = useRef(null);
+  openChatFromUrlRef.current = () => {
+    const id = chatIdFromPath(window.location.pathname);
+    if (!isChatPath(window.location.pathname) || id === (currentSessionIdRef.current || null)) return;
+    if (!id) { chatChangedByUrlRef.current = true; newChat(); return; }
+    if (sessions.some((x) => x.id === id)) { chatChangedByUrlRef.current = true; loadSession(id); return; }
+    pendingChatIdRef.current = id; // opened once the chats have loaded
+  };
+  useEffect(() => {
+    const onPop = () => openChatFromUrlRef.current?.();
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, []);
+  useEffect(() => {
+    const id = pendingChatIdRef.current;
+    if (!id || !user) return;
+    if (sessions.some((x) => x.id === id)) {
+      if (currentSessionIdRef.current !== id) loadSession(id);
+      pendingChatIdRef.current = null;
+      return;
+    }
+    // Every chat of this account is here and none is this one: it was
+    // deleted, or belongs to another account.
+    if (localChatsRead && (chatsSynced || !isFirebaseConfigured)) {
+      pendingChatIdRef.current = null;
+      if (chatIdFromPath(window.location.pathname) === id) window.history.replaceState(null, "", "/" + window.location.search);
+      addToast("That chat isn't in this account — it may have been deleted.", "info", 4000);
+    }
+  }, [sessions, user, chatsSynced, localChatsRead]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleSwitchSpace = (spaceId) => {
     setCurrentSpaceId(spaceId);
