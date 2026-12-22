@@ -24,6 +24,12 @@ test("a rise that doesn't add up is found", () => {
   assert.deepEqual(unsupportedFigures("Last change: 7 Oct 2026 – the MPC raised it by 50 bps from 5.25 % to 5.50 %.", RESULTS), ['"from 5.25 % to 5.50 %" is 25 basis points, not 50']);
 });
 
+test("a wrong score is found; years, citations and small numbers aren't questioned", () => {
+  const match = "[1] India beat Sri Lanka (274/6) by six wickets in 2011. Dhoni made 91.";
+  assert.deepEqual(unsupportedFigures("Bowlers held Sri Lanka to 252 runs in 2011, and India, who last won in 1983, chased it [1].", match), ['"252" is not in the results']);
+  assert.deepEqual(unsupportedFigures("Sri Lanka made 274 and lost by 6 wickets in 2011.", match), []);
+});
+
 test("a right answer passes, however its figures are written", () => {
   assert.deepEqual(unsupportedFigures("The rate is 6% [1], raised by **50 basis points** from 5.5 % to 6.0 % on 4 December 2026. A year earlier: 5.25% (cut on Dec 5, 2025). Costs Rs. 1,00,000.", RESULTS), []);
   assert.deepEqual(unsupportedFigures("See [12] and https://x.com/99%25\n```js\nconst a = '88%';\n```", RESULTS), []);

@@ -35,6 +35,11 @@ function datesIn(text) {
 
 const PERCENT = /(\d+(?:,\d{2,3})*(?:\.\d+)?)\s*(?:%|per ?cent\b)/gi;
 const MONEY = /(?:₹|\$|€|£|\brs\.?|\binr|\busd)\s*(\d+(?:,\d{2,3})*(?:\.\d+)?)/gi;
+// Any other number of three digits or more: a score, a count, a distance.
+// "Sri Lanka were held to 252 runs" (it was 274) came with players who
+// weren't in that match; one wrong number has the whole answer checked.
+const BIG_NUMBER = /(?<![\d.,/-])(\d{1,3}(?:,\d{2,3})+|\d{3,})(?:\.\d+)?(?![\d%/-])/g;
+const isYear = (s) => /^(?:1[0-9]|20|21)\d\d$/.test(s);
 const toNumber = (s) => Number(String(s).replace(/,/g, ""));
 
 // "raised by 50 bps from 5.25% to 5.50%"
@@ -50,6 +55,10 @@ function unsupportedFigures(answer, evidence) {
   const notes = [];
   for (const rx of [PERCENT, MONEY]) {
     for (const m of text.matchAll(rx)) if (!numbers.has(toNumber(m[1]))) notes.push(`"${m[0].trim()}" is not in the results`);
+  }
+  const noted = notes.join(" ");
+  for (const m of text.matchAll(BIG_NUMBER)) {
+    if (!isYear(m[1]) && !numbers.has(toNumber(m[0])) && !noted.includes(m[0])) notes.push(`"${m[0]}" is not in the results`);
   }
   const days = datesIn(known);
   for (const d of datesIn(text)) {
@@ -90,7 +99,7 @@ ${answer}
 PROBLEMS FOUND:
 ${notes.map((n) => `- ${n}`).join("\n")}
 
-Check every figure, date and name in the answer against the results. For what is true now, use the result with the newest date: an older page's "current" value is out of date. Correct what is wrong; take out a detail the results don't support, unless it is a settled historical fact you are certain of. Keep everything that is right, the same language and layout, and the [n] citations, each only on what that result says.
+Check every figure, date and name in the answer against the results. For what is true now, use the result with the newest date: an older page's "current" value is out of date. Correct what is wrong; take out a detail the results don't support (a name as much as a number), unless you are certain of it as a settled fact or it is worked out correctly from the results. Keep everything that is right, the same language and layout, and the [n] citations, each only on what that result says.
 Reply with the corrected answer only: no notes about the corrections.`) || "").replace(/<think>[\s\S]*?<\/think>/g, "").trim();
   if (reply.length < answer.length * 0.4) return { notes, text: null };
   const left = unsupportedFigures(reply, known);
