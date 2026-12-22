@@ -40,6 +40,31 @@ it's finished", "continued by the next model, not erased"),
 `backend/test/council.test.js`, `backend/test/airouterAdapter.test.js`.
 Run `cd backend && npm install && node --test`.
 
+## "Blocked by CORS policy" means the server is asleep
+
+The backend allows every origin. When the browser reports a CORS error or
+"Failed to fetch" on every route at once, Render is answering for a sleeping
+or starting instance (HTTP 429/502 without CORS headers). Don't touch the CORS
+settings. The app waits for the server and sends the message again
+(`frontend/src/lib/wakeBackend.js`), and the server pings itself every 10
+minutes (`backend/src/utils/keepAwake.js`).
+
+## Web search: search only when asked something, answer only from what matches
+
+- **Whether to search:** a time word alone isn't enough. The user's own talk
+  and writing requests (`isPersonalOrCreative` / `isOwnTalk` in
+  `liveInfoIntent.js`, same in backend and frontend) always go to the judge.
+- **What to search:** a long or chatty message is rewritten into its question;
+  a rewrite that changes the subject is refused (`staysOnSubject`).
+- **How recent:** questions about the past get no date window (`searchFreshness.js`).
+- **Which results:** pages about something else are left out before the model
+  or the source cards see them, and newness only decides between equally good
+  matches (`searchRelevance.js`).
+- **The answer:** settled facts may be completed from memory; a changing or
+  specific detail the results don't give is never guessed (`GROUNDING_RULE`).
+  Answers from search are written at temperature 0.3.
+Tested in `backend/test/searchRelevance.test.js`.
+
 ## Maths is solved with a program, fast (owner's request)
 
 A maths problem (`isMathsProblem`) gets `MATH_FAST_PROMPT`: think briefly,

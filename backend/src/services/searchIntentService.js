@@ -16,7 +16,8 @@ const logger = require("../utils/logger");
 const { withGroqModel, quietReasoning } = require("../utils/groqModel");
 const { clockLine } = require("./clockService");
 const { searchQueryFor } = require("./searchGrounding");
-const { needsLiveInfo, TIMELESS_MODES, LIVE_INFO_PATTERNS, CHAT_REFERENCE_PATTERNS, normalizeChatSpeak, plainReading, isAboutSelf, isSmallTalk, isFollowUpRequest } = require("./liveInfoIntent");
+const { needsLiveInfo, TIMELESS_MODES, LIVE_INFO_PATTERNS, CHAT_REFERENCE_PATTERNS, normalizeChatSpeak, plainReading, isAboutSelf, isSmallTalk, isFollowUpRequest, isPersonalOrCreative, isOwnTalk } = require("./liveInfoIntent");
+const { queryTerms } = require("./searchPassages");
 const decider = require("./deciderService");
 
 // Waiting longer than this for a yes/no would hold up every reply.
@@ -28,7 +29,7 @@ const INSTRUCTIONS = `You decide whether an AI assistant must search the web bef
 
 Answer SEARCH when a good reply depends on facts that may have changed or that the assistant may not know: news and events; prices, rates, fees and salaries; who currently holds a job, office or title; sports results and schedules; weather; phones, gadgets, apps, AI models and other products or releases; specific companies, people, places, shows or films named in the message; laws, exams, admissions and government schemes; rankings, statistics and "best"/"top" lists; local businesses, addresses and timings.
 
-Answer NO when the reply needs no outside facts: questions to the assistant about itself (its name, who made it, what model it is, what it can do) — it already knows those; greetings, thanks, feelings and small talk ("I am happy", "I'm bored", "good night"); jokes, stories, poems and other writing; translating, summarising or rewriting text; code, maths and logic; explaining well-established concepts (what DBMS is, how photosynthesis works); opinions, advice and plans that don't depend on current facts; questions about this conversation or an attached file.
+Answer NO when the reply needs no outside facts: questions to the assistant about itself (its name, who made it, what model it is, what it can do) — it already knows those; greetings, thanks, feelings and small talk ("I am happy", "I'm bored", "good night"); jokes, stories, poems and other writing; translating, summarising or rewriting text; code, maths and logic; explaining well-established concepts (what DBMS is, how photosynthesis works); opinions, advice and plans that don't depend on current facts; questions about this conversation or an attached file. A time word alone is no reason to search: "I had a bad day today" and "write a poem about tonight's moon" are NO.
 
 People often type in text-speak: "u" is "you", "ur" is "your", "r" is "are" — so "Ur name" asks the assistant its name, and is not about the ancient city of Ur.
 
@@ -130,7 +131,7 @@ async function decideSearch({ query, history = [], mode, clock, fast = false } =
   if (fast) {
     if (!q || isAboutSelf(q) || isSmallTalk(q) || isFollowUpRequest(q)) return { search: false, by: "rules" };
     const plain = normalizeChatSpeak(q);
-    return { search: LIVE_INFO_PATTERNS.some((p) => p.test(plain)), by: "rules", reason: "voice" };
+    return { search: !isOwnTalk(q) && LIVE_INFO_PATTERNS.some((p) => p.test(plain)), by: "rules", reason: "voice" };
   }
   // Asking the assistant about itself ("Ur name", "who r u"), small talk
   // ("how r u", "thank u") and asking for the last answer another way ("in
@@ -140,7 +141,9 @@ async function decideSearch({ query, history = [], mode, clock, fast = false } =
   // which the word list knows well enough.
   if (TIMELESS_MODES.has(String(mode || "").toLowerCase())) return rules("mode");
   if (isCodeRequest(q)) return { search: CODE_NEEDS_WEB_RE.test(q), by: "rules", reason: "code" };
-  if (isClearlyCurrent(normalizeChatSpeak(q))) return { search: true, by: "rules", reason: "current" };
+  // Someone's own talk and requests to write go to the judge, whatever time
+  // words they have.
+  if (!isPersonalOrCreative(q) && isClearlyCurrent(normalizeChatSpeak(q))) return { search: true, by: "rules", reason: "current" };
 
   const recent = (Array.isArray(history) ? history : [])
     .filter((m) => (m?.role === "user" || m?.role === "assistant") && turnText(m))
@@ -192,7 +195,9 @@ async function decideSearch({ query, history = [], mode, clock, fast = false } =
 const REWRITE_TIMEOUT_MS = 2500;
 const REWRITE_INSTRUCTIONS = `Rewrite the user's latest message as ONE self-contained web search query, using the conversation to fill in what it refers to: "it", "this movie", "he", "the price", "total", "reviews" and the like become the actual name being discussed (the film, person, team, product or place).
 
-- If the latest message is already self-contained, or starts a new subject, return it unchanged.
+- If the latest message is already a clear search, or starts a new subject, don't mix in the earlier one.
+- Leave out greetings, filler and the story around the question, but keep every condition that matters (budget, place, date, purpose).
+- Never change or "correct" a name you don't recognise, and never add a name, number or year that nobody mentioned.
 - Keep names, numbers, years and the user's language; fix text-speak ("2day" → "today").
 - Short and specific, like something typed into a search engine. No answer, no explanation, no quotes.
 
@@ -205,17 +210,44 @@ function cleanQuery(reply, fallback) {
   return q.length >= 2 && q.length <= 200 ? q : fallback;
 }
 
+// A first message typed as a chat, not as a search: long, or opening with
+// filler. Searched word for word, "bro can u tell me which phone i should buy…"
+// matched pages on the chat around the question.
+const CHATTY_START = /^(?:hey|hi|hello|bro|dude|sir|please|pls|plz|can (?:you|u)|could (?:you|u)|i (?:want|need|am|have|was)|i'm|im|my|so|actually|do (?:you|u) know)\b/i;
+const wordsIn = (q) => q.split(/\s+/).filter(Boolean).length;
+const readsAsChat = (q) => wordsIn(q) > 12 || (wordsIn(q) > 6 && CHATTY_START.test(q));
+
+/**
+ * Does the rewritten query stay with what was said? A small model sometimes
+ * swaps the subject or adds a number nobody mentioned, and the search is then
+ * about something else. `said` is the message and the turns it was given.
+ */
+function staysOnSubject(rewritten, said, now = new Date()) {
+  const text = said.toLowerCase();
+  const year = now.getFullYear();
+  const numbers = rewritten.match(/\d{2,}/g) || [];
+  if (numbers.some((n) => !text.replace(/(\d),(?=\d)/g, "$1").includes(n) && ![year - 1, year, year + 1].includes(Number(n)) && !/^\d+000$/.test(n))) return false;
+  // Another script can't be compared by its words.
+  if (/[^\p{Script=Latin}\P{L}]/u.test(rewritten + said)) return true;
+  const terms = queryTerms(rewritten);
+  return !terms.length || terms.some((t) => text.includes(t.slice(0, 4)));
+}
+
+// Without the rewriter, a long message is searched by its main words.
+const mainWords = (q) => (wordsIn(q) > 25 ? queryTerms(q).slice(0, 18).join(" ") || q : q);
+
 /**
  * The web search to run for `query`: a follow-up rewritten (by the model, or
- * the word rules when it is unavailable) to name what it is about. A message
- * with no earlier question is searched as it is.
+ * the word rules when it is unavailable) to name what it is about. A first
+ * message is searched as it is, unless it reads as chat (readsAsChat): then
+ * the question in it is what gets searched.
  * Resolves to { query, by }: by is "model", "rules" or "as-is".
  */
 async function searchQueryForTurn({ query, history = [], clock } = {}) {
   const q = String(query || "").trim();
   const turns = (Array.isArray(history) ? history : []).filter((m) => (m?.role === "user" || m?.role === "assistant") && turnText(m));
-  const rules = searchQueryFor(q, turns);
-  if (!q || !turns.some((m) => m.role === "user") || q.split(/\s+/).length > 25) return { query: rules, by: rules === q ? "as-is" : "rules" };
+  const rules = mainWords(searchQueryFor(q, turns));
+  if (!q || (!turns.some((m) => m.role === "user") && !readsAsChat(q))) return { query: rules, by: rules === q ? "as-is" : "rules" };
 
   const recent = turns.slice(-6).map((m) => `${m.role === "user" ? "User" : "Assistant"}: ${turnText(m).slice(0, m.role === "user" ? 300 : 200)}`);
   const key = `${recent.join("\n")}\n${q.toLowerCase()}`;
@@ -240,10 +272,14 @@ async function searchQueryForTurn({ query, history = [], clock } = {}) {
   try {
     const reply = await withTimeout(askModel([
       { role: "system", content: `${REWRITE_INSTRUCTIONS}\n\n${clockLine(clock || {})}` },
-      { role: "user", content: `Conversation so far:\n${recent.join("\n")}\n\nLatest message: ${q.slice(0, 600)}${plainWords(q)}` },
+      { role: "user", content: `${recent.length ? `Conversation so far:\n${recent.join("\n")}\n\n` : ""}Latest message: ${q.slice(0, 1500)}${plainWords(q)}` },
     ], { maxTokens: 60 }), REWRITE_TIMEOUT_MS);
     const rewritten = cleanQuery(reply, null);
     if (!rewritten) return { query: rules, by: "rules", reason: "unclear reply" };
+    if (!staysOnSubject(rewritten, `${recent.join("\n")}\n${q}\n${plainReading(q)}`)) {
+      logger.info("searchIntent.rewriteOffSubject", { original: q.slice(0, 80), rewritten: rewritten.slice(0, 80) });
+      return { query: rules, by: "rules", reason: "off subject" };
+    }
     if (rewriteCache.size >= CACHE_MAX) rewriteCache.delete(rewriteCache.keys().next().value);
     rewriteCache.set(key, { query: rewritten, at: Date.now() });
     return { query: rewritten, by: "model" };
