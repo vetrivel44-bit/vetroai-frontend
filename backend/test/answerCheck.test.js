@@ -35,6 +35,11 @@ test("a right answer passes, however its figures are written", () => {
   assert.deepEqual(unsupportedFigures("See [12] and https://x.com/99%25\n```js\nconst a = '88%';\n```", RESULTS), []);
 });
 
+test("thousands grouped with a thin space are read as one number", () => {
+  assert.deepEqual(unsupportedFigures("About \u20b918\u202f999, with a 7\u202f000\u00a0mAh battery.", "Price \u20b918,999. Battery 7000mAh."), []);
+  assert.equal(unsupportedFigures("About \u20b917\u202f999.", "Price \u20b918,999.").length, 1);
+});
+
 test("only an answer with a problem is sent back, and only a better one is used", async () => {
   let asked = 0;
   const run = (answer, reply) => correctFigures({ question: "repo rate?", answer, evidence: RESULTS, now: "Today is Tuesday, 22 December 2026.", ask: async () => { asked++; return reply; } });

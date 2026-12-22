@@ -16,7 +16,8 @@ const DATE_FORMS = [
 const ISO_DATE = /\b((?:19|20)\d\d)-(\d{2})-(\d{2})\b/g;
 
 // Narrow spaces and odd hyphens, as models write them, become plain ones.
-const plain = (text) => String(text || "").normalize("NFKC").replace(/[\u2010-\u2015]/g, "-").replace(/\*\*|__/g, "").replace(/\s+/g, " ");
+// A thin space between digits groups thousands: "₹18 999" is 18999.
+const plain = (text) => String(text || "").replace(/(?<=\d)[\u00a0\u2009\u202f](?=\d{3}(?!\d))/g, "").normalize("NFKC").replace(/[\u2010-\u2015]/g, "-").replace(/\*\*|__/g, "").replace(/\s+/g, " ");
 
 /** Every day named in `text`: [{ day, month (0-11), year or null, said }]. */
 function datesIn(text) {
@@ -99,9 +100,10 @@ ${answer}
 PROBLEMS FOUND:
 ${notes.map((n) => `- ${n}`).join("\n")}
 
-Check every figure, date and name in the answer against the results. For what is true now, use the result with the newest date: an older page's "current" value is out of date. Correct what is wrong; take out a detail the results don't support (a name as much as a number), unless you are certain of it as a settled fact or it is worked out correctly from the results. Keep everything that is right, the same language and layout, and the [n] citations, each only on what that result says.
+Check every figure, date and name in the answer against the results. For what is true now, use the result with the newest date: an older page's "current" value is out of date. Correct what is wrong; take out a detail the results don't support (a name as much as a number), unless you are certain of it as a settled fact or it is worked out correctly from the results. Change only what is wrong: every other sentence, tip and list stays as it is written, with the same language and layout, and the [n] citations, each only on what that result says.
 Reply with the corrected answer only: no notes about the corrections.`) || "").replace(/<think>[\s\S]*?<\/think>/g, "").trim();
-  if (reply.length < answer.length * 0.4) return { notes, text: null };
+  // A correction that threw half the answer away isn't one.
+  if (reply.length < answer.length * 0.6) return { notes, text: null };
   const left = unsupportedFigures(reply, known);
   return { notes, text: left.length < notes.length ? reply : null };
 }
