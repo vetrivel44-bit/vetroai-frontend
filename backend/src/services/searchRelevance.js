@@ -7,6 +7,7 @@
 // newness only decides between results that match about as well.
 
 const { queryTerms } = require("./searchPassages");
+const { datesIn } = require("./answerCheck");
 
 // Tavily scores each result 0-1. It publishes no fixed cut-off; below this a
 // result is kept only if its own words match the question.
@@ -54,17 +55,35 @@ function dropUnrelated(results, query) {
   return matching.length ? matching : results || [];
 }
 
+const DAY_MS = 86400000;
+
+/**
+ * When a result is from: its published date, or the newest past day it
+ * mentions (most results carry no date, and an August page saying "the
+ * current rate is…" looked as good as this month's). Resolves to
+ * { at (ms), published } or null.
+ */
+function resultDate(r, now = Date.now()) {
+  const published = Date.parse(r?.published_date || r?.publishedDate || r?.published || "");
+  if (!Number.isNaN(published)) return { at: published, published: true };
+  const newest = (text) => Math.max(0, ...datesIn(text).filter((d) => d.year).map((d) => Date.UTC(d.year, d.month, d.day)).filter((t) => t <= now + DAY_MS));
+  // What the search picked out first: a page's full text can have today's
+  // date in its header whatever its age.
+  const at = newest(textOf(r)) || newest(String(r?.rawContent || r?.raw_content || "").slice(0, 20000));
+  return at ? { at, published: false } : null;
+}
+
 /** Best first: how well each matches, plus an advantage for being new when `timeRange` asks for it. */
 function rankResults(results, query, timeRange, now = Date.now()) {
   const halfLife = HALF_LIFE_DAYS[timeRange];
   const rated = (results || []).map((r, index) => {
     const match = typeof r?.score === "number" ? r.score : wordMatch(r, query) ?? 0;
-    const at = Date.parse(r?.published_date || r?.publishedDate || r?.published || "");
-    const ageDays = Number.isNaN(at) ? null : Math.max(0, (now - at) / 86400000);
+    const date = halfLife ? resultDate(r, now) : null;
+    const ageDays = date ? Math.max(0, (now - date.at) / DAY_MS) : null;
     const fresh = halfLife && ageDays !== null ? RECENCY_WEIGHT * 0.5 ** (ageDays / halfLife) : 0;
     return { r, index, rate: match + fresh };
   });
   return rated.sort((a, b) => b.rate - a.rate || a.index - b.index).map((x) => x.r);
 }
 
-module.exports = { relevantResults, dropUnrelated, rankResults, wordMatch, MIN_SCORE };
+module.exports = { relevantResults, dropUnrelated, rankResults, resultDate, wordMatch, MIN_SCORE };

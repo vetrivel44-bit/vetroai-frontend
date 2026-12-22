@@ -1,0 +1,78 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+
+const { unsupportedFigures, correctFigures } = require("../src/services/answerCheck");
+const { asksForNow, withThisMonth } = require("../src/services/searchFreshness");
+const { rankResults, resultDate } = require("../src/services/searchRelevance");
+const { takeTurns } = require("../src/controllers/searchController");
+const intent = require("../src/services/searchIntentService");
+
+const NOW = new Date("2026-12-22T06:00:00Z");
+const RESULTS = `[1] RBI raises repo rate (newest date on the page: 4 Dec 2026)
+On December 4, 2026 the MPC raised the repo rate by 50 basis points to 6.00 per cent from 5.50%. It was raised to 5.50% from 5.25% on 7 October 2026.
+[2] In December 2025 it was cut by 25 bps to 5.25% on 5 December 2025. Price ₹1,00,000.`;
+
+// Both wrong answers VetroAI gave to "What is the RBI repo rate right now…".
+test("a made-up rate and date are found", () => {
+  const notes = unsupportedFigures("The repo rate is **6.50 %** as of **8 Dec 2026** [3].", RESULTS);
+  assert.equal(notes.length, 2);
+  assert.match(notes[0], /6\.50 %/);
+  assert.match(notes[1], /8 Dec 2026/);
+});
+
+test("a rise that doesn't add up is found", () => {
+  assert.deepEqual(unsupportedFigures("Last change: 7 Oct 2026 – the MPC raised it by 50 bps from 5.25 % to 5.50 %.", RESULTS), ['"from 5.25 % to 5.50 %" is 25 basis points, not 50']);
+});
+
+test("a wrong score is found; years, citations and small numbers aren't questioned", () => {
+  const match = "[1] India beat Sri Lanka (274/6) by six wickets in 2011. Dhoni made 91.";
+  assert.deepEqual(unsupportedFigures("Bowlers held Sri Lanka to 252 runs in 2011, and India, who last won in 1983, chased it [1].", match), ['"252" is not in the results']);
+  assert.deepEqual(unsupportedFigures("Sri Lanka made 274 and lost by 6 wickets in 2011.", match), []);
+});
+
+test("a right answer passes, however its figures are written", () => {
+  assert.deepEqual(unsupportedFigures("The rate is 6% [1], raised by **50 basis points** from 5.5 % to 6.0 % on 4 December 2026. A year earlier: 5.25% (cut on Dec 5, 2025). Costs Rs. 1,00,000.", RESULTS), []);
+  assert.deepEqual(unsupportedFigures("See [12] and https://x.com/99%25\n```js\nconst a = '88%';\n```", RESULTS), []);
+});
+
+test("only an answer with a problem is sent back, and only a better one is used", async () => {
+  let asked = 0;
+  const run = (answer, reply) => correctFigures({ question: "repo rate?", answer, evidence: RESULTS, now: "Today is Tuesday, 22 December 2026.", ask: async () => { asked++; return reply; } });
+  assert.equal((await run("It is 6.00% [1]. A year ago (22 Dec 2025) it was 5.25% [2].", "x")).text, null);
+  assert.equal(asked, 0, "nothing wrong: no model call");
+  assert.equal((await run("It is 6.50% as of 8 Dec 2026.", "It is 6.00% as of 4 Dec 2026 [1].")).text, "It is 6.00% as of 4 Dec 2026 [1].");
+  assert.equal((await run("It is 6.50% as of 8 Dec 2026.", "It is 7.10% as of 9 Dec 2026.")).text, null);
+  assert.equal((await run("It is 6.50% as of 8 Dec 2026.", "")).text, null);
+});
+
+test("a question about now is searched with this month and year", () => {
+  assert.equal(withThisMonth("RBI repo rate?", NOW, "Asia/Kolkata"), "RBI repo rate December 2026");
+  assert.equal(withThisMonth("RBI repo rate December 2025", NOW), "RBI repo rate December 2025");
+  for (const q of ["rbi repo rate", "who is the ceo of intel", "gold rate today", "What is it right now and what was it one year ago?"]) assert.equal(asksForNow(q, NOW), true, q);
+  for (const q of ["who was the first president of india", "normal heart rate", "how does photosynthesis work", "ipl 2024 winner"]) assert.equal(asksForNow(q, NOW), false, q);
+});
+
+test("undated pages are placed by the newest past day they mention", () => {
+  const now = NOW.getTime();
+  const august = { url: "aug", score: 0.83, title: "Repo rate", content: "As of 6 August 2026 the current repo rate is 5.25%." };
+  const december = { url: "dec", score: 0.8, title: "Repo rate", content: "Raised on December 4, 2026. Next meeting 5 February 2027." };
+  assert.equal(new Date(resultDate(december, now).at).toISOString().slice(0, 10), "2026-12-04", "a coming date isn't the page's age");
+  assert.deepEqual(rankResults([august, december], "repo rate", "year", now).map((r) => r.url), ["dec", "aug"]);
+  assert.equal(resultDate({ title: "No dates" }, now), null);
+});
+
+test("each search of a question gets its turn, and a page is used once", () => {
+  const list = (q, urls) => urls.map((url) => ({ q, r: { url } }));
+  assert.deepEqual(takeTurns([list("a", ["1", "2", "3"]), list("b", ["2", "4"])], 4).map((x) => x.r.url), ["1", "2", "4", "3"]);
+});
+
+test("a question with several parts is searched once for each", async (t) => {
+  intent.clearCache();
+  intent.setModel(async () => "RBI repo rate December 2026\n2. RBI repo rate December 2025\n- RBI governor December 2026\nTaj Mahal history");
+  t.after(() => { intent.setModel(async () => { throw new Error("no model in tests"); }); intent.clearCache(); });
+  const query = "What is the RBI repo rate right now, what was it one year ago, and who was the RBI governor?";
+  const turn = await intent.searchQueryForTurn({ query, clock: { now: NOW } });
+  assert.deepEqual(turn.queries, ["RBI repo rate December 2026", "RBI repo rate December 2025", "RBI governor December 2026"]);
+  assert.equal(turn.query, turn.queries[0]);
+  assert.deepEqual((await intent.searchQueryForTurn({ query, clock: { now: NOW } })).queries, turn.queries, "kept in the cache too");
+});

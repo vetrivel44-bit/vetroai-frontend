@@ -23,6 +23,7 @@ const pluginLive = require("./pluginLiveService");
 const responseCache = require("./responseCache");
 const codeRunner = require("./codeRunner");
 const codeCheck = require("./codeCheck");
+const answerCheck = require("./answerCheck");
 const { withTimeout } = require("../utils/withTimeout");
 const { loopCut, openSketchAt, asksForRepeats } = require("../utils/loopGuard");
 const council = require("./councilService");
@@ -305,6 +306,8 @@ const DRAWING_MIN_TOKENS = 4096;
 const DRAWING_MAX_TOKENS = 6000;
 // How freely a model writes when it answers from search results.
 const SEARCH_TEMPERATURE = 0.3;
+// Correcting a wrong figure in an answer already on screen: not waited for longer.
+const ANSWER_CHECK_MS = 40000;
 // A research report runs long; this is the least room the writer gets.
 const RESEARCH_MIN_TOKENS = 8192;
 
@@ -1101,10 +1104,13 @@ How to use them:
     // conversation (searchIntentService); searched on its own words it found
     // another film's reviews. In plain words: "ipl score 2day" as "ipl score today".
     let searchQuery = searchQueryFor(plainReading(userQuery), messages.slice(0, -1));
+    // A question with several parts has a search for each (searchQueryForTurn).
+    let searchQueries = [];
     const isAgenticMode = mode === "deep_search" || mode === "research";
     if ((shouldSearch && params.browse !== true) || shouldFetchImages) {
       const turn = await searchQueryForTurn({ query: plainReading(userQuery), history: messages.slice(0, -1), clock: params.clock });
       searchQuery = turn.query;
+      searchQueries = turn.queries || [];
       if (searchQuery !== userQuery) logger.info("AIOrchestrator.searchQuery", { reqId, query: searchQuery, by: turn.by });
     }
     // Video links: searched as the topic (read from the picture when one is
@@ -1113,6 +1119,7 @@ How to use them:
       const images = messages.flatMap((m) => (Array.isArray(m.images) ? m.images : []));
       const topic = (images.length ? await imageTopic(images, userQuery, { signal: params.signal }) : "") || searchQuery;
       searchQuery = videoSearchQuery(topic, userQuery);
+      searchQueries = [];
       logger.info("AIOrchestrator.videoSearch", { reqId, query: searchQuery });
     }
     // Whether this message leans on the conversation for its subject; the
@@ -1171,7 +1178,7 @@ How to use them:
       );
       // The query searched, shown above the answer as it is searched (the
       // app's WebSearchBlock); DeepSearch shows its own activity instead.
-      if (!isAgentic) this.sendVetroEvent(res, "search", { query: String(isBrowse ? browseQuery(userQuery) : searchQuery).slice(0, 200) });
+      if (!isAgentic) this.sendVetroEvent(res, "search", { query: String(isBrowse ? browseQuery(userQuery) : searchQueries.length > 1 ? searchQueries.join(" · ") : searchQuery).slice(0, 200) });
 
       try {
         let searchRes;
@@ -1210,7 +1217,7 @@ How to use them:
           browsed = true;
         } else {
           // Deep and Max search wider and read more pages (searchEffort.js).
-          searchRes = await withTimeout(searchWeb(withLocalTerms(searchQuery), { clock: params.clock, effort: params.effort }), webSearchProfile(params.effort).timeoutMs + 2000, "Search timeout");
+          searchRes = await withTimeout(searchWeb(withLocalTerms(searchQuery), { clock: params.clock, effort: params.effort, queries: searchQueries.map(withLocalTerms), question: plainReading(userQuery) }), webSearchProfile(params.effort).timeoutMs + 2000, "Search timeout");
         }
         webContext = searchRes.context;
         compactContext = searchRes.compactContext || null;
@@ -1734,6 +1741,38 @@ How to use them:
               // answer stands as written.
               logger.warn("AIOrchestrator.codeCheckFailed", { reqId, error: err.message });
             }
+          }
+        }
+
+        // An answer from search results on Auto: a figure or date that isn't
+        // in the results, or a rise that doesn't add up, is corrected from
+        // the same results (answerCheck.js). Nothing wrong found: no wait.
+        if (autoOnRouter && currentProviderName === "airouter" && webContext && !researched && !needsVision && !voiceMode && !drawing
+          && !params.signal?.aborted && !isDocumentRequest(params.systemPrompt)) {
+          const checkStarted = Date.now();
+          const model = autoModels[0];
+          const brief = /gpt-oss/i.test(model) ? [{ role: "system", content: "Reasoning: low" }] : [];
+          // What the user said counts as known; earlier replies may be wrong.
+          const said = messages.filter((m) => m?.role === "user" && typeof m.content === "string").map((m) => m.content.slice(0, 2000)).join("\n");
+          try {
+            const result = await answerCheck.correctFigures({
+              question: userQuery,
+              answer: finalText,
+              evidence: `${webContext}\n${said}`.slice(0, 60000),
+              now: clockLine(params.clock || {}),
+              ask: (prompt) => {
+                this.sendVetroEvent(res, "status", "Checking the figures…");
+                return airouterAdapter.complete([...brief, { role: "user", content: prompt }], { temperature: 0.1, maxTokens: 16000, timeoutMs: ANSWER_CHECK_MS, model });
+              },
+            });
+            if (result.notes.length) logger.info("AIOrchestrator.answerCheck", { reqId, notes: result.notes, corrected: !!result.text, ms: Date.now() - checkStarted });
+            if (result.text) {
+              this.sendVetroEvent(res, "content_replace", { find: finalText, replace: result.text });
+              finalText = result.text;
+            }
+          } catch (err) {
+            // Couldn't check it: the answer stands as written.
+            logger.warn("AIOrchestrator.answerCheckFailed", { reqId, error: err.message });
           }
         }
 

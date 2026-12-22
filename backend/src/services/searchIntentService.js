@@ -193,21 +193,33 @@ async function decideSearch({ query, history = [], mode, clock, fast = false } =
 // on its own words finds pages about something else. The same small model
 // rewrites it into a search that names the subject, from the conversation.
 const REWRITE_TIMEOUT_MS = 2500;
-const REWRITE_INSTRUCTIONS = `Rewrite the user's latest message as ONE self-contained web search query, using the conversation to fill in what it refers to: "it", "this movie", "he", "the price", "total", "reviews" and the like become the actual name being discussed (the film, person, team, product or place).
+const REWRITE_INSTRUCTIONS = `Rewrite the user's latest message as self-contained web search queries, using the conversation to fill in what it refers to: "it", "this movie", "he", "the price", "total", "reviews" and the like become the actual name being discussed (the film, person, team, product or place).
 
 - If the latest message is already a clear search, or starts a new subject, don't mix in the earlier one.
 - Leave out greetings, filler and the story around the question, but keep every condition that matters (budget, place, date, purpose).
 - Never change or "correct" a name you don't recognise, and never add a name, number or year that nobody mentioned.
 - Keep names, numbers, years and the user's language; fix text-speak ("2day" → "today").
-- Short and specific, like something typed into a search engine. No answer, no explanation, no quotes.
+- Turn relative times into real ones from today's date: "a year ago" is that month and year.
+- Short and specific, like something typed into a search engine. No answer, no explanation, no quotes, no numbering.
 
-Reply with the query only.`;
+Usually that is ONE query. Only when the message asks for different facts that one page wouldn't have, write one query for each, on its own line, the main one first, three at most. Example: "what is the repo rate now, what was it a year ago and who is the governor", asked in May 2025, is
+RBI repo rate May 2025
+RBI repo rate May 2024
+RBI governor May 2025
+
+Reply with the query lines only.`;
 const rewriteCache = new Map();
 
 function cleanQuery(reply, fallback) {
-  const line = String(reply || "").split(/\r?\n/).map((l) => l.trim()).find(Boolean) || "";
-  const q = line.replace(/^(search\s*)?query\s*:\s*/i, "").replace(/^["'`“”]+|["'`“”]+$/g, "").trim();
-  return q.length >= 2 && q.length <= 200 ? q : fallback;
+  return cleanQueries(reply)[0] || fallback;
+}
+
+/** The queries in a reply, one per line, three at most. */
+function cleanQueries(reply) {
+  const lines = String(reply || "").replace(/<think>[\s\S]*?<\/think>/g, "").split(/\r?\n/)
+    .map((l) => l.trim().replace(/^(?:[-*•]|\d[.)])\s+/, "").replace(/^(search\s*)?quer(?:y|ies)\s*\d*\s*:\s*/i, "").replace(/^["'`“”]+|["'`“”]+$/g, "").trim())
+    .filter((q) => q.length >= 2 && q.length <= 200);
+  return [...new Set(lines)].slice(0, 3);
 }
 
 // A first message typed as a chat, not as a search: long, or opening with
@@ -215,7 +227,10 @@ function cleanQuery(reply, fallback) {
 // matched pages on the chat around the question.
 const CHATTY_START = /^(?:hey|hi|hello|bro|dude|sir|please|pls|plz|can (?:you|u)|could (?:you|u)|i (?:want|need|am|have|was)|i'm|im|my|so|actually|do (?:you|u) know)\b/i;
 const wordsIn = (q) => q.split(/\s+/).filter(Boolean).length;
-const readsAsChat = (q) => wordsIn(q) > 12 || (wordsIn(q) > 6 && CHATTY_START.test(q));
+// Several questions in one: "what is the repo rate and who is the governor?"
+const QUESTION_WORDS = /\b(?:what|when|who|whom|which|where|why|how)\b/gi;
+const asksSeveralThings = (q) => wordsIn(q) >= 8 && ((q.match(/\?/g) || []).length > 1 || (q.match(QUESTION_WORDS) || []).length > 1);
+const readsAsChat = (q) => asksSeveralThings(q) || wordsIn(q) > 12 || (wordsIn(q) > 6 && CHATTY_START.test(q));
 
 /**
  * Does the rewritten query stay with what was said? A small model sometimes
@@ -241,7 +256,8 @@ const mainWords = (q) => (wordsIn(q) > 25 ? queryTerms(q).slice(0, 18).join(" ")
  * the word rules when it is unavailable) to name what it is about. A first
  * message is searched as it is, unless it reads as chat (readsAsChat): then
  * the question in it is what gets searched.
- * Resolves to { query, by }: by is "model", "rules" or "as-is".
+ * Resolves to { query, by }: by is "model", "rules" or "as-is". A message
+ * that needs several searches also has them all in `queries`.
  */
 async function searchQueryForTurn({ query, history = [], clock } = {}) {
   const q = String(query || "").trim();
@@ -252,7 +268,7 @@ async function searchQueryForTurn({ query, history = [], clock } = {}) {
   const recent = turns.slice(-6).map((m) => `${m.role === "user" ? "User" : "Assistant"}: ${turnText(m).slice(0, m.role === "user" ? 300 : 200)}`);
   const key = `${recent.join("\n")}\n${q.toLowerCase()}`;
   const hit = rewriteCache.get(key);
-  if (hit && Date.now() - hit.at < CACHE_TTL_MS) return { query: hit.query, by: "model", cached: true };
+  if (hit && Date.now() - hit.at < CACHE_TTL_MS) return { ...hit.turn, by: "model", cached: true };
 
   // ── Try Perplexity Decider first ─────────────────────────────────────────
   try {
@@ -260,7 +276,7 @@ async function searchQueryForTurn({ query, history = [], clock } = {}) {
     const rewritten = await withTimeout(decider.rewriteQuery(q, recent, clockStr), REWRITE_TIMEOUT_MS);
     if (rewritten) {
       if (rewriteCache.size >= CACHE_MAX) rewriteCache.delete(rewriteCache.keys().next().value);
-      rewriteCache.set(key, { query: rewritten, at: Date.now() });
+      rewriteCache.set(key, { turn: { query: rewritten }, at: Date.now() });
       logger.info("searchIntent.deciderRewrite", { original: q.slice(0, 80), rewritten: rewritten.slice(0, 80) });
       return { query: rewritten, by: "decider" };
     }
@@ -273,16 +289,19 @@ async function searchQueryForTurn({ query, history = [], clock } = {}) {
     const reply = await withTimeout(askModel([
       { role: "system", content: `${REWRITE_INSTRUCTIONS}\n\n${clockLine(clock || {})}` },
       { role: "user", content: `${recent.length ? `Conversation so far:\n${recent.join("\n")}\n\n` : ""}Latest message: ${q.slice(0, 1500)}${plainWords(q)}` },
-    ], { maxTokens: 60 }), REWRITE_TIMEOUT_MS);
+    ], { maxTokens: 120 }), REWRITE_TIMEOUT_MS);
     const rewritten = cleanQuery(reply, null);
     if (!rewritten) return { query: rules, by: "rules", reason: "unclear reply" };
-    if (!staysOnSubject(rewritten, `${recent.join("\n")}\n${q}\n${plainReading(q)}`)) {
+    const said = `${recent.join("\n")}\n${q}\n${plainReading(q)}`;
+    if (!staysOnSubject(rewritten, said)) {
       logger.info("searchIntent.rewriteOffSubject", { original: q.slice(0, 80), rewritten: rewritten.slice(0, 80) });
       return { query: rules, by: "rules", reason: "off subject" };
     }
     if (rewriteCache.size >= CACHE_MAX) rewriteCache.delete(rewriteCache.keys().next().value);
-    rewriteCache.set(key, { query: rewritten, at: Date.now() });
-    return { query: rewritten, by: "model" };
+    const queries = cleanQueries(reply).filter((one) => staysOnSubject(one, said));
+    const turn = { query: rewritten, ...(queries.length > 1 ? { queries } : {}) };
+    rewriteCache.set(key, { turn, at: Date.now() });
+    return { ...turn, by: "model" };
   } catch (err) {
     logger.warn("searchIntent.rewriteFallbackToRules", { error: err.message });
     return { query: rules, by: "rules", reason: err.message };
