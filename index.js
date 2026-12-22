@@ -5,6 +5,7 @@ const app = require("./backend/src/app");
 const { config } = require("./backend/src/config/env");
 const logger = require("./backend/src/utils/logger");
 const airouter = require("./backend/src/providers/airouterAdapter");
+const { startKeepAwake } = require("./backend/src/utils/keepAwake");
 
 const PORT = process.env.PORT || config.port || 3000;
 
@@ -17,6 +18,8 @@ const server = app.listen(PORT, "0.0.0.0", () => {
     airouterKey: airouter.keyFingerprint() ? `✅ configured ${airouter.keyFingerprint()}` : "⚠️ missing",
     mongodb: "removed (offline mode)",
   });
+  // A free Render instance sleeps after 15 idle minutes (utils/keepAwake.js).
+  startKeepAwake();
 });
 
 // Keep the Node server's connection timings friendly to Render's proxy and to

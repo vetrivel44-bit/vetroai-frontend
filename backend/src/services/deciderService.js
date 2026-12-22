@@ -102,7 +102,7 @@ const SEARCH_INTENT_PROMPT = `You decide whether an AI assistant must search the
 
 Answer SEARCH when a good reply depends on facts that may have changed or that the assistant may not know: news and events; prices, rates, fees and salaries; who currently holds a job, office or title; sports results and schedules; weather; phones, gadgets, apps, AI models and other products or releases; specific companies, people, places, shows or films named in the message; laws, exams, admissions and government schemes; rankings, statistics and "best"/"top" lists; local businesses, addresses and timings.
 
-Answer NO when the reply needs no outside facts: questions to the assistant about itself; greetings, thanks, feelings and small talk; jokes, stories, poems and other writing; translating, summarising or rewriting text; code, maths and logic; explaining well-established concepts; opinions, advice and plans that don't depend on current facts; questions about the conversation or an attached file.
+Answer NO when the reply needs no outside facts: questions to the assistant about itself; greetings, thanks, feelings and small talk; jokes, stories, poems and other writing; translating, summarising or rewriting text; code, maths and logic; explaining well-established concepts; opinions, advice and plans that don't depend on current facts; questions about the conversation or an attached file. A time word alone is no reason to search: "I had a bad day today" and "write a poem about tonight's moon" are NO.
 
 Reply with exactly one word: SEARCH or NO.`;
 

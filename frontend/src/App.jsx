@@ -119,6 +119,7 @@ const VoiceMode = React.lazy(() => import("./components/VoiceMode"));
 import ComposerMenu from "./components/chat/ComposerMenu";
 import PluginIcon from "./plugins/PluginIcon";
 import { PLUGIN_CATALOG, pluginFileFormats, loadPluginState, savePluginState, pluginsForPrompt, pluginMentioned, removePluginMention, pluginContext, expandSlashCommand, searchPlugins, searchCommands, getPlugin, installedCount } from "./plugins/catalog";
+import { waitForBackend } from "./lib/wakeBackend.js";
 import { resolveApiBase } from "./lib/apiBase";
 import { pickBrowserRetryProvider } from "./lib/browserRetry";
 import { describeRequest, isGenericStatus } from "./utils/activityLabel";
@@ -8523,7 +8524,10 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
       // An empty reply or a dropped connection is usually momentary (a provider
       // closing early, the server waking up), so one quiet retry of the same
       // request is cheaper for the user than an error they have to retry by hand.
-      for (let backendAttempt = 0; backendAttempt < 2; backendAttempt++) {
+      // Waiting for a sleeping server doesn't use that retry up (at most three
+      // sends in all).
+      let wokeServer = false;
+      for (let backendAttempt = 0; backendAttempt < 3; backendAttempt++) {
         if (backendAttempt > 0) replySpeaker?.restart();
         backendFailure = null;
         streamError = "";
@@ -8637,8 +8641,9 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
         }
         const emptyReply = backendFailure && !streamError && !bot.trim();
         const droppedConnection = backendFailure instanceof TypeError
-          || /Server error: 50[234]\b/.test(backendFailure?.message || "");
-        if (!backendFailure || backendAttempt > 0 || !(emptyReply || droppedConnection)) break;
+          // The host's own error page (the app's errors carry a message).
+          || /Server error: (?:429|50[234])\b/.test(backendFailure?.message || "");
+        if (!backendFailure || backendAttempt > (wokeServer ? 1 : 0) || !(emptyReply || droppedConnection)) break;
         addDebugLog("Backend.retry", { reqId, error: backendFailure.message });
         putMessages((previous) => {
           const next = [...previous];
@@ -8647,7 +8652,26 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
         });
         ui.setStreamingContent("");
         ui.setStreamStatus("Retrying…");
-        await new Promise((resolve) => setTimeout(resolve, 800));
+        if (droppedConnection) {
+          // Usually the server is asleep and starting: wait until it answers,
+          // then send the message again, instead of failing after a second.
+          const awake = await waitForBackend(API, {
+            signal: ctrl.signal,
+            onWaiting: (ms) => {
+              wokeServer = true;
+              if (isActive()) ui.setStreamStatus(ms < 30000 ? "Waking up the server…" : "Still waking up the server, almost there…");
+            },
+          });
+          if (!isActive()) return;
+          addDebugLog("Backend.awake", { reqId, awake });
+          if (!awake) {
+            backendFailure = new Error("VetroAI's server isn't answering right now. Check your internet connection and try again in a minute.");
+            break;
+          }
+          ui.setStreamStatus("Retrying…");
+        } else {
+          await new Promise((resolve) => setTimeout(resolve, 800));
+        }
         if (!isActive()) return;
       }
 

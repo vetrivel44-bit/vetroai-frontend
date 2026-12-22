@@ -303,6 +303,8 @@ const LEAN_WHEN_LIGHT_PROVIDERS = new Set(["airouter"]);
 // tokens actually written are billed.
 const DRAWING_MIN_TOKENS = 4096;
 const DRAWING_MAX_TOKENS = 6000;
+// How freely a model writes when it answers from search results.
+const SEARCH_TEMPERATURE = 0.3;
 // A research report runs long; this is the least room the writer gets.
 const RESEARCH_MIN_TOKENS = 8192;
 
@@ -1215,7 +1217,7 @@ How to use them:
 
         // Every research source goes to the browser, in citation order, so
         // card n is always the [n] the report cites.
-        const sources = this.normalizeSources(searchRes.results, isAgentic ? 40 : 10);
+        const sources = this.normalizeSources(searchRes.results, isAgentic ? 40 : 12);
         if (sources.length) {
           this.sendVetroEvent(res, "sources", sources);
         } else {
@@ -1373,6 +1375,9 @@ How to use them:
     // at once.
     const light = voiceMode || isGreeting || isIdentityQuestion || userQuery.trim().length <= 12;
     options = { ...options, effort: params.effort, light, ...(voiceMode ? { maxTokens: Math.min(Number(options?.maxTokens) || VOICE_MAX_TOKENS, VOICE_MAX_TOKENS) } : {}) };
+    // An answer from search results sticks to them: at the usual 0.7 the small
+    // Auto models wandered off and added details the pages don't have.
+    if (webContext) options.temperature = Math.min(Number(options.temperature ?? SEARCH_TEMPERATURE), SEARCH_TEMPERATURE);
     if (isAgentic && webContext) {
       options.maxTokens = Math.max(Number(options.maxTokens) || 0, RESEARCH_MIN_TOKENS);
     }

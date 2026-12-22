@@ -1,7 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 
-const { detectFreshness, sortByRecency } = require("../src/services/searchFreshness");
+const { detectFreshness } = require("../src/services/searchFreshness");
 const { searchKeyless } = require("../src/controllers/searchController");
 
 const NOW = new Date("2026-09-24T12:00:00Z");
@@ -20,16 +20,6 @@ test("timeless queries stay unrestricted", () => {
     assert.equal(f.timeRange, null, q);
     assert.equal(f.recent, false, q);
   }
-});
-
-test("sortByRecency puts the newest dated results first and keeps undated ones after", () => {
-  const sorted = sortByRecency([
-    { url: "a", published_date: "2024-01-01" },
-    { url: "b" },
-    { url: "c", published: "2026-09-23T10:00:00Z" },
-    { url: "d", publishedDate: "2025-06-01" },
-  ]);
-  assert.deepEqual(sorted.map((r) => r.url), ["c", "d", "a", "b"]);
 });
 
 test("keyless search sends a time-sensitive query to Google News inside its window", async (t) => {
