@@ -66,6 +66,17 @@ test("each search of a question gets its turn, and a page is used once", () => {
   assert.deepEqual(takeTurns([list("a", ["1", "2", "3"]), list("b", ["2", "4"])], 4).map((x) => x.r.url), ["1", "2", "4", "3"]);
 });
 
+test("today's date in a rewrite doesn't throw the searches away; one bad line only loses itself", async (t) => {
+  t.after(() => { intent.setModel(async () => { throw new Error("no model in tests"); }); intent.clearCache(); });
+  const query = "What is the RBI repo rate right now, what was it one year ago, and who was the RBI governor?";
+  intent.clearCache();
+  intent.setModel(async () => "RBI repo rate 22 December 2026\nRBI repo rate 22 December 2025\nRBI governor 2026");
+  assert.deepEqual((await intent.searchQueryForTurn({ query, clock: { now: NOW } })).queries, ["RBI repo rate 22 December 2026", "RBI repo rate 22 December 2025", "RBI governor 2026"]);
+  intent.clearCache();
+  intent.setModel(async () => "Taj Mahal December 2026\nRBI repo rate December 2026");
+  assert.deepEqual(await intent.searchQueryForTurn({ query, clock: { now: NOW } }), { query: "RBI repo rate December 2026", by: "model" });
+});
+
 test("a question with several parts is searched once for each", async (t) => {
   intent.clearCache();
   intent.setModel(async () => "RBI repo rate December 2026\n2. RBI repo rate December 2025\n- RBI governor December 2026\nTaj Mahal history");

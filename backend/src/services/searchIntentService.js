@@ -202,17 +202,13 @@ const REWRITE_INSTRUCTIONS = `Rewrite the user's latest message as self-containe
 - Turn relative times into real ones from today's date: "a year ago" is that month and year.
 - Short and specific, like something typed into a search engine. No answer, no explanation, no quotes, no numbering.
 
-Usually that is ONE query. Only when the message asks for different facts that one page wouldn't have, write one query for each, on its own line, the main one first, three at most. Example: "what is the repo rate now, what was it a year ago and who is the governor", asked in May 2025, is
-RBI repo rate May 2025
-RBI repo rate May 2024
-RBI governor May 2025
+Usually that is ONE query. Only when the message asks for different facts that one page wouldn't have, write one query for each, on its own line, the main one first, three at most. Example: "how much is a barrel of oil now, what was it a year ago and who leads OPEC", asked in May 2025, is
+crude oil price May 2025
+crude oil price May 2024
+OPEC secretary general May 2025
 
 Reply with the query lines only.`;
 const rewriteCache = new Map();
-
-function cleanQuery(reply, fallback) {
-  return cleanQueries(reply)[0] || fallback;
-}
 
 /** The queries in a reply, one per line, three at most. */
 function cleanQueries(reply) {
@@ -232,6 +228,8 @@ const QUESTION_WORDS = /\b(?:what|when|who|whom|which|where|why|how)\b/gi;
 const asksSeveralThings = (q) => wordsIn(q) >= 8 && ((q.match(/\?/g) || []).length > 1 || (q.match(QUESTION_WORDS) || []).length > 1);
 const readsAsChat = (q) => asksSeveralThings(q) || wordsIn(q) > 12 || (wordsIn(q) > 6 && CHATTY_START.test(q));
 
+const MONTH_NAME = /^(?:january|february|march|april|may|june|july|august|september|october|november|december)$/;
+
 /**
  * Does the rewritten query stay with what was said? A small model sometimes
  * swaps the subject or adds a number nobody mentioned, and the search is then
@@ -244,7 +242,8 @@ function staysOnSubject(rewritten, said, now = new Date()) {
   if (numbers.some((n) => !text.replace(/(\d),(?=\d)/g, "$1").includes(n) && ![year - 1, year, year + 1].includes(Number(n)) && !/^\d+000$/.test(n))) return false;
   // Another script can't be compared by its words.
   if (/[^\p{Script=Latin}\P{L}]/u.test(rewritten + said)) return true;
-  const terms = queryTerms(rewritten);
+  // The month and year are in every message's date: they don't make a subject.
+  const terms = queryTerms(rewritten).filter((t) => !/^\d+$/.test(t) && !MONTH_NAME.test(t));
   return !terms.length || terms.some((t) => text.includes(t.slice(0, 4)));
 }
 
@@ -290,15 +289,18 @@ async function searchQueryForTurn({ query, history = [], clock } = {}) {
       { role: "system", content: `${REWRITE_INSTRUCTIONS}\n\n${clockLine(clock || {})}` },
       { role: "user", content: `${recent.length ? `Conversation so far:\n${recent.join("\n")}\n\n` : ""}Latest message: ${q.slice(0, 1500)}${plainWords(q)}` },
     ], { maxTokens: 120 }), REWRITE_TIMEOUT_MS);
-    const rewritten = cleanQuery(reply, null);
-    if (!rewritten) return { query: rules, by: "rules", reason: "unclear reply" };
-    const said = `${recent.join("\n")}\n${q}\n${plainReading(q)}`;
-    if (!staysOnSubject(rewritten, said)) {
-      logger.info("searchIntent.rewriteOffSubject", { original: q.slice(0, 80), rewritten: rewritten.slice(0, 80) });
+    const written = cleanQueries(reply);
+    if (!written.length) return { query: rules, by: "rules", reason: "unclear reply" };
+    // Today's date is known too: "RBI repo rate 22 December 2026" was refused
+    // for its "22", and with it the searches for the question's other parts.
+    const said = `${recent.join("\n")}\n${q}\n${plainReading(q)}\n${clockLine(clock || {})}`;
+    const queries = written.filter((one) => staysOnSubject(one, said, clock?.now));
+    const rewritten = queries[0];
+    if (!rewritten) {
+      logger.info("searchIntent.rewriteOffSubject", { original: q.slice(0, 80), rewritten: written.join(" | ").slice(0, 200) });
       return { query: rules, by: "rules", reason: "off subject" };
     }
     if (rewriteCache.size >= CACHE_MAX) rewriteCache.delete(rewriteCache.keys().next().value);
-    const queries = cleanQueries(reply).filter((one) => staysOnSubject(one, said));
     const turn = { query: rewritten, ...(queries.length > 1 ? { queries } : {}) };
     rewriteCache.set(key, { turn, at: Date.now() });
     return { ...turn, by: "model" };
