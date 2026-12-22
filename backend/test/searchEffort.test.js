@@ -75,7 +75,7 @@ test("search: the passage that answers the question goes to the model, not the p
     const fresh = require("../src/controllers/searchController");
     const res = await fresh.searchWeb("who is the CM of Tamil Nadu", { effort: "balanced" });
     assert.match(res.context, /sworn in on 10 May 2026/);
-    assert.match(res.context, /short summary\*\* \(automatic; it can be wrong/);
+    assert.match(res.context, /short summary for "[^"]+"\*\* \(automatic; it can be wrong/);
     assert.equal(res.results[0].rawContent, undefined, "page text isn't passed on with the results");
   } finally {
     require.cache[tavilyPath].exports = realExports;

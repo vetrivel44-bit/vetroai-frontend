@@ -26,6 +26,30 @@ function isAboutThePast(q, now) {
   return PAST_QUESTION.test(q);
 }
 
+// What keeps changing even when nobody says "now": "rbi repo rate", "intel ceo".
+const CHANGING = /\b(?:(?<!(?:heart|pulse|respiratory|breathing|birth|metabolic|flow|frame|bit|sampling|success) )rates?|prices?|fees?|salary|ceo|cfo|chairman|governor|president|prime minister|chief minister|minister|captain|coach|cm|pm|version|net worth|rankings?|standings)\b/i;
+
+/** Does the question want what is true at this moment? */
+function asksForNow(query, now = new Date()) {
+  const q = String(query || "");
+  if (isAboutThePast(q, now)) return false;
+  return NOW_WORDS.test(q) || CHANGING.test(q) || detectFreshness(q, now).recent;
+}
+
+/**
+ * `query` with this month and year, when it asks for what is true now and
+ * names no year. "RBI repo rate" found pages from any month saying "current
+ * rate"; "RBI repo rate December 2026" finds this month's.
+ */
+function withThisMonth(query, now = new Date(), timeZone) {
+  const q = String(query || "").trim();
+  if (/\b(?:19|20)\d\d\b/.test(q)) return q;
+  const options = { month: "long", year: "numeric" };
+  let month;
+  try { month = now.toLocaleDateString("en-US", { ...options, timeZone }); } catch { month = now.toLocaleDateString("en-US", options); }
+  return `${q.replace(/[?.!\s]+$/, "")} ${month}`;
+}
+
 /**
  * @param {string} query
  * @param {Date} [now]
@@ -58,4 +82,4 @@ const DDG_TIME = { day: "d", week: "w", month: "m", year: "y" };
 // Bing's freshness filter: past 24 hours, week, month.
 const BING_FRESHNESS = { day: 'ex1:"ez1"', week: 'ex1:"ez2"', month: 'ex1:"ez3"' };
 
-module.exports = { detectFreshness, GOOGLE_NEWS_WHEN, DDG_TIME, BING_FRESHNESS };
+module.exports = { detectFreshness, asksForNow, withThisMonth, GOOGLE_NEWS_WHEN, DDG_TIME, BING_FRESHNESS };

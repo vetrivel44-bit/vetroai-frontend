@@ -63,7 +63,14 @@ minutes (`backend/src/utils/keepAwake.js`).
 - **The answer:** settled facts may be completed from memory; a changing or
   specific detail the results don't give is never guessed (`GROUNDING_RULE`).
   Answers from search are written at temperature 0.3.
-Tested in `backend/test/searchRelevance.test.js`.
+- **Now and dates:** a question about now is searched with this month and year
+  ("RBI repo rate December 2026"), one search per part of the question (three
+  at most), and every page is labelled with its date or the newest date on it.
+- **Figures are checked** (`answerCheck.js`): on Auto, a percentage, amount or
+  date that isn't in the results, or a rise that doesn't add up, is corrected
+  once from the same results (`content_replace`). Nothing wrong: no wait.
+Tested in `backend/test/searchRelevance.test.js`, `answerCheck.test.js` and
+`answerCheckChat.test.js`.
 
 ## Maths is solved with a program, fast (owner's request)
 
