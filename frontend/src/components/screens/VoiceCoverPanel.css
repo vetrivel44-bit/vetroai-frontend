@@ -2,8 +2,5 @@
 
 /* Length + format pickers side by side */
 .vc-selects { display: flex; gap: 8px; flex-wrap: wrap; }
-/* Optional free Hugging Face token */
-.vc-token { margin-top: 12px; }
-.vc-token summary { cursor: pointer; font-size: 13px; color: var(--ink-3, #6b7280); }
-.vc-token .vc-note { margin: 8px 0; }
-.vc-token .vc-input { width: 100%; max-width: 420px; }
+/* "Check again", in the note that says why Voice Cover can't be used */
+.vc-link { border: 0; background: none; padding: 0; color: inherit; font: inherit; font-weight: 700; text-decoration: underline; cursor: pointer; }

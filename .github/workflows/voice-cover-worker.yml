@@ -44,10 +44,27 @@ jobs:
         if: steps.check.outputs.skip != 'true'
         run: pip install --quiet modal
 
-      - name: Deploy the worker
+      # Modal gives GPUs only to accounts with a payment method. Without one the
+      # worker runs on CPU: slower, but it works and can't cost anything beyond
+      # the free monthly credits.
+      - name: Deploy the worker (GPU if the account has it, else CPU)
         if: steps.check.outputs.skip != 'true'
-        run: modal deploy modal/voice_cover.py
+        run: |
+          set -o pipefail
+          if VOICE_COVER_GPU=T4 modal deploy modal/voice_cover.py 2>&1 | tee deploy.log; then
+            echo "VOICE_COVER_GPU=T4" >> "$GITHUB_ENV"
+          elif grep -qi "payment method" deploy.log; then
+            echo "::notice::No payment method on Modal, so Voice Cover runs on CPU (a few minutes per cover)."
+            VOICE_COVER_GPU= modal deploy modal/voice_cover.py
+            echo "VOICE_COVER_GPU=" >> "$GITHUB_ENV"
+          else
+            exit 1
+          fi
 
       - name: Download the models into Modal's cache
         if: steps.check.outputs.skip != 'true'
         run: modal run modal/voice_cover.py::prefetch
+
+      - name: Make one real cover, as a test
+        if: steps.check.outputs.skip != 'true'
+        run: modal run modal/voice_cover.py::selftest
