@@ -40,8 +40,9 @@ test("search effort: searchWeb asks Tavily for the effort's depth and page text"
     // searchController holds its own reference to tavily(); reload it.
     delete require.cache[require.resolve("../src/controllers/searchController")];
     const fresh = require("../src/controllers/searchController");
-    const quick = await fresh.searchWeb("capital of france history", { effort: "quick" });
-    const max = await fresh.searchWeb("capital of france history", { effort: "max" });
+    // (Not an open topic, which would look at the news too: newsTopic.test.js.)
+    const quick = await fresh.searchWeb("which city is the capital of france", { effort: "quick" });
+    const max = await fresh.searchWeb("which city is the capital of france", { effort: "max" });
     assert.equal(calls[0].searchDepth, "basic");
     assert.equal(calls[0].maxResults, 5);
     assert.equal(calls[1].searchDepth, "advanced");

@@ -1,7 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 
-const { unsupportedFigures, correctFigures } = require("../src/services/answerCheck");
+const { unsupportedFigures, wrongSums, wrongTotals, unknownNames, correctFigures } = require("../src/services/answerCheck");
 const { asksForNow, withThisMonth } = require("../src/services/searchFreshness");
 const { rankResults, resultDate } = require("../src/services/searchRelevance");
 const { takeTurns } = require("../src/controllers/searchController");
@@ -30,9 +30,32 @@ test("a wrong score is found; years, citations and small numbers aren't question
   assert.deepEqual(unsupportedFigures("Sri Lanka made 274 and lost by 6 wickets in 2011.", match), []);
 });
 
+test("a sum written out is checked, and a total worked out from the results is allowed for a team", () => {
+  assert.deepEqual(wrongSums("Food: ₹400 × 4 × 3 = ₹4,800. Total 4,080 + 9,000 + 4,800 = 17,880. About ₹614 x 4 = ₹2,456."), []);
+  assert.deepEqual(wrongSums("Meals ₹50 + ₹100 + ₹150 + ₹50 = ₹400/day."), ['"₹50 + ₹100 + ₹150 + ₹50 = ₹400" is wrong: it makes 350']);
+  const found = "Bus ₹1,690 per person. Room ₹4,160 a night.";
+  assert.deepEqual(unsupportedFigures("Bus ₹6,760 for 4, hotel ₹12,480, together ₹19,240.", found, { sums: found }), []);
+  assert.equal(unsupportedFigures("Bus ₹6,777 for 4.", found, { sums: found }).length, 1);
+  assert.equal(unsupportedFigures("Bus ₹6,760 for 4.", found).length, 1, "only for a team");
+  assert.deepEqual(unsupportedFigures("A 600k-parameter model", "600,000 parameters"), []);
+});
+
+test("a named hotel with a price that no result mentions is found; real names and headings aren't questioned", () => {
+  const found = "[1] Hotel Lakeview Ooty from ₹2,500. [2] The new Galaxy S26 costs ₹79,999. Take the Nilgiri Express.";
+  const table = "| Hotel | Rate |\n|---|---|\n| **Hotel Green View** | 4\u202f000 |\n| Hotel Lakeview | ₹2,500 |\n| **Grand Total** | ₹2,500 |\n| Round Trip Bus | ₹614 |";
+  assert.deepEqual(unknownNames(table, found), ['the name "Hotel Green View" is not in the results']);
+  assert.deepEqual(unknownNames("- **Samsung Galaxy S26**: ₹79,999\n- **Nilgiri Express** – ₹200\nThe Botanical Garden is lovely.\n**Final Tips** book early", found), []);
+});
+
 test("a right answer passes, however its figures are written", () => {
   assert.deepEqual(unsupportedFigures("The rate is 6% [1], raised by **50 basis points** from 5.5 % to 6.0 % on 4 December 2026. A year earlier: 5.25% (cut on Dec 5, 2025). Costs Rs. 1,00,000.", RESULTS), []);
   assert.deepEqual(unsupportedFigures("See [12] and https://x.com/99%25\n```js\nconst a = '88%';\n```", RESULTS), []);
+});
+
+test("thousands grouped with a thin space are read as one number", () => {
+  assert.deepEqual(unsupportedFigures("About \u20b918\u202f999, with a 7\u202f000\u00a0mAh battery.", "Price \u20b918,999. Battery 7000mAh."), []);
+  assert.deepEqual(unsupportedFigures("The Pro is \u20b91\u202f34\u202f900.", "Pro \u20b91,34,900"), []);
+  assert.equal(unsupportedFigures("About \u20b917\u202f999.", "Price \u20b918,999.").length, 1);
 });
 
 test("only an answer with a problem is sent back, and only a better one is used", async () => {
@@ -66,6 +89,17 @@ test("each search of a question gets its turn, and a page is used once", () => {
   assert.deepEqual(takeTurns([list("a", ["1", "2", "3"]), list("b", ["2", "4"])], 4).map((x) => x.r.url), ["1", "2", "4", "3"]);
 });
 
+test("today's date in a rewrite doesn't throw the searches away; one bad line only loses itself", async (t) => {
+  t.after(() => { intent.setModel(async () => { throw new Error("no model in tests"); }); intent.clearCache(); });
+  const query = "What is the RBI repo rate right now, what was it one year ago, and who was the RBI governor?";
+  intent.clearCache();
+  intent.setModel(async () => "RBI repo rate 22 December 2026\nRBI repo rate 22 December 2025\nRBI governor 2026");
+  assert.deepEqual((await intent.searchQueryForTurn({ query, clock: { now: NOW } })).queries, ["RBI repo rate 22 December 2026", "RBI repo rate 22 December 2025", "RBI governor 2026"]);
+  intent.clearCache();
+  intent.setModel(async () => "Taj Mahal December 2026\nRBI repo rate December 2026");
+  assert.deepEqual(await intent.searchQueryForTurn({ query, clock: { now: NOW } }), { query: "RBI repo rate December 2026", by: "model" });
+});
+
 test("a question with several parts is searched once for each", async (t) => {
   intent.clearCache();
   intent.setModel(async () => "RBI repo rate December 2026\n2. RBI repo rate December 2025\n- RBI governor December 2026\nTaj Mahal history");
@@ -75,4 +109,24 @@ test("a question with several parts is searched once for each", async (t) => {
   assert.deepEqual(turn.queries, ["RBI repo rate December 2026", "RBI repo rate December 2025", "RBI governor December 2026"]);
   assert.equal(turn.query, turn.queries[0]);
   assert.deepEqual((await intent.searchQueryForTurn({ query, clock: { now: NOW } })).queries, turn.queries, "kept in the cache too");
+});
+
+test("sums with units, division and brackets are checked; percentages and ranges are left alone", () => {
+  assert.deepEqual(wrongSums("Revenue ₹1.92 lakh ÷ 0.8 = ₹2.4 lakh. (₹1,92,000 ÷ 0.8) ÷ ₹220 ≈ 1,091 orders. Fee ₹14.90 per order + 18 % GST = ₹17.58. Rent ₹8,000 – 15,000 × 3 = ₹30,000."), []);
+  assert.match(wrongSums("orders = (₹1,92,000 ÷ 0.8) ÷ ₹220 ≈ 109")[0], /it makes 1090\.91/);
+  assert.match(wrongSums("- Staff wages (1 cook ₹50,000 + prep ₹30,000): ₹1,50,000")[0], /it makes 80000/);
+  assert.deepEqual(wrongSums("x = 5\nSwiggy: 17 % – 25 % = high\nSection 2 = intro\n4 people × 3 days 2 rooms = ₹900"), []);
+});
+
+test("a total that doesn't match its own list or table is found", () => {
+  const list = "**Setup (one‑time) – ₹41,06,000**  \n- Equipment: ₹2,50,000 (₹1.8–3 L for lean)[21]\n- Deposit (3 mo. of ₹15,000 / mo.): ₹45,000\n- Renovation (250 sq ft × ₹2,000 / sq ft): ₹5,00,000\n- POS: ₹55,000\n";
+  assert.match(wrongTotals(list)[0], /which makes 850000/);
+  assert.deepEqual(wrongTotals(list.replace("41,06,000", "8,50,000")), []);
+  const ranges = "Costs:\n- Equipment: ₹2 – 3 lakh.\n- Build: ₹4 – 6 lakh (≈ ₹2,000 per sq ft).\n- Stock: ₹0.8 – 1.2 lakh.\n\n";
+  assert.equal(wrongTotals(`${ranges}**Total one-time cost**: ₹4 – 6 lakh`).length, 1);
+  assert.deepEqual(wrongTotals(`${ranges}**Total one-time cost**: ₹7 – 10 lakh`), []);
+  const table = "| Item | Nights | Cost |\n|---|---|---|\n| Bus | - | ₹4,912 |\n| Hotel | 3 | ₹11,400 |\n| Food | - | ₹4,440 |\n| **Grand Total** | | **₹20,752** |";
+  assert.deepEqual(wrongTotals(table), []);
+  assert.equal(wrongTotals(table.replace("20,752", "25,752")).length, 1);
+  assert.deepEqual(wrongTotals("Budget: total savings ₹8,00,000\n- Rent: ₹15,000\n- Wages: ₹80,000\n- Power: ₹5,000"), []);
 });

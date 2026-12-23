@@ -3,7 +3,7 @@ const { successResponse } = require("../utils/response");
 const ApiError = require("../utils/apiError");
 const logger = require("../utils/logger");
 const { config } = require("../config/env");
-const { searchKeyless, tavilySearch } = require("./searchController");
+const { searchKeyless, tavilySearch, newsOnTopic, takeTurns } = require("./searchController");
 const { searchQueryForTurn } = require("../services/searchIntentService");
 const { webSearchProfile } = require("../services/searchEffort");
 
@@ -57,13 +57,22 @@ async function performStructuredSearch(req, res) {
       const profile = webSearchProfile(effort);
       const quick = profile.effort === "quick";
       const maxResults = quick ? profile.maxResults : Math.max(10, profile.maxResults);
-      const tavilyRes = await tavilySearch(query, {
+      const find = (q) => tavilySearch(q, {
         searchDepth: quick ? "basic" : "advanced",   // richer content, better relevance
         maxResults,
         includeAnswer: "advanced", // comprehensive, reasonable depth AI synthesis
         includeRawContent: false,
         includeImages: false,
       }, quick ? 10000 : 14000);
+      // "The ai wedding" may be something in the news, not a general topic.
+      const [plain, news] = await Promise.all([find(query), newsOnTopic(query, new Date(), find)]);
+      const lists = [news?.res, plain].filter((r) => r?.results?.length).map((r) => r.results.map((one) => ({ r: one })));
+      const tavilyRes = plain || news ? {
+        results: takeTurns(lists, maxResults).map(({ r }) => r),
+        answer: news?.res.answer
+          ? `In the news now: ${news.res.answer}\n\nIn general: ${plain?.answer || ""}\n\n(If the question's words name the event in the news, answer about that event.)`
+          : plain?.answer || "",
+      } : null;
       if (tavilyRes?.results?.length || tavilyRes?.answer) {
         return successResponse(res, "Search successful", {
           provider: "tavily",

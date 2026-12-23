@@ -16,6 +16,10 @@ const STOPWORDS = new Set([
   "is", "of", "in", "on", "at", "to", "a", "an", "or", "be", "it", "me", "my", "do",
 ]);
 
+// Two-letter words that carry the meaning, however they are typed: without
+// "ai", "ai wedding" matched every page about a wedding.
+const SHORT_TERMS = new Set(["ai", "ev", "tv", "pc", "ar", "vr"]);
+
 // Lines that are page furniture, not content.
 const FURNITURE = /^(home|menu|search|share|subscribe|sign in|log ?in|sign up|register|advertisement|cookie|accept|privacy|terms|skip to|follow us|related|read more|trending|newsletter)\b/i;
 
@@ -28,7 +32,7 @@ function queryTerms(query) {
     const w = trimmed.toLowerCase();
     if (!w || STOPWORDS.has(w)) continue;
     // "CM", "PM", "UK": a short word in capitals is a name, not filler.
-    if (/^\d/.test(w) || w.length >= 3 || /^[A-Z]{2}$/.test(trimmed)) terms.add(w);
+    if (/^\d/.test(w) || w.length >= 3 || SHORT_TERMS.has(w) || /^[A-Z]{2}$/.test(trimmed)) terms.add(w);
   }
   return [...terms];
 }

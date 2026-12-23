@@ -41,7 +41,7 @@ app.use(
     credentials: true,
     // Read aloud reads which voice made a clip: Google's free voice ignores
     // the speaking speed asked for, so the app speeds those clips up itself.
-    exposedHeaders: ["X-TTS-Provider", "X-TTS-Voice"],
+    exposedHeaders: ["X-TTS-Provider", "X-TTS-Voice", "X-Overview-Engine"],
   })
 );
 // Blocked IPs and maintenance mode, both set from the admin page. Before
@@ -96,6 +96,8 @@ app.get("/health", (_req, res) => {
     integrations: {
       prokerala: require("./services/prokeralaService").isConfigured() ? "configured" : "not configured",
       webSearch: config.tavilyApiKey ? "tavily" : "keyless fallback (DuckDuckGo, Bing, Google News)",
+      // Which voices an audio overview would use, best first.
+      audioOverviewVoices: require("./services/audioOverview").enginesFor("en"),
       researchModel: config.groqApiKey ? `groq (${config.researchModel})` : config.airouterApiKey ? "airouter" : "none (DeepSearch runs without planning)",
     },
   });

@@ -27,6 +27,8 @@ const answerCheck = require("./answerCheck");
 const { withTimeout } = require("../utils/withTimeout");
 const { loopCut, openSketchAt, asksForRepeats } = require("../utils/loopGuard");
 const council = require("./councilService");
+const agentTeam = require("./agentTeam");
+const videoReader = require("./videoReader");
 const { PICTURES_IN_CHAT, ABOUT_PICTURES } = require("../config/aboutVetroAI");
 
 // Adapters that read a message's `images` field, so they can be handed a
@@ -257,6 +259,9 @@ const galleryEligibleModeFor = (mode) => !["design", "code_exec", "data_analysis
 const TIGHT_BUDGET_PROVIDERS = new Set(["groq"]);
 // The app's quiz brief (frontend lib/quizSetup.js CARD_RULE) in a message.
 const isQuizBrief = (text) => /```quiz block of strict JSON/.test(String(text || ""));
+const isAgenticModeOf = (mode) => mode === "deep_search" || mode === "research";
+// An agent's thinking and its result.
+const AGENT_MAX_TOKENS = 5000;
 const lastUserText = (history) => {
   const last = [...(history || [])].reverse().find((m) => m?.role === "user");
   return typeof last?.content === "string" ? last.content : "";
@@ -1078,8 +1083,33 @@ How to use them:
     // Asking for a video to learn from ("give me a yt link in Tamil") is a
     // request for real links, so it is searched even with a picture attached.
     const videoAsk = asksForVideoLinks(userQuery) && !voiceMode;
-    const searchAllowed = !isGreeting && !isIdentityQuestion && !isRedo && !answeredByClock && (!params.hasAttachments || videoAsk);
+    // A YouTube video linked in this message, or earlier in the chat.
+    const linkedVideo = isAgenticModeOf(mode) || isComputerUse || params.browse === true ? null : videoReader.videoIn(userQuery);
+    const saidBefore = messages.slice(0, -1).filter((m) => m?.role === "user" && typeof m.content === "string").reverse().slice(0, 8);
+    const videoAgo = linkedVideo || voiceMode ? -1 : saidBefore.findIndex((m) => videoReader.videoIn(m.content));
+    const earlierVideo = videoAgo >= 0 ? videoReader.videoIn(saidBefore[videoAgo].content) : null;
+    // Right after it, "what did he say about…" is about the video; later, only
+    // when the message says so.
+    const aboutEarlierVideo = Boolean(earlierVideo) && (/\b(?:video|clip|speaker|youtuber)\b/i.test(userQuery)
+      || (videoAgo <= 1 && (isRedo || leansOnContext(userQuery) || /\b(?:he|she|they|him|her|them)\b/i.test(userQuery))));
+    const searchAllowed = !linkedVideo && !aboutEarlierVideo && !isGreeting && !isIdentityQuestion && !isRedo && !answeredByClock && (!params.hasAttachments || videoAsk);
     let shouldSearch = searchAllowed && (params.forceSearch || isExplicitSearchMode || videoAsk);
+    // A request with several parts may be worth a team of agents
+    // (agentTeam.js). Planned while the search judge decides, on Auto only.
+    const teamPossible = autoOnRouter && !linkedVideo && !aboutEarlierVideo && !voiceMode && !needsVision && !options?.drawing && !isAgenticModeOf(mode) && params.browse !== true
+      && !isGreeting && !isIdentityQuestion && !isRedo && !answeredByClock && !videoAsk
+      && !params.hasAttachments && !(params.fileNames || []).length && !(params.activePlugins || []).length
+      && !params.forceSearch && !params._codeRounds && !isQuizBrief(userQuery) && !FLASHCARDS_REQUEST.test(userQuery)
+      && !isDocumentRequest(params.systemPrompt) && !isCodeRequest(userQuery)
+      && agentTeam.mayNeedTeam({ query: userQuery, mode, effort: params.effort, enabled: config.agentTeamEnabled });
+    const askAgentModel = async (agentMessages, { try: n = 0, signal } = {}) => {
+      const model = autoModels[n % autoModels.length];
+      const brief = /gpt-oss/i.test(model) ? [{ role: "system", content: "Reasoning: low" }] : [];
+      return this.askQuietly("airouter", [...brief, ...agentMessages], { airouterModel: model, temperature: 0.2, maxTokens: AGENT_MAX_TOKENS, signal });
+    };
+    const teamPlanning = teamPossible
+      ? agentTeam.planTeam({ query: userQuery, history: messages.slice(0, -1), clockText: clockLine(params.clock || {}), ask: askAgentModel, signal: params.signal })
+      : null;
     if (searchAllowed && !shouldSearch && autoSearchRequested) {
       // Voice can't wait a second for the search judge: it decides from the
       // words (fast: services/searchIntentService.js).
@@ -1087,6 +1117,8 @@ How to use them:
       shouldSearch = decision.search;
       logger.info("AIOrchestrator.searchDecision", { reqId, search: decision.search, by: decision.by, ...(decision.reason ? { reason: decision.reason } : {}) });
     }
+    let team = teamPlanning ? await teamPlanning : [];
+    if (teamPlanning) logger.info("AIOrchestrator.teamPlan", { reqId, agents: team.map((a) => `${a.name}${a.after.length ? ` (after ${a.after.join(",")})` : ""}`) });
     // A searched price, exchange rate or weather question also gets the figure
     // from its own source (CoinGecko, Frankfurter, Open-Meteo), fetched while
     // the web is searched: web pages are often hours or days out of date.
@@ -1107,7 +1139,7 @@ How to use them:
     // A question with several parts has a search for each (searchQueryForTurn).
     let searchQueries = [];
     const isAgenticMode = mode === "deep_search" || mode === "research";
-    if ((shouldSearch && params.browse !== true) || shouldFetchImages) {
+    if ((shouldSearch && !team.length && params.browse !== true) || shouldFetchImages) {
       const turn = await searchQueryForTurn({ query: plainReading(userQuery), history: messages.slice(0, -1), clock: params.clock });
       searchQuery = turn.query;
       searchQueries = turn.queries || [];
@@ -1155,7 +1187,7 @@ How to use them:
     let browsed = false;
 
     // ── Smart effort: Perplexity Decider picks quick/balanced/deep/max ────
-    if (shouldSearch && !voiceMode) {
+    if (shouldSearch && !team.length && !voiceMode) {
       try {
         const originalEffort = params.effort || "balanced";
         params.effort = await smartEffort(userQuery, params.effort);
@@ -1165,7 +1197,37 @@ How to use them:
       } catch { /* keep the user's default */ }
     }
 
-    if (shouldSearch) {
+    // The team works, each agent with its own searches. Nobody finished:
+    // the request is searched and answered the usual way.
+    let teamBrief = "";
+    if (team.length && !params.signal?.aborted) {
+      const maySearch = searchAllowed && (autoSearchRequested || shouldSearch);
+      const thorough = ["deep", "max"].includes(String(params.effort || ""));
+      this.sendVetroEvent(res, "status", `${team.length} agents working…`);
+      const result = await agentTeam.runTeam({
+        agents: team,
+        query: userQuery,
+        clockText: clockLine(params.clock || {}),
+        ask: askAgentModel,
+        search: maySearch ? ({ queries, question, numberFor }) => searchWeb(withLocalTerms(queries[0]), {
+          clock: params.clock, effort: thorough ? "balanced" : "quick", queries: queries.map(withLocalTerms), question, numberFor,
+        }) : null,
+        check: thorough,
+        onUpdate: (snapshot) => this.sendVetroEvent(res, "agents", snapshot),
+        signal: params.signal,
+      });
+      teamBrief = agentTeam.teamBrief(result);
+      logger.info("AIOrchestrator.team", { reqId, agents: result.agents.map((a) => `${a.name}:${a.status}`), sources: result.sources.length, problems: result.agents.reduce((n, a) => n + a.flags.length, 0), ms: result.ms });
+      if (teamBrief) {
+        const sources = this.normalizeSources(result.sources, 60);
+        if (sources.length) {
+          webContext = result.context;
+          this.sendVetroEvent(res, "sources", sources);
+        } else if (maySearch && team.some((a) => a.searches.length)) noRealtimeData = true;
+      } else team = [];
+    }
+
+    if (shouldSearch && !teamBrief) {
       // DeepSearch runs the full research (agenticSearchService.js): plan,
       // search every angle, read the pages, fill gaps, cross-check claims.
       // That takes a minute or two, so it has its own budget and streams its
@@ -1254,6 +1316,28 @@ How to use them:
     const researched = isAgentic && !!webContext;
     let promptExtras = "";
     if (clockNote) promptExtras += clockNote;
+    // The video: its transcript, or full notes from watching it. Asked about
+    // later in the chat, the notes are still there; read again only when the
+    // question is plainly about it.
+    let videoShared = false;
+    if (linkedVideo || earlierVideo) {
+      const known = videoReader.knownVideo(linkedVideo || earlierVideo);
+      if (linkedVideo || known || aboutEarlierVideo) {
+        if (!known) this.sendVetroEvent(res, "status", "Opening the video…");
+        const video = known || await videoReader.readVideo(linkedVideo || earlierVideo, {
+          given: params.videoGiven, onStatus: (text) => this.sendVetroEvent(res, "status", text),
+        });
+        videoShared = true;
+        // Watching costs real money: counted once, as a premium message.
+        if (!known && video.how === "watched" && res.locals) res.locals.watchedVideo = true;
+        promptExtras += videoReader.videoPrompt(video, {
+          asked: Boolean(linkedVideo) || aboutEarlierVideo,
+          question: videoReader.questionWithoutLink(userQuery),
+          ...(TIGHT_BUDGET_PROVIDERS.has(currentProviderName) ? { maxChars: 5000 } : {}),
+        });
+        logger.info("AIOrchestrator.video", { reqId, id: video.id, how: video.how, chars: video.text?.length || 0 });
+      }
+    }
     // "What day was 15 August 1947?": the weekday is computed, not guessed.
     const calendarNote = weekdayNote(userQuery);
     if (calendarNote) promptExtras += calendarNote;
@@ -1465,7 +1549,7 @@ How to use them:
       && !voiceMode && !drawing && !needsVision && !isComputerUse && !isAgentic
       && !params.hasAttachments && !carriesImages && !(params.fileNames || []).length
       && !params.browse && !browsed && !params.forceSearch && !params._codeRanAlready
-      && !shouldSearch && !webContext && !noRealtimeData && !shouldFetchImages
+      && !videoShared && !shouldSearch && !teamBrief && !webContext && !noRealtimeData && !shouldFetchImages
       && !clockQuestion && !clockNote
       && !(memories || []).length && !String(params.systemPrompt || "").trim()
       && !(params.activePlugins || []).length && !params.pluginContext
@@ -1485,7 +1569,8 @@ How to use them:
     let councilBrief = "";
     // A quiz (the app's quiz brief) is written straight away: other models'
     // answers add nothing to it, and asking them only kept the person waiting.
-    if (!voiceMode && !isQuizBrief(userQuery) && council.needsCouncil({
+    // Nor after a team of agents, whose results the writer already has.
+    if (!voiceMode && !teamBrief && !videoShared && !isQuizBrief(userQuery) && council.needsCouncil({
       query: userQuery, effort: params.effort, mode, isGreeting, light, drawing, needsVision,
       hasAttachments: params.hasAttachments, document: isDocumentRequest(params.systemPrompt), enabled: config.councilEnabled,
       picked: !!pickedAlone,
@@ -1516,8 +1601,9 @@ How to use them:
     // The writer's messages, with the council's answers in its system prompt.
     const promptFor = (providerName) => {
       const list = messagesFor(providerName);
-      if (!councilBrief || list[0]?.role !== "system") return list;
-      return [{ ...list[0], content: list[0].content + councilBrief }, ...list.slice(1)];
+      const notes = teamBrief + councilBrief;
+      if (!notes || list[0]?.role !== "system") return list;
+      return [{ ...list[0], content: list[0].content + notes }, ...list.slice(1)];
     };
 
     // A picked-alone provider's answer so far, kept across tries that broke off
@@ -1758,8 +1844,11 @@ How to use them:
             const result = await answerCheck.correctFigures({
               question: userQuery,
               answer: finalText,
-              evidence: `${webContext}\n${said}`.slice(0, 60000),
+              // With a team, its estimates and sums count too: each agent's
+              // figures were checked against its own sources already.
+              evidence: `${webContext}\n${said}\n${teamBrief}`.slice(0, 90000),
               now: clockLine(params.clock || {}),
+              sums: teamBrief,
               ask: (prompt) => {
                 this.sendVetroEvent(res, "status", "Checking the figures…");
                 return airouterAdapter.complete([...brief, { role: "user", content: prompt }], { temperature: 0.1, maxTokens: 16000, timeoutMs: ANSWER_CHECK_MS, model });

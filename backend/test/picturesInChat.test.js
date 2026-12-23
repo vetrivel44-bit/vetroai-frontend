@@ -11,7 +11,7 @@ test("VetroAI knows its chat shows and makes pictures", () => {
   assert.match(PICTURES_IN_CHAT, /```image block/, "asked for a picture, it asks the app to make one");
   assert.match(PICTURES_IN_CHAT, /never say it's text-only or that you can't show, make or see images/);
   assert.match(PICTURES_IN_CHAT, /Create an image of/);
-  assert.match(PICTURES_IN_CHAT, /tap \+ → Create image/);
+  assert.match(PICTURES_IN_CHAT, /ask "Create an image of/);
   for (const q of ["Can you show images?", "Can ChatGPT show pictures?", "make me a logo", "what does it look like", "make a cartoon of a cat", "ஒரு பூனையின் படம் உருவாக்கு", "एक बिल्ली की तस्वीर बनाओ"]) assert.ok(ABOUT_PICTURES.test(q), q);
   assert.equal(ABOUT_PICTURES.test("compare rainfall in chennai and mumbai"), false);
 });

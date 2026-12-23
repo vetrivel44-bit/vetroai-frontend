@@ -285,6 +285,16 @@ async function chat(req, res) {
   // (browseService), reporting each one as it happens.
   const browse = String(req.body?.browse || "false") === "true";
 
+  // A YouTube link: what the app already found out about the video, its
+  // transcript above all (services/videoReader.js reads the rest).
+  let videoGiven = null;
+  if (req.body?.ytContext) {
+    try {
+      const y = JSON.parse(req.body.ytContext);
+      videoGiven = { videoId: String(y?.videoId || ""), title: String(y?.title || ""), author: String(y?.author || ""), transcript: String(y?.transcript || "").slice(0, 60000) };
+    } catch { /* the link itself is enough */ }
+  }
+
   const files = [
     ...(req.files?.files || []),
     ...(req.files?.file || []),
@@ -410,6 +420,7 @@ async function chat(req, res) {
       systemPrompt: imageFiles.length && mode !== "computer_use" ? `${systemPrompt}\n\n${IMAGE_ANSWER_STYLE}`.trim() : systemPrompt,
       webSearch,
       browse,
+      videoGiven,
       clock,
       hasAttachments: files.length > 0,
       fileNames: files.map((f) => f.originalname || f.filename || "").filter(Boolean),
@@ -444,7 +455,10 @@ async function chat(req, res) {
       // Counted against the model that actually answered: when the one picked
       // failed and another took over, the one that did the work is charged.
       const answeredBy = usageModel === "DeepSearch" ? usageModel : modelOf(res.locals?.answeredBy || usageModel);
-      usage.record(usageId.key, usageId.plan, answeredBy, Date.now(), usageId.cloud).catch((err) => logger.warn("usage.recordFailed", { reqId, error: err.message }));
+      usage.record(usageId.key, usageId.plan, answeredBy, Date.now(), usageId.cloud)
+        // A YouTube video that had to be watched (videoReader.js) counts too.
+        .then(() => (res.locals?.watchedVideo ? usage.record(usageId.key, usageId.plan, "YouTube video", Date.now(), usageId.cloud) : null))
+        .catch((err) => logger.warn("usage.recordFailed", { reqId, error: err.message }));
     }
     if (billingUserId && answered && !screenStep) {
       creditService.consumeCredit(billingUserId, 1, "chat_message", { reqId, mode, provider }).catch(() => {});

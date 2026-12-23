@@ -36,6 +36,25 @@ function asksForNow(query, now = new Date()) {
   return NOW_WORDS.test(q) || CHANGING.test(q) || detectFreshness(q, now).recent;
 }
 
+// "tell about the ai wedding", "what is the ai wedding", "ai wedding".
+const ASKS_ABOUT = /^(?:(?:hey|hi|bro|pls|please|ok|so|can you|could you|i want to|i need to)[\s,]+)*(?:tell(?: me| us)?(?: something| more| all)?(?: about)?|explain(?: to)?(?: me)?(?: about)?|describe|what(?:'s| is| are)|what happened (?:in|at|to|with|on|during)|who(?:'s| is| are)|(?:do you )?know (?:about|of)|have you heard (?:of|about)|(?:any |some )?(?:info|information|details|news) (?:of|on|about)|about)\s+/i;
+const NOT_A_TOPIC = /\b(?:how|why|when|where|which|meaning|definition|difference|between|vs|versus|formula|example|examples|best|top|cheapest|near me|i|my|me|we|our|you|your)\b/i;
+
+/**
+ * The thing an open question is about ("ai wedding" in "tell about the ai
+ * wedding"), or "". Such words may name something in the news: searched as
+ * typed, "the ai wedding" found only pages on using AI to plan a wedding, and
+ * the OpenAI agents' wedding everyone was talking about was missed.
+ */
+function openTopic(query, now = new Date()) {
+  const q = String(query || "").replace(/\s+/g, " ").trim().replace(/[?.!\s]+$/, "");
+  const topic = q.replace(ASKS_ABOUT, "").replace(/^(?:the|this|that|an?)\s+/i, "").trim();
+  const words = topic.split(" ").filter(Boolean).length;
+  if (words < 1 || words > 6 || topic.length < 3 || (words === 1 && topic === q)) return "";
+  if (NOT_A_TOPIC.test(topic) || isAboutThePast(q, now) || detectFreshness(topic, now).recent || NOW_WORDS.test(topic)) return "";
+  return topic;
+}
+
 /**
  * `query` with this month and year, when it asks for what is true now and
  * names no year. "RBI repo rate" found pages from any month saying "current
@@ -82,4 +101,4 @@ const DDG_TIME = { day: "d", week: "w", month: "m", year: "y" };
 // Bing's freshness filter: past 24 hours, week, month.
 const BING_FRESHNESS = { day: 'ex1:"ez1"', week: 'ex1:"ez2"', month: 'ex1:"ez3"' };
 
-module.exports = { detectFreshness, asksForNow, withThisMonth, GOOGLE_NEWS_WHEN, DDG_TIME, BING_FRESHNESS };
+module.exports = { detectFreshness, asksForNow, openTopic, withThisMonth, GOOGLE_NEWS_WHEN, DDG_TIME, BING_FRESHNESS };

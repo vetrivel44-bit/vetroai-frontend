@@ -1,5 +1,5 @@
 import React, { useEffect, useId, useRef, useState } from "react";
-import { Check, ChevronRight, CircleCheck, Settings, X } from "lucide-react";
+import { Check, ChevronRight, CircleCheck, Settings, Users, X } from "lucide-react";
 import { isGenericStatus, isQuickReply, summarizeReasoning } from "../utils/activityLabel";
 import { sourceDomain } from "../lib/sources";
 import SourceFavicon from "./SourceFavicon";
@@ -28,6 +28,9 @@ const OWN_STEP = /^(?:thinking|searching the web|researching|preparing|streaming
 
 // "4.2s", how long a council member took.
 const took = (ms) => (Number(ms) > 0 ? `${(Number(ms) / 1000).toFixed(Number(ms) < 10000 ? 1 : 0)}s` : "");
+
+// What an agent of the team is doing (backend agentTeam.js).
+const AGENT_DOING = { waiting: "waiting for the others", searching: "searching the web…", working: "working…", calculating: "doing the sums…" };
 
 // The thinking itself, tidied for reading: "comparison_table" → "comparison table".
 const readable = (text) => String(text || "").replace(/\b([a-z]+)_([a-z_]+)\b/gi, (m) => m.replace(/_/g, " "));
@@ -75,6 +78,10 @@ const freshness = (value) => {
  * weighs their answers before it writes. The line only says "Thinking
  * deeply"; who was asked and what each said is shown in the steps, when the
  * person opens them.
+ *
+ * `agents`: a request with several parts is split between agents that work at
+ * the same time (backend agentTeam.js). The line counts them as they finish;
+ * the steps show each one's task, what it's doing and what it found.
  */
 const ResponseProcess = React.memo(function ResponseProcess({
   reasoning = "",
@@ -88,6 +95,7 @@ const ResponseProcess = React.memo(function ResponseProcess({
   answering = false,
   status = "",
   council = null,
+  agents = null,
   writer = "",
   activity = "",
 }) {
@@ -111,6 +119,16 @@ const ResponseProcess = React.memo(function ResponseProcess({
   ));
   const hasCouncil = members.length > 0;
   const councilSitting = hasCouncil && !councilOver;
+  // The same for the agents: once the reply is being written, one still at
+  // work was left behind.
+  const teamOver = !live || answering || agents?.phase === "done";
+  const team = (Array.isArray(agents?.agents) ? agents.agents : []).map((a) => (
+    teamOver && a.status !== "done" ? { ...a, status: "failed" } : a
+  ));
+  const hasTeam = team.length > 0;
+  const teamWorking = hasTeam && !teamOver;
+  const teamDone = team.filter((a) => a.status === "done").length;
+  const teamLine = agents?.phase === "checking" ? "Checking the agents' work" : `${team.length} agents working · ${teamDone} done`;
   // Every model asked, stand-ins included, so the count matches the rows listed.
   const seatCount = members.length;
   const answeredCount = members.filter((m) => m.status === "answered").length;
@@ -134,6 +152,8 @@ const ResponseProcess = React.memo(function ResponseProcess({
     ? cleanSummary(summarizeReasoning(reasoning)) || "Thinking"
     : working && answering
       ? "Writing the answer"
+    : teamWorking
+      ? teamLine
     : searching
       ? "Searching the web"
       : working && councilSitting
@@ -148,10 +168,10 @@ const ResponseProcess = React.memo(function ResponseProcess({
     const timer = setTimeout(() => setElapsed(Date.now() - startedAt), 0);
     return () => clearTimeout(timer);
   }, [working, startedAt, elapsed]);
-  const ms = durationMs || elapsed || council?.ms;
+  const ms = (hasTeam ? elapsed || agents?.ms : 0) || durationMs || elapsed || council?.ms;
   const seconds = ms ? Math.max(1, Math.round(ms / 1000)) : null;
   const doneLabel = [
-    hasReasoning || hasCouncil || seconds ? (seconds ? `Thought for ${seconds}s` : "Thought it through") : "",
+    hasTeam ? `${teamDone} agent${teamDone === 1 ? "" : "s"} worked on this${seconds ? ` for ${seconds}s` : ""}` : hasReasoning || hasCouncil || seconds ? (seconds ? `Thought for ${seconds}s` : "Thought it through") : "",
     searched ? "Searched the web" : "",
   ].filter(Boolean).join(" · ") || "Worked on it";
   const label = useSteadyLabel(working ? now : doneLabel);
@@ -164,13 +184,13 @@ const ResponseProcess = React.memo(function ResponseProcess({
     if (el) el.scrollTop = el.scrollHeight;
   }, [reasoning, open, isThinking]);
 
-  if (!hasReasoning && !isThinking && !searched && !searching && !working && !hasCouncil && !completed) return null;
+  if (!hasReasoning && !isThinking && !searched && !searching && !working && !hasCouncil && !hasTeam && !completed) return null;
   // A quick reply ("hi", a casual message) did no real work: no search, no
   // council, and no thinking or only a moment of it. Once its answer starts
   // the panel goes, so it never claims "Thought for 1s" over small talk.
-  if (answering && !isThinking && isQuickReply({ reasoning, durationMs, searched, searching, hasCouncil })) return null;
+  if (answering && !isThinking && isQuickReply({ reasoning, durationMs, searched, searching, hasCouncil: hasCouncil || hasTeam })) return null;
   // Working, and nothing yet but the wait: the steps say so.
-  const waitingOnly = working && !hasReasoning && !isThinking && !searched && !searching && !hasCouncil;
+  const waitingOnly = working && !hasReasoning && !isThinking && !searched && !searching && !hasCouncil && !hasTeam;
 
   const visible = allResults ? results : results.slice(0, SHOWN_RESULTS);
   const active = working || settling;
@@ -201,6 +221,40 @@ const ResponseProcess = React.memo(function ResponseProcess({
                 </li>
               );
             })}
+            {hasTeam && (
+              <li className={`vrp-step${teamWorking ? " is-now" : ""}`}>
+                <span className="vrp-icon" aria-hidden="true"><Users size={18} strokeWidth={1.8} /></span>
+                <div className="vrp-step-body">
+                  <div className="vrp-step-title">
+                    <span className="vrp-query">{agents?.phase === "checking" && teamWorking ? "Checking the agents' work" : `${team.length} agents, each with a task`}</span>
+                    <span className="vrp-count">{teamDone} of {team.length} done</span>
+                  </div>
+                  <ul className="vrp-council vrp-team">
+                    {team.map((agent, n) => (
+                      <li key={`${agent.name}-${n}`}>
+                        <details className="vrp-member">
+                          <summary>
+                            <span className={`vrp-member-mark${agent.status === "done" ? " is-done" : agent.status === "failed" ? " is-failed" : ""}`} aria-hidden="true">
+                              {agent.status === "done" ? <Check size={12} strokeWidth={2.6} /> : agent.status === "failed" ? <X size={12} strokeWidth={2.6} /> : <span className="vrp-pulse" />}
+                            </span>
+                            <span className="vrp-member-name">{agent.name}</span>
+                            <span className="vrp-member-time">
+                              {agent.status === "done" ? [agent.sources ? `${agent.sources} source${agent.sources === 1 ? "" : "s"}` : "", took(agent.ms)].filter(Boolean).join(" · ") : agent.status === "failed" ? "didn't finish" : AGENT_DOING[agent.status] || "working…"}
+                            </span>
+                            <ChevronRight size={13} className="vrp-member-chevron" aria-hidden="true" />
+                          </summary>
+                          <div className="vrp-member-answer">
+                            <p className="vrp-team-task">{agent.task}</p>
+                            {agent.searches?.length > 0 && <p className="vrp-team-task">Searched: {agent.searches.join(" · ")}</p>}
+                            {agent.report}
+                          </div>
+                        </details>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              </li>
+            )}
             {(searched || searching) && (
               <li className={`vrp-step${searching ? " is-now" : ""}`}>
                 <span className="vrp-icon" aria-hidden="true"><Settings size={19} strokeWidth={1.8} /></span>

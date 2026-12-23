@@ -8,12 +8,18 @@ vocals in the user's voice with Seed-VC's singing model (pitch-following,
     POST /cover          multipart: song, voice, format=mp3|wav, pitch=0
                          -> 202 {"job": "<id>"}
     GET  /cover/{job}    -> 202 {"status": "running"} | 200 audio | 4xx/5xx {"message"}
-    GET  /health         -> {"ok": true}
+    GET  /health         -> {"ok": true, "device": "cpu" | "gpu", ...}
 
-Jobs run on one T4 GPU container that loads the models once and shuts down a
-minute after the last job, so idle time costs nothing. Model weights are
-cached in a Modal Volume. A daily cap and an Origin check keep the free
-credits from being spent by anything but VetroAI.
+Jobs run in one container that loads the models once and shuts down a minute
+after the last job, so idle time costs nothing. Model weights are cached in a
+Modal Volume. A daily cap and an Origin check keep the free credits from being
+spent by anything but VetroAI.
+
+CPU or GPU: Modal only gives GPUs to accounts with a payment method ("Please
+add a payment method to use T4 GPU functions"), and that kept this worker from
+ever going live. It runs on CPU without one: slower, minutes instead of
+seconds. The deploy asks for a T4 first and falls back to CPU by itself
+(VOICE_COVER_GPU, set in the workflow), so adding a card later is all it takes.
 
 Deploy: `modal deploy modal/voice_cover.py` (GitHub Actions does this on
 push, see .github/workflows/voice-cover-worker.yml).
@@ -22,14 +28,21 @@ import os
 import re
 import subprocess
 import tempfile
+import time
 
 import modal
 
 APP_NAME = "vetroai-voice-cover"
 SEED_VC_COMMIT = "51383efd921027683c89e5348211d93ff12ac2a8"
-DAILY_LIMIT = 25
+# "T4", or empty for CPU. Read again inside the containers (.env below).
+GPU = os.environ.get("VOICE_COVER_GPU", "").strip()
+ON_GPU = bool(GPU)
+DAILY_LIMIT = 25 if ON_GPU else 10
+# How much of the song is covered. On CPU a second of song takes many seconds.
 MAX_UPLOAD_BYTES = 40 * 1024 * 1024
-MAX_SONG_SECONDS = 300
+MAX_SONG_SECONDS = 300 if ON_GPU else 60
+DIFFUSION_STEPS = 25 if ON_GPU else 10  # 10 is Seed-VC's own default
+SETTINGS = {"VOICE_COVER_GPU": GPU}
 ALLOWED_ORIGIN = r"^(https://([a-z0-9-]+\.)?vetroai-frontend\.pages\.dev|http://localhost:\d+)$"
 
 app = modal.App(APP_NAME)
@@ -62,13 +75,16 @@ gpu_image = (
     .run_commands(
         "git clone https://github.com/Plachtaa/seed-vc /seed-vc",
         f"cd /seed-vc && git checkout {SEED_VC_COMMIT}",
+        # Half precision is for GPUs; on CPU the model runs in full precision.
+        "sed -i 's/dtype=torch.float16):/dtype=torch.float16, enabled=self.device.type != \"cpu\"):/' /seed-vc/seed_vc_wrapper.py",
+        "grep -c 'enabled=self.device.type' /seed-vc/seed_vc_wrapper.py",
     )
-    .env({"HF_HOME": "/cache/hf", "TORCH_HOME": "/cache/torch"})
+    .env({"HF_HOME": "/cache/hf", "TORCH_HOME": "/cache/torch", **SETTINGS})
 )
 
 web_image = modal.Image.debian_slim(python_version="3.11").pip_install(
     "fastapi[standard]==0.115.12", "python-multipart==0.0.20"
-)
+).env(SETTINGS)
 
 
 def _ffmpeg(*args: str) -> None:
@@ -97,15 +113,18 @@ def _load_seed_vc(device):
     os.chdir("/seed-vc")  # Seed-VC resolves some config paths relative to its repo
     from seed_vc_wrapper import SeedVCWrapper
 
-    return SeedVCWrapper(device=device)
+    wrapper = SeedVCWrapper(device=device)
+    if device.type == "cpu":
+        wrapper.whisper_model = wrapper.whisper_model.float()
+    return wrapper
 
 
 @app.cls(
     image=gpu_image,
-    gpu="T4",
+    **({"gpu": GPU} if ON_GPU else {"cpu": 8.0}),
     memory=16384,  # MiB; the separator and Seed-VC's models together need several GB of RAM
     volumes={"/cache": cache},
-    timeout=900,
+    timeout=900 if ON_GPU else 2700,
     scaledown_window=60,
     max_containers=1,
 )
@@ -115,8 +134,11 @@ class VoiceCover:
         import torch
         from demucs.pretrained import get_model
 
-        self.vc = _load_seed_vc(torch.device("cuda"))
-        self.separator = get_model("htdemucs").to("cuda").eval()
+        self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        if self.device.type == "cpu":
+            torch.set_num_threads(8)
+        self.vc = _load_seed_vc(self.device)
+        self.separator = get_model("htdemucs").to(self.device).eval()
         cache.commit()  # keep any newly downloaded weights for the next cold start
 
     @modal.method()
@@ -128,6 +150,7 @@ class VoiceCover:
         from demucs.apply import apply_model
 
         ext = lambda name: os.path.splitext(name or "")[1][:8] or ".bin"  # noqa: E731
+        began = time.time()
         with tempfile.TemporaryDirectory() as tmp:
             path = lambda name: os.path.join(tmp, name)  # noqa: E731
             with open(path("song_in" + ext(song_name)), "wb") as f:
@@ -141,12 +164,12 @@ class VoiceCover:
 
             # 1. Separate the singer from the music.
             audio, _ = sf.read(path("song.wav"), dtype="float32", always_2d=True)
-            wav = torch.from_numpy(audio.T.copy()).to("cuda")
+            wav = torch.from_numpy(audio.T.copy()).to(self.device)
             ref = wav.mean(0)
             mean, std = ref.mean(), ref.std() + 1e-8
             with torch.no_grad():
                 sources = apply_model(self.separator, ((wav - mean) / std)[None],
-                                      device="cuda", split=True, overlap=0.25, progress=False)[0]
+                                      device=self.device, split=True, overlap=0.25, progress=False)[0]
             sources = sources * std + mean
             names = list(self.separator.sources)
             vocals = sources[names.index("vocals")]
@@ -154,18 +177,22 @@ class VoiceCover:
             sf.write(path("vocals.wav"), vocals.cpu().numpy().T, 44100)
             sf.write(path("instrumental.wav"), instrumental.cpu().numpy().T, 44100)
             del wav, sources
-            torch.cuda.empty_cache()
+            if self.device.type == "cuda":
+                torch.cuda.empty_cache()
+            print(f"separated after {time.time() - began:.0f}s on {self.device.type}")
 
             # 2. Re-sing the vocals in the user's voice (melody kept, moved into
             #    the user's range).
             converted = _finish(self.vc.convert_voice(
                 source=path("vocals.wav"), target=path("voice.wav"),
-                diffusion_steps=25, length_adjust=1.0, inference_cfg_rate=0.7,
+                diffusion_steps=DIFFUSION_STEPS, length_adjust=1.0, inference_cfg_rate=0.7,
                 f0_condition=True, auto_f0_adjust=True, pitch_shift=int(pitch),
                 stream_output=False,
             ))
             rate, wave = converted if isinstance(converted, tuple) else (44100, converted)
             sf.write(path("converted.wav"), np.asarray(wave, dtype=np.float32).reshape(-1), int(rate))
+
+            print(f"converted after {time.time() - began:.0f}s")
 
             # 3. Mix the new vocals over the instrumental and encode.
             out = path("cover." + out_format)
@@ -189,6 +216,31 @@ def prefetch():
     get_model("htdemucs")
     cache.commit()
     print("Models cached.")
+
+
+@app.function(image=gpu_image, timeout=3600)
+def selftest():
+    """Makes one real cover from Seed-VC's own example clips and checks the
+    result is music and not silence: `modal run modal/voice_cover.py::selftest`."""
+    import glob
+    import json
+
+    song = glob.glob("/seed-vc/examples/source/TECHNOPOLIS*")[0]
+    voice = "/seed-vc/examples/reference/s1p1.wav"
+    began = time.time()
+    with open(song, "rb") as s, open(voice, "rb") as v:
+        audio = VoiceCover().cover.remote(s.read(), "song.wav", v.read(), "voice.wav", "mp3", 0)
+    took = time.time() - began
+    with open("/tmp/out.mp3", "wb") as f:
+        f.write(audio)
+    probe = json.loads(subprocess.run(["ffprobe", "-v", "error", "-show_format", "-of", "json", "/tmp/out.mp3"],
+                                      check=True, capture_output=True, text=True).stdout)
+    volume = subprocess.run(["ffmpeg", "-hide_banner", "-i", "/tmp/out.mp3", "-af", "volumedetect", "-f", "null", "-"],
+                            capture_output=True, text=True).stderr
+    mean = float(re.search(r"mean_volume: (-?[\d.]+) dB", volume).group(1))
+    seconds = float(probe["format"]["duration"])
+    print(f"SELFTEST: {seconds:.1f}s of cover in {took:.0f}s ({'GPU ' + GPU if ON_GPU else 'CPU'}), {len(audio)} bytes, mean volume {mean} dB")
+    assert seconds > 10 and mean > -40, "the cover is too short or silent"
 
 
 @app.function(image=web_image, timeout=60, max_containers=2)
@@ -216,7 +268,9 @@ def web():
 
     @api.get("/health")
     def health():
-        return {"ok": True, "dailyLimit": DAILY_LIMIT}
+        used = usage.get(datetime.date.today().isoformat(), 0)
+        return {"ok": True, "device": "gpu" if ON_GPU else "cpu", "maxSeconds": MAX_SONG_SECONDS,
+                "dailyLimit": DAILY_LIMIT, "leftToday": max(0, DAILY_LIMIT - used)}
 
     @api.post("/cover", status_code=202)
     async def start(request: Request, song: UploadFile = File(...), voice: UploadFile = File(...),
