@@ -49,6 +49,7 @@ jobs:
       # the free monthly credits.
       - name: Deploy the worker (GPU if the account has it, else CPU)
         if: steps.check.outputs.skip != 'true'
+        timeout-minutes: 30
         run: |
           set -o pipefail
           if VOICE_COVER_GPU=T4 modal deploy modal/voice_cover.py 2>&1 | tee deploy.log; then
@@ -63,7 +64,8 @@ jobs:
 
       - name: Download the models into Modal's cache
         if: steps.check.outputs.skip != 'true'
-        run: modal run modal/voice_cover.py::prefetch
+        timeout-minutes: 25
+        run: bash modal/run_or_stop.sh prefetch
 
       # What the app asks when Voice Cover is opened.
       - name: Check the address the app uses
@@ -80,4 +82,5 @@ jobs:
 
       - name: Make one real cover, as a test
         if: steps.check.outputs.skip != 'true'
-        run: modal run modal/voice_cover.py::selftest
+        timeout-minutes: 45
+        run: bash modal/run_or_stop.sh selftest

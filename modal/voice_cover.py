@@ -72,12 +72,22 @@ gpu_image = (
         "tqdm",
         "demucs==4.0.1",
     )
+    # descript-audio-codec brings a protobuf from 2022, and Modal's own client,
+    # which starts every container, can't load with it: the worker crashed at
+    # each start and was started again for ever. It works with a newer one.
+    .run_commands(
+        "pip install --no-deps 'protobuf>=5.29,<6'",
+        "python -c 'from google.protobuf.internal import builder; import dac, demucs.pretrained, torchaudio'",
+    )
     .run_commands(
         "git clone https://github.com/Plachtaa/seed-vc /seed-vc",
         f"cd /seed-vc && git checkout {SEED_VC_COMMIT}",
         # Half precision is for GPUs; on CPU the model runs in full precision.
         "sed -i 's/dtype=torch.float16):/dtype=torch.float16, enabled=self.device.type != \"cpu\"):/' /seed-vc/seed_vc_wrapper.py",
         "grep -c 'enabled=self.device.type' /seed-vc/seed_vc_wrapper.py",
+        # A package that is missing or doesn't fit stops the deploy here, not
+        # the first person's cover.
+        "cd /seed-vc && python -c 'import seed_vc_wrapper'",
     )
     .env({"HF_HOME": "/cache/hf", "TORCH_HOME": "/cache/torch", **SETTINGS})
 )
