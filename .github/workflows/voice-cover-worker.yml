@@ -55,7 +55,7 @@ jobs:
             echo "VOICE_COVER_GPU=T4" >> "$GITHUB_ENV"
           elif grep -qi "payment method" deploy.log; then
             echo "::notice::No payment method on Modal, so Voice Cover runs on CPU (a few minutes per cover)."
-            VOICE_COVER_GPU= modal deploy modal/voice_cover.py
+            VOICE_COVER_GPU= modal deploy modal/voice_cover.py 2>&1 | tee deploy.log
             echo "VOICE_COVER_GPU=" >> "$GITHUB_ENV"
           else
             exit 1
@@ -64,6 +64,19 @@ jobs:
       - name: Download the models into Modal's cache
         if: steps.check.outputs.skip != 'true'
         run: modal run modal/voice_cover.py::prefetch
+
+      # What the app asks when Voice Cover is opened.
+      - name: Check the address the app uses
+        if: steps.check.outputs.skip != 'true'
+        run: |
+          url=$(grep -oE 'https://[a-z0-9.-]+\.modal\.run' deploy.log | tail -1)
+          echo "The worker answers at $url"
+          curl -sS --fail --retry 5 --retry-all-errors --retry-delay 5 --max-time 90 "$url/health"; echo
+          if [ "$url" != "$APP_URL" ]; then
+            echo "::warning::The app asks $APP_URL. Set VITE_VOICE_COVER_URL=$url where the site is built, or change frontend/src/lib/voiceCoverEngine.js."
+          fi
+        env:
+          APP_URL: https://vetrivel44-bit--vetroai-voice-cover-web.modal.run
 
       - name: Make one real cover, as a test
         if: steps.check.outputs.skip != 'true'
