@@ -18,12 +18,22 @@
 // message never waits for the planner; the planner may still say no.
 
 const { isMathsProblem, isQuestionBatch } = require("./councilService");
-const { unsupportedFigures, wrongSums, wrongTotals } = require("./answerCheck");
+const { unsupportedFigures, sumProblems } = require("./answerCheck");
+const { queryTerms } = require("./searchPassages");
 const { FEELINGS_PATTERN, isOwnTalk } = require("./liveInfoIntent");
 const { calculate } = require("../utils/calc");
 
 const MAX_AGENTS = 5;
-const PLAN_TIMEOUT_MS = 9000;
+// GPT-OSS plans in 6 to 11 seconds and the limit was 9, so about half the big
+// requests lost their team without a word. A second, quicker model starts when
+// the first hasn't answered by PLAN_BACKUP_MS (or fails). The first one's plan is
+// the better one, so it is waited for until PLAN_PREFER_MS.
+const PLAN_TIMEOUT_MS = 16000;
+const PLAN_BACKUP_MS = 6000;
+const PLAN_PREFER_MS = 11000;
+// One model call of an agent: a model that hangs is left for the next one,
+// instead of taking all of the agent's time with it.
+const CALL_TIMEOUT_MS = 28000;
 const AGENT_TIMEOUT_MS = 60000;
 // The whole team. What is finished by then is used; the rest is left out.
 const TEAM_TOTAL_MS = 100000;
@@ -47,7 +57,8 @@ const QUESTION_WORDS = /\b(?:what|when|who|which|where|why|how)\b/gi;
 // A result with totals in it, whose sums must come from the calculator.
 const HAS_TOTALS = /\b(?:total|break-?even|monthly|per month|profit|overall|sum|budget)\b/i;
 const amountsIn = (text) => (String(text).match(/(?:₹|\$|€|£|\brs\.?\s?)\s?\d/gi) || []).length;
-const DO_THE_SUMS = `Before this can be used, work out every total and result with the calculator. First think what belongs in it: every cost, once, in the right unit (1 lakh = 100000). For a break-even or a profit, take off what each sale itself costs (ingredients or materials, packaging, commission and the tax on it) before dividing the fixed costs by what is left; if a figure like the ingredient cost wasn't found, use a usual share and call it an estimate.
+const BREAK_EVEN = "For a break-even or a profit, take off what each sale itself costs (ingredients or materials, packaging, commission and the tax on it), then divide the fixed MONTHLY costs (rent, wages, power, marketing) by what is left, and that by 30 for a day. Never divide the one-time setup cost for it, and don't count ingredients again in the monthly costs; if a figure like the ingredient cost wasn't found, use a usual share (food: about 35% of the price) and call it an estimate.";
+const DO_THE_SUMS = `Before this can be used, work out every total and result with the calculator. First think what belongs in it: every cost, once, in the right unit (1 lakh = 100000). ${BREAK_EVEN}
 Reply with only CALC: and one sum per line, for example:
 CALC:
 fixed = 15000 + 80000 + 5000
@@ -101,7 +112,10 @@ const textOf = (m) => (typeof m?.content === "string" ? m.content : "");
 const tidy = (text) => String(text || "").replace(/<think>[\s\S]*?<\/think>/gi, "").replace(/<\/?think>/gi, "").replace(/\n{3,}/g, "\n\n").trim();
 const clean = (value, max) => String(typeof value === "string" ? value : "").replace(/\s+/g, " ").trim().slice(0, max);
 
-const ADDS_UP = /\b(?:budget|costs?|total|expenses?|calculator)\b/i;
+const ADDS_UP = /\b(?:budget|costs?|total|expenses?|calculator|break.?even|profit|financ\w*)\b/i;
+
+const NEEDS_FACTS = /\b(?:find|research|identify|list|compare|look up|gather|competitors?|market|demand|prices?|fees?|fares?|rates?|licen[cs]\w*|permits?|costs?|specs?|reviews?|requirements?|current|latest)\b/i;
+const TASK_VERB = /^(?:find|research|identify|list|compare|gather|bring|back|provide|give|include|including|determine|calculate|estimate|each|exactly|report|details?)$/i;
 
 /** The planner's reply as a checked list of agents; [] when there is no team to make. */
 function readPlan(reply) {
@@ -122,6 +136,11 @@ function readPlan(reply) {
   // planner listed (one guessed the hotel instead of waiting for it).
   const last = agents[agents.length - 1];
   if (last && ADDS_UP.test(last.name)) last.after = agents.slice(0, -1).map((a) => a.id);
+  // Facts come from a search. A quick planner forgot them, and the agents made
+  // up competitors and fees: the task itself is searched then.
+  for (const a of agents) {
+    if (!a.searches.length && !a.after.length && NEEDS_FACTS.test(`${a.name} ${a.task}`)) a.searches = [queryTerms(a.task).filter((w) => !TASK_VERB.test(w)).slice(0, 12).join(" ")];
+  }
   return agents.length >= 2 ? agents : [];
 }
 
@@ -143,19 +162,42 @@ function within(promise, ms, controller) {
  * the reply is then written the usual way). `ask(messages, options)` runs a
  * model.
  */
-async function planTeam({ query, history = [], clockText = "", ask, signal, timeoutMs = PLAN_TIMEOUT_MS }) {
+async function planTeam({ query, history = [], clockText = "", ask, signal, timeoutMs = PLAN_TIMEOUT_MS, backupMs = PLAN_BACKUP_MS, preferMs = PLAN_PREFER_MS }) {
   const controller = new AbortController();
   const stop = () => controller.abort(new Error("stopped"));
   signal?.addEventListener?.("abort", stop, { once: true });
   const earlier = conversation(history);
+  const messages = [
+    { role: "system", content: `${PLAN_INSTRUCTIONS}\n\n${clockText}` },
+    { role: "user", content: `${earlier ? `Conversation so far:\n${earlier}\n\n` : ""}Request: ${String(query).slice(0, 4000)}` },
+  ];
+  // "No agents" is an answer; a reply that isn't a plan at all isn't.
+  const planBy = async (n) => {
+    const reply = await ask(messages, { try: n, signal: controller.signal });
+    if (!/"agents"\s*:\s*\[/.test(String(reply))) throw new Error("not a plan");
+    return readPlan(reply);
+  };
+  let waiting;
+  let preferring;
   try {
-    return readPlan(await within(ask([
-      { role: "system", content: `${PLAN_INSTRUCTIONS}\n\n${clockText}` },
-      { role: "user", content: `${earlier ? `Conversation so far:\n${earlier}\n\n` : ""}Request: ${String(query).slice(0, 4000)}` },
-    ], { try: 0, signal: controller.signal }), timeoutMs, controller));
+    const first = planBy(0);
+    const second = Promise.race([
+      new Promise((resolve) => { waiting = setTimeout(resolve, backupMs); }),
+      first.then(() => new Promise(() => {}), () => {}),
+    ]).then(() => planBy(1));
+    // The backup's plan counts once the first model has failed or had its time.
+    const backup = Promise.all([second, Promise.race([
+      first.then(() => new Promise(() => {}), () => {}),
+      new Promise((resolve) => { preferring = setTimeout(resolve, preferMs); }),
+    ])]).then(([plan]) => plan);
+    return await within(Promise.any([first, backup]), timeoutMs, controller);
   } catch {
     return [];
   } finally {
+    clearTimeout(waiting);
+    clearTimeout(preferring);
+    // Whichever model is still writing has lost the race.
+    controller.abort(new Error("planned"));
     signal?.removeEventListener?.("abort", stop);
   }
 }
@@ -173,7 +215,8 @@ function agentPrompt({ agent, agents, query, clockText, canSearch }) {
 - Bring back exactly what the task asks, with specifics: names, figures, dates, places. Under 300 words, plain short points, no introduction and no closing.
 - Current or specific facts (prices, timings, scores, who holds a role) come only from the search results. Cite them with their numbers, like [3]. The newest dated result wins.
 - Never invent a name, price, date or link. Say in a few words what you couldn't confirm. An estimate of your own is labelled "estimate"; a price another agent found is used as it is, never replaced by a guess.
-- Settled, well-known facts may come from what you know.`,
+- Settled, well-known facts may come from what you know.
+- A journey's times: departure and arrival of one and the same service, as the results give them. A list's first and last bus are departures, not an arrival.${/break.?even|profit/i.test(`${agent.name} ${agent.task}`) ? `\n- ${BREAK_EVEN}` : ""}`,
     `Instead of your result you may reply with only one of these, when you really need it:
 ${canSearch ? "- SEARCH: <one short web search>   (once, when the results lack a fact the task needs)\n" : ""}- CALC: and then one sum per line, like "stay = 3 * 2500" and "total = stay + 1800"   (once; always do this first when your result has a total, a cost for several people or days, or a budget: never add up in your head; + - * / and round, sum, min, max; plain numbers without units)`,
   ].filter(Boolean).join("\n\n");
@@ -189,7 +232,7 @@ ${canSearch ? "- SEARCH: <one short web search>   (once, when the results lack a
  * "failed", report, searches, sources, ms }], ms }.
  * Resolves to { agents, sources, context, check, ms }: `sources` in citation order.
  */
-async function runTeam({ agents, query, clockText = "", ask, search = null, onUpdate, signal, check = false, tries = 2, timeoutMs = AGENT_TIMEOUT_MS, totalMs = TEAM_TOTAL_MS }) {
+async function runTeam({ agents, query, clockText = "", ask, search = null, onUpdate, signal, check = false, tries = 2, timeoutMs = AGENT_TIMEOUT_MS, callMs = CALL_TIMEOUT_MS, totalMs = TEAM_TOTAL_MS }) {
   const started = Date.now();
   const sources = [];
   const numberFor = (r) => {
@@ -220,9 +263,18 @@ async function runTeam({ agents, query, clockText = "", ask, search = null, onUp
 
   // Figures and names its sources don't have, and sums that are wrong.
   const problemsIn = (agent, report) => {
-    if (!agent.context) return [...wrongSums(report), ...wrongTotals(report)];
+    if (!agent.context) return sumProblems(report);
     const evidence = `${agent.context}\n${agent.sums}\n${query}\n${agent.task}\n${clockText}\n${agent.after.map((id) => team[id - 1].report).join("\n")}`;
     return unsupportedFigures(report, evidence, { sums: evidence });
+  };
+
+  // One model call, with its own limit inside the agent's.
+  const call = async (messages, n, control) => {
+    const own = new AbortController();
+    const stop = () => own.abort(new Error("stopped"));
+    if (control.signal.aborted) stop();
+    control.signal.addEventListener("abort", stop, { once: true });
+    try { return await within(ask(messages, { try: n, signal: own.signal }), callMs, own); } finally { control.signal.removeEventListener("abort", stop); }
   };
 
   // One try at the task, by one model.
@@ -242,7 +294,7 @@ async function runTeam({ agents, query, clockText = "", ask, search = null, onUp
     let kept = null;
     for (let round = 0; round < MAX_ROUNDS; round++) {
       set(agent, "working");
-      const reply = tidy(await ask(messages, { try: n, signal: control.signal }));
+      const reply = tidy(await call(messages, n, control));
       if (control.signal.aborted) throw new Error("stopped");
       const last = round === MAX_ROUNDS - 1;
       const sums = reply.match(CALC);
@@ -347,6 +399,7 @@ Your agents each worked on one part of the user's latest message. Write the one 
 - Copy totals and results from "Worked out" exactly as they are, with the same assumptions; don't work them out again or change a figure on the way (1.5 lakh is 1,50,000, not 15,00,000). A total you show equals the rows you show above it.
 - Where two results disagree, or one differs from the search results, use the best-supported, newest value.
 - Say which figures are estimates.
+- If they said how much money they have, hold the total against it: say plainly if it is enough, and what is left or missing. A total above their money is NOT covered by it.
 - Keep the [n] citation numbers exactly as given, each on the claim it supports.
 - Never fill a gap with a guess: say briefly what couldn't be confirmed. Name a hotel, shop, product or service with a price only when an agent's result or the search results name it.
 - A sum of what you show must be right; an extra like "contingency" is what is left, not a new cost.

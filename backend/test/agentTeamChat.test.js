@@ -73,3 +73,24 @@ test("a model the person picked, Voice Mode and AGENT_TEAM=off never start a tea
   t.after(() => { config.agentTeamEnabled = true; });
   assert.equal(planned(await chat(t, model(PLAN))), false);
 });
+
+test("a model that only thought is asked once more to write the answer, before any other model", async (t) => {
+  const written = [];
+  let tries = 0;
+  const thoughtOnly = (async function* () {
+    yield `data: ${JSON.stringify({ choices: [{ delta: { reasoning_content: "I should list the hotels and then the food." } }] })}\n`;
+    yield `data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: "stop" }] })}\n`;
+    yield "data: [DONE]\n";
+  })();
+  const models = [];
+  const undo = [["isConfigured", (name) => name === "airouter"], ["getAvailableProviders", () => []], ["updateMetrics", () => {}],
+    ["getAdapter", () => ({ reasonsNatively: () => true, reasoningAlwaysOn: () => true, generateStream: async (messages, o = {}) => { models.push(o.airouterModel); written.push(messages.at(-1).content); tries += 1; return tries === 1 ? thoughtOnly : say("Here is the answer."); } })],
+  ].map(([name, value]) => { const was = providerManager[name]; providerManager[name] = value; return () => { providerManager[name] = was; }; });
+  t.after(() => undo.forEach((f) => f()));
+  const out = [];
+  await orchestrator.processRequest("w", { messages: [{ role: "user", content: "write a short note about rain" }], mode: "normal", provider: "Auto", webSearch: "false" }, { write: (c) => out.push(c), end() {}, writableEnded: false, locals: {} });
+  assert.match(out.join(""), /Here is the answer\./);
+  assert.equal(tries, 2);
+  assert.match(written[1], /You thought about this but wrote no answer/);
+  assert.equal(models[0], models[1], "the same model, not the slow next one");
+});

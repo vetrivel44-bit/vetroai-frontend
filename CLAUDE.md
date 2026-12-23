@@ -31,7 +31,9 @@ streaming) must keep these rules:
    continues from there with `LOOP_CONTINUE_PROMPT`. A drawing restarted
    inside its unfinished block replaces it (`frontend/src/lib/fences.js`), and
    a broken drawing is never shown as code. Tested in `backend/test/loopGuard.test.js`.
-7. Current limits: reply start 90s (vision 150s, AI Router 180s, Sarvam 75s),
+7. **Thinking without an answer isn't an answer.** When a model stops after its
+   thinking, the same one is asked once more to write it (`WRITE_IT_PROMPT`).
+8. Current limits: reply start 90s (vision 150s, AI Router 180s, Sarvam 75s),
    retry budget for a picked model 10 min, council member 45s / council 75s.
    Raise them if needed; don't lower them without the owner asking.
 
@@ -92,6 +94,13 @@ that needs others' results waits for them. The writer joins the results.
 - A job in several parts goes to the agents even when the mode picker calls it
   research (`isTeamJob`); a report or in-depth analysis stays with DeepSearch,
   whose own sums and totals are checked too.
+- **The plan must arrive:** GPT-OSS needs 6 to 11 s to plan. A second, quick
+  model starts at 6 s and is used when the first fails or passes 11 s
+  (`planTeam`). An agent that needs facts always gets a search, and a model
+  that hangs is left for the next after 28 s.
+- Business sums: a month's orders told as a day's, a break-even from the setup
+  cost or without the food are found (`sumProblems`). A long answer is
+  corrected in place (`edits`), not written out again.
 - Shown live in the thinking panel (`agents` event, `ResponseProcess.jsx`).
   `AGENT_TEAM=off` turns it off.
 
@@ -123,7 +132,9 @@ Tested in `backend/test/audioOverview.test.js`, `frontend/test/audioOverview.tes
 
 `modal/voice_cover.py`: on CPU without a payment method on Modal, on a T4 with
 one; the deploy workflow picks, then makes one real cover as a test. When the
-worker can't be used the panel says why (`workerProblem`). Don't bring back
+worker can't be used the panel says why (`workerProblem`). Its image must keep
+protobuf 5 (installed last): with descript-audio-codec's old one Modal can't
+start the containers, and retries for ever. Don't bring back
 the Hugging Face Spaces.
 
 ## Phone and PC show different tools (owner's choice)

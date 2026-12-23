@@ -148,6 +148,8 @@ Code must run without errors the first time: every import and name defined, neve
 
 # CODE: OPTIMAL TIME COMPLEXITY
 Use the lowest time complexity known for the problem (hash maps, two pointers, binary search, heaps, DP...), never brute force when faster exists; correctness first. After algorithmic code add "Time: O(..) · Space: O(..)".`;
+// GPT-OSS sometimes thinks its answer through and stops without writing it.
+const WRITE_IT_PROMPT = "You thought about this but wrote no answer. Write the complete answer to my message above now, as your reply to me.";
 const CONTINUE_PROMPT = "Your previous reply was cut off. Continue it exactly from where it stopped: do not repeat anything already written, do not restart or summarise, and keep any open code block or ```sketch block going.";
 
 // A whole document for download (the app's [FILE REQUEST], a question
@@ -975,6 +977,7 @@ How to use them:
     let attempts = 0;
     let continuations = 0;
     let roomRetries = 0;
+    let writeItNow = false;
     const attemptedProviders = new Set();
     // A model picked in the model picker answers alone: a timeout, a busy
     // moment or an empty reply is tried again on the same model, never handed
@@ -1102,8 +1105,11 @@ How to use them:
       && !params.forceSearch && !params._codeRounds && !isQuizBrief(userQuery) && !FLASHCARDS_REQUEST.test(userQuery)
       && !isDocumentRequest(params.systemPrompt) && !isCodeRequest(userQuery)
       && agentTeam.mayNeedTeam({ query: userQuery, mode, effort: params.effort, enabled: config.agentTeamEnabled });
+    // Auto's first model, then its lightest: agents have seconds, and the
+    // middle one (GLM) often takes most of a minute.
+    const agentModels = [autoModels[0], ...autoModels.slice(1).reverse()];
     const askAgentModel = async (agentMessages, { try: n = 0, signal } = {}) => {
-      const model = autoModels[n % autoModels.length];
+      const model = agentModels[n % agentModels.length];
       const brief = /gpt-oss/i.test(model) ? [{ role: "system", content: "Reasoning: low" }] : [];
       return this.askQuietly("airouter", [...brief, ...agentMessages], { airouterModel: model, temperature: 0.2, maxTokens: AGENT_MAX_TOKENS, signal });
     };
@@ -1639,7 +1645,9 @@ How to use them:
         // adapter's own request kept running.
         const attemptMessages = resumeText
           ? [...promptFor(currentProviderName), { role: "assistant", content: resumeText }, { role: "user", content: afterLoop ? LOOP_CONTINUE_PROMPT : CONTINUE_PROMPT }]
-          : promptFor(currentProviderName);
+          : writeItNow
+            ? [...promptFor(currentProviderName), { role: "user", content: WRITE_IT_PROMPT }]
+            : promptFor(currentProviderName);
         // A model that thinks before it answers (AI Router's DeepSeek, Ling,
         // Qwen) spends the same token budget on the thinking first: at
         // Medium's 4096 it used all of it thinking and wrote no answer. It
@@ -1719,6 +1727,17 @@ How to use them:
             attemptedProviders.delete(currentProviderName);
             logger.info("AIOrchestrator.moreRoomToThink", { reqId, provider: currentProviderName, maxTokens: options.maxTokens });
             this.sendVetroEvent(res, "status", "Still thinking it through…");
+            continue;
+          }
+          // It finished thinking and stopped there: asked once more, the same
+          // model writes it in seconds. The next one in Auto's list can take
+          // minutes to start. Doesn't use up a try either.
+          if (streamInfo.reasoningChars > 0 && thinksAlways && !writeItNow && !params.signal?.aborted) {
+            writeItNow = true;
+            attempts--;
+            attemptedProviders.delete(currentProviderName);
+            logger.info("AIOrchestrator.thoughtButDidNotWrite", { reqId, provider: currentProviderName, finish: streamInfo.finishReason || null });
+            this.sendVetroEvent(res, "status", "Writing the answer…");
             continue;
           }
           if (streamInfo.reasoningChars > 0 && !options?.light) {
@@ -1850,12 +1869,15 @@ How to use them:
               now: clockLine(params.clock || {}),
               sums: teamBrief,
               sumsOnly: researched,
+              // The agents' results come first; every page they read would
+              // take the model longer than there is.
+              ...(teamBrief || researched ? { shown: `${teamBrief}\n${webContext.slice(0, 14000)}\n${said}` } : {}),
               ask: (prompt) => {
                 this.sendVetroEvent(res, "status", "Checking the figures…");
                 return airouterAdapter.complete([...brief, { role: "user", content: prompt }], { temperature: 0.1, maxTokens: 16000, timeoutMs: ANSWER_CHECK_MS, model });
               },
             });
-            if (result.notes.length) logger.info("AIOrchestrator.answerCheck", { reqId, notes: result.notes, corrected: !!result.text, ms: Date.now() - checkStarted });
+            if (result.notes.length) logger.info("AIOrchestrator.answerCheck", { reqId, notes: result.notes, corrected: !!result.text, ...(result.error ? { error: result.error } : {}), ms: Date.now() - checkStarted });
             if (result.text) {
               this.sendVetroEvent(res, "content_replace", { find: finalText, replace: result.text });
               finalText = result.text;
