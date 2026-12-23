@@ -237,7 +237,7 @@ function datedLabel(r) {
 }
 
 // Searches of one question: at most this many, so it stays quick and cheap.
-const MAX_QUERIES = 3;
+const MAX_QUERIES = 4;
 // Sources given to the model and shown; the numbers are the same in both.
 const MAX_SOURCES = 12;
 

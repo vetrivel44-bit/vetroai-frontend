@@ -123,46 +123,86 @@ const TOTAL_LINE = /\b(?:grand total|total|altogether|in all|one-?time|overall|a
 // "Total" of something the list above doesn't add up to.
 const NOT_A_SUM = /\b(?:budget|savings?|under|limit|per (?:person|day|night|order|month each)|average|remaining|left|balance|buffer|orders?|revenue|market)\b/i;
 
+// A table's money column, by its heading; and one whose rows aren't summed.
+const MONEY_HEAD = /[₹$€£]|\b(?:rs|inr|usd|costs?|prices?|amounts?|fares?|fees?|expenses?|spend|totals?)\b/i;
+const RATE_HEAD = /\b(?:per|each|rate|unit|nightly)\b/i;
+const HAS_CURRENCY = new RegExp(CURRENCY, "i");
+// A row with no amount that isn't simply nothing: "18 % of sales", "varies".
+const NO_COST = /^(?:|[-–—]+|free|nil|none|included|n\/?a|0)$/i;
+
 /**
  * Totals that don't match their own list or table: costs that came to
  * ₹9,56,000 were headed "Setup: ₹41,06,000". Ranges count as wrong only when
- * the total can't be reached at all.
+ * the total can't be reached at all. In a table, a total is held against its
+ * own column: the last number in a row can be a source ("[16]") or a note.
  */
 function wrongTotals(text) {
   const notes = [];
   const lines = String(text || "").replace(/```[\s\S]*?```/g, " ").split("\n");
   let items = [];
   let heading = "";
-  const compare = (line, said) => {
-    if (items.length < 3 || !said) return;
-    const low = items.reduce((n, x) => n + x.low, 0);
-    const high = items.reduce((n, x) => n + x.high, 0);
+  let table = null;
+  const compare = (line, said, amounts = items) => {
+    if (amounts.length < 3 || !said) return;
+    const low = amounts.reduce((n, x) => n + x.low, 0);
+    const high = amounts.reduce((n, x) => n + x.high, 0);
     if (said.high < low * 0.97 || said.low > high * 1.03) {
       const makes = low === high ? low : `${low} to ${high}`;
       notes.push(`the total in "${plain(line).replace(/[|#]/g, " ").replace(/\s+/g, " ").trim().slice(0, 90)}" doesn't match its list, which makes ${makes}`);
     }
   };
+  const inCell = (cell) => moneyRange(String(cell || "").replace(/\([^)]*\)|\[\d+\]/g, " "), true);
+  const column = (c) => table.rows.map((r) => inCell(r[c])).filter(Boolean);
+  // Something in the column has no figure, so the total may well be higher.
+  const openEnded = (c) => table.rows.some((r) => !inCell(r[c]) && !NO_COST.test(String(r[c] || "").trim()));
+  const isMoney = (c, cell = "") => c > 0 && !RATE_HEAD.test(table.head[c] || "") && (MONEY_HEAD.test(table.head[c] || "") || HAS_CURRENCY.test(cell));
   const close = () => {
-    if (TOTAL_LINE.test(plain(heading)) && !NOT_A_SUM.test(heading)) compare(heading, moneyRange(plain(heading).replace(/\([^)]*\)/g, " ")));
+    if (TOTAL_LINE.test(plain(heading)) && !NOT_A_SUM.test(heading)) {
+      const said = moneyRange(plain(heading).replace(/\([^)]*\)/g, " "));
+      if (table && !table.done) {
+        const c = table.head.map((_h, n) => n).reverse().find((n) => isMoney(n) && column(n).length >= 3);
+        if (c && !openEnded(c)) compare(heading, said, column(c));
+      } else if (!table) compare(heading, said);
+    }
     items = [];
+    table = null;
   };
   for (const full of lines) {
     const raw = full.slice(0, LINE_CHARS);
     const line = plain(raw).trim();
-    if (!line || /^\|?[\s:|-]+\|?$/.test(line)) continue;
-    const isRow = line.startsWith("|");
-    const isItem = isRow || /^\s*(?:[-*•]|\d+[.)])\s+/.test(raw);
-    const cells = isRow ? line.split("|").map((c) => c.trim()).filter(Boolean) : [];
-    // A row's amount is its last cell; a bullet's is what follows its last colon.
+    if (!line) continue;
+    if (/^\|?[\s:|-]+\|?$/.test(line)) {
+      // The line under a table's headings.
+      if (line.includes("|") && table && table.rows.length === 1 && !table.head.length) table.head = table.rows.pop();
+      continue;
+    }
+    if (line.startsWith("|")) {
+      const cells = line.replace(/^\||\|$/g, "").split("|").map((c) => c.trim());
+      table = table || { head: [], rows: [], done: false };
+      const name = cells[0].replace(/\([^)]*\)/g, " ");
+      if (/\bsub-?\s?total\b/i.test(name)) table.done = true;
+      if (!TOTAL_LINE.test(name) || !table.rows.length) { table.rows.push(cells); continue; }
+      if (!table.done && !NOT_A_SUM.test(name)) {
+        cells.forEach((cell, c) => {
+          const said = isMoney(c, cell) ? inCell(cell) : null;
+          if (!said) return;
+          const amounts = column(c);
+          const over = said.low > amounts.reduce((n, x) => n + x.high, 0);
+          if (!(over && openEnded(c) && !/\bexclud|\bwithout\b/i.test(cells[0]))) compare(raw, said, amounts);
+        });
+      }
+      table.done = true;
+      continue;
+    }
+    const isItem = /^\s*(?:[-*•]|\d+[.)])\s+/.test(raw);
+    // A bullet's amount is what follows its last colon.
     const bare = line.replace(/\([^)]*\)/g, " ");
-    const amount = isRow
-      ? moneyRange((cells.slice(1).reverse().find((c) => /\d/.test(c) && !/%/.test(c)) || "").replace(/\([^)]*\)/g, " "), true)
-      : moneyRange(bare.includes(":") ? bare.slice(bare.lastIndexOf(":") + 1) : bare);
-    const name = isRow ? cells[0] || "" : bare.split(":")[0];
+    const amount = moneyRange(bare.includes(":") ? bare.slice(bare.lastIndexOf(":") + 1) : bare);
+    const name = bare.split(":")[0];
     if (TOTAL_LINE.test(name) && amount && items.length) {
       if (!NOT_A_SUM.test(name)) compare(raw, amount);
       items = []; heading = "";
-    } else if (isItem) {
+    } else if (isItem && !table) {
       if (amount) items.push(amount);
     } else {
       // A sentence or heading: the end of one list, maybe the start of the next.
@@ -171,7 +211,7 @@ function wrongTotals(text) {
     }
   }
   close();
-  return notes;
+  return [...new Set(notes)];
 }
 
 /** Could `n` be worked out from these amounts: one of them times a small number, or two of them added? */
@@ -209,13 +249,33 @@ function unknownNames(answer, evidence) {
   return [...new Set(notes)];
 }
 
+// Posts whose holder changes. (searchIntentService makes sure they are searched.)
+const HOLDER_ROLE = /\b(?:governor|president|prime minister|chief minister|finance minister|home minister|chief justice|secretary[- ]general|ceo|chief executive|chair(?:man|woman|person)|captain|head coach|mayor)\b/i;
+const NAME = "((?:(?:Mr|Mrs|Ms|Dr|Shri|Smt|Sir)\\.?\\s+)?\\p{Lu}[\\p{L}'’-]+(?:\\s+\\p{Lu}[\\p{L}.'’-]*){1,3})";
+const HOLDER_AFTER = new RegExp(`^[^.;:|\\n]{0,70}?\\b(?:is|remains)\\s+(?:currently\\s+|now\\s+|still\\s+)?${NAME}`, "u");
+const HOLDER_BEFORE = new RegExp(`${NAME}\\s+(?:is|remains)\\s+(?:currently\\s+|now\\s+|still\\s+)?(?:the\\s+)?[^.;:|\\n]{0,40}$`, "u");
+/** People said to hold a post now whom no result names: remembered, so maybe the one before. */
+function unknownHolders(answer, evidence) {
+  const known = ` ${plain(evidence).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ")} `;
+  const text = plain(answer);
+  const notes = [];
+  for (const m of text.matchAll(new RegExp(HOLDER_ROLE, "gi"))) {
+    const after = text.slice(m.index + m[0].length, m.index + m[0].length + 140).match(HOLDER_AFTER);
+    const before = text.slice(Math.max(0, m.index - 110), m.index).match(HOLDER_BEFORE);
+    const name = (after || before)?.[1].replace(/[.'’]+$/, "").trim();
+    const last = name?.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim().split(" ").pop();
+    if (last && !known.includes(` ${last} `)) notes.push(`"${name}" as ${m[0].toLowerCase()} is not in the results, and who holds that post changes`);
+  }
+  return [...new Set(notes)];
+}
+
 /** What in `answer` isn't backed by `evidence` (the results, the question, the chat). At most 8 notes. */
 function unsupportedFigures(answer, evidence, { sums = "" } = {}) {
   // Citations, links and code aren't claims.
   const text = plain(String(answer || "").replace(/```[\s\S]*?```/g, " ").replace(/\[\d+\]/g, " ").replace(/https?:\/\/\S+/g, " "));
   const known = plain(evidence);
   const numbers = new Set((known.match(/\d+(?:,\d{2,3})*(?:\.\d+)?/g) || []).map(toNumber));
-  const notes = [...wrongSums(answer), ...wrongTotals(answer), ...unknownNames(answer, evidence)];
+  const notes = [...wrongSums(answer), ...wrongTotals(answer), ...unknownNames(answer, evidence), ...unknownHolders(answer, evidence)];
   // `sums`: a text whose amounts of money may be multiplied and added up.
   const amounts = new Set([...plain(sums).matchAll(MONEY)].map((m) => toNumber(m[1])));
   const backed = (n) => {
@@ -251,12 +311,14 @@ function unsupportedFigures(answer, evidence, { sums = "" } = {}) {
 
 /**
  * The corrected answer, or null when nothing needs correcting or the
- * correction isn't better. `ask(prompt)` runs a model.
+ * correction isn't better. `ask(prompt)` runs a model. `sumsOnly`: only its
+ * own sums and totals are checked (a researched report cites its claims itself).
  */
-async function correctFigures({ question, answer, evidence, ask, now = "", sums = "" }) {
+async function correctFigures({ question, answer, evidence, ask, now = "", sums = "", sumsOnly = false }) {
   // Today without its year too: "a year ago, 22 Dec 2025" is worked out, not found.
   const known = `${evidence}\n${question}\n${now}\n${now.replace(/\b20\d\d\b/g, "")}`;
-  const notes = unsupportedFigures(answer, known, { sums });
+  const problems = (text) => (sumsOnly ? [...wrongSums(text), ...wrongTotals(text)] : unsupportedFigures(text, known, { sums }));
+  const notes = problems(answer);
   if (!notes.length) return { notes, text: null };
   const reply = String(await ask(`Correct an answer that was written from search results. ${now}
 
@@ -276,8 +338,8 @@ Check every figure, date and name in the answer against the results. For what is
 Reply with the corrected answer only: no notes about the corrections.`) || "").replace(/<think>[\s\S]*?<\/think>/g, "").trim();
   // A correction that threw half the answer away isn't one.
   if (reply.length < answer.length * 0.6) return { notes, text: null };
-  const left = unsupportedFigures(reply, known, { sums });
+  const left = problems(reply);
   return { notes, text: left.length < notes.length ? reply : null };
 }
 
-module.exports = { unsupportedFigures, wrongSums, wrongTotals, unknownNames, correctFigures, datesIn };
+module.exports = { HOLDER_ROLE, unsupportedFigures, wrongSums, wrongTotals, unknownNames, unknownHolders, correctFigures, datesIn };

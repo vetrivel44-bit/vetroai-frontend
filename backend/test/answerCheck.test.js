@@ -1,7 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 
-const { unsupportedFigures, wrongSums, wrongTotals, unknownNames, correctFigures } = require("../src/services/answerCheck");
+const { unsupportedFigures, wrongSums, wrongTotals, unknownNames, unknownHolders, correctFigures } = require("../src/services/answerCheck");
 const { asksForNow, withThisMonth } = require("../src/services/searchFreshness");
 const { rankResults, resultDate } = require("../src/services/searchRelevance");
 const { takeTurns } = require("../src/controllers/searchController");
@@ -109,6 +109,16 @@ test("a question with several parts is searched once for each", async (t) => {
   assert.deepEqual(turn.queries, ["RBI repo rate December 2026", "RBI repo rate December 2025", "RBI governor December 2026"]);
   assert.equal(turn.query, turn.queries[0]);
   assert.deepEqual((await intent.searchQueryForTurn({ query, clock: { now: NOW } })).queries, turn.queries, "kept in the cache too");
+
+  // The live question that named the governor before: four parts, and the
+  // rewriter left "who is the governor" out.
+  const four = "What is the RBI repo rate right now, when was it last changed, what was it one year ago, and who is the RBI governor?";
+  const rates = ["RBI repo rate current", "RBI repo rate last changed date", "RBI repo rate December 2025"];
+  const ask = async (q, lines) => { intent.clearCache(); intent.setModel(async () => lines.join("\n")); return (await intent.searchQueryForTurn({ query: q, clock: { now: NOW } })).queries; };
+  assert.deepEqual(await ask(four, rates), [...rates, "RBI governor December 2026"]);
+  assert.deepEqual(await ask(four, [...rates, "RBI policy date"]), [...rates, "RBI governor December 2026"], "four at most");
+  // "its governor" can't be searched by itself.
+  assert.equal(await ask("what is the RBI repo rate now and who is its governor?", ["RBI repo rate December 2026"]), undefined);
 });
 
 test("sums with units, division and brackets are checked; percentages and ranges are left alone", () => {
@@ -129,4 +139,36 @@ test("a total that doesn't match its own list or table is found", () => {
   assert.deepEqual(wrongTotals(table), []);
   assert.equal(wrongTotals(table.replace("20,752", "25,752")).length, 1);
   assert.deepEqual(wrongTotals("Budget: total savings ₹8,00,000\n- Rent: ₹15,000\n- Wages: ₹80,000\n- Power: ₹5,000"), []);
+});
+
+test("a table's total is held against its own column, not a source number or a note", () => {
+  const monthly = (total) => `| Expense | Monthly cost (₹) | Notes |\n|---|---|---|\n| Rent | 30\u202f000 | 1 k sq ft [16] |\n| Power | 10\u202f000 | |\n| Wages | 50\u202f000 | ₹15\u202f000 per cook, ₹10\u202f000 helper |\n| Ingredients | 80\u202f000 | 70 % of sales |\n| Marketing | 20\u202f000 | ads |\n| Commission | 18 % of sales | |\n| Other | 10\u202f000 | |\n| **Total (excluding commission)** | **≈ ₹${total}** | |`;
+  assert.match(wrongTotals(monthly("250\u202f000"))[0], /makes 200000$/);
+  assert.deepEqual(wrongTotals(monthly("200\u202f000")), []);
+  const cited = "| Item | Cost (₹) | Source |\n|---|---|---|\n| Rent | 30\u202f000–50\u202f000 | [16] |\n| Equipment | 80\u202f000–120\u202f000 | [16] |\n| Fit-out | 20\u202f000–40\u202f000 | [16] |\n| Licences | 3\u202f000–8\u202f000 | [10][16] |\n| Contingency (10 %) | 20\u202f000 | — |\n| **Total** | **≈ ₹200\u202f000–₹300\u202f000** | — |";
+  assert.deepEqual(wrongTotals(cited), [], "what the live server was told was wrong, and wasn't");
+  assert.equal(wrongTotals(cited.replace("₹200\u202f000–₹300\u202f000", "₹5,00,000")).length, 1);
+  // A row without a figure can make the total higher, and a rate isn't summed.
+  assert.deepEqual(wrongTotals("| Item | Cost |\n|---|---|\n| A | ₹100 |\n| B | ₹200 |\n| C | ₹300 |\n| D | varies |\n| Total | ₹900 |"), []);
+  assert.deepEqual(wrongTotals("| Leg | Fare per person | Total for 4 |\n|---|---|---|\n| Out | ₹614 | ₹2,456 |\n| Back | ₹1,076 | ₹4,304 |\n| Local | ₹50 | ₹200 |\n| Total | ₹99 | ₹6,960 |"), []);
+  assert.deepEqual(wrongTotals("| Item | Cost |\n|---|---|\n| A | ₹100 |\n| B | ₹200 |\n| Subtotal | ₹300 |\n| Tax | ₹30 |\n| Total | ₹330 |"), []);
+});
+
+test("a post's holder that no result names is found, whichever way round it is said", () => {
+  const results = "4 Dec 2026: RBI Governor Sanjay Malhotra said the repo rate rises to 6%.";
+  assert.match(unknownHolders("The current governor of the Reserve Bank of India is **Shaktikanta Das**.", results)[0], /"Shaktikanta Das" as governor/);
+  assert.equal(unknownHolders("Shaktikanta Das is the current RBI governor.", results).length, 1);
+  for (const fine of [
+    "The current governor of the Reserve Bank of India is **Sanjay Malhotra** [1].", "Sanjay Malhotra is the RBI governor.",
+    "Raghuram Rajan was the governor until 2016.", "The governor is expected to speak on Friday.", "The CEO is not named in the results.",
+  ]) assert.deepEqual(unknownHolders(fine, results), [], fine);
+});
+
+test("a researched report has only its own sums and totals checked", async () => {
+  const table = "| Item | Cost |\n|---|---|\n| Rent | ₹30,000 |\n| Wages | ₹50,000 |\n| Food | ₹80,000 |\n| Total | ₹2,50,000 |";
+  let asked = 0;
+  const run = (answer) => correctFigures({ question: "q", answer, evidence: "nothing", sumsOnly: true, ask: async () => { asked += 1; return answer.replace("2,50,000", "1,60,000"); } });
+  assert.equal((await run("Growth is 61% [2].")).text, null);
+  assert.equal(asked, 0, "figures it cites itself aren't questioned");
+  assert.match((await run(table)).text, /Total \| ₹1,60,000/);
 });

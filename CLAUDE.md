@@ -64,10 +64,10 @@ minutes (`backend/src/utils/keepAwake.js`).
   specific detail the results don't give is never guessed (`GROUNDING_RULE`).
   Answers from search are written at temperature 0.3.
 - **Now and dates:** a question about now is searched with this month and year
-  ("RBI repo rate December 2026"), one search per part of the question (three
-  at most), and every page is labelled with its date or the newest date on it.
+  ("RBI repo rate December 2026"), one search per part of the question (four
+  at most; "who is the governor?" always gets its own, `withHolders`), and every page is labelled with its date or the newest date on it.
 - **Figures are checked** (`answerCheck.js`): on Auto, a percentage, amount,
-  large number or date that isn't in the results, or a rise that doesn't add up, is corrected
+  large number or date that isn't in the results, or a rise that doesn't add up, or someone said to hold a post whom no result names, is corrected
   once from the same results (`content_replace`). Nothing wrong: no wait.
 - **"The ai wedding" may be news:** an open question ("tell about X", "the X")
   is also searched as "X news" (`openTopic`, `newsOnTopic`). When the reports
@@ -89,6 +89,9 @@ that needs others' results waits for them. The writer joins the results.
   sent back to it, then once more when a check finds a wrong sum or figure.
 - An unfinished agent's part is never made up; names with prices that no
   result mentions and sums that don't add up are corrected (`answerCheck.js`).
+- A job in several parts goes to the agents even when the mode picker calls it
+  research (`isTeamJob`); a report or in-depth analysis stays with DeepSearch,
+  whose own sums and totals are checked too.
 - Shown live in the thinking panel (`agents` event, `ResponseProcess.jsx`).
   `AGENT_TEAM=off` turns it off.
 
@@ -99,7 +102,8 @@ in the prompt. Free ways first: the transcript the app fetched (`ytContext`),
 then YouTube's captions; else a Gemini model on AI Router watches the video
 (`AIROUTER_VIDEO_MODEL`, about $0.025 for 13 minutes, sent as a `file` part
 with `media_type: "video/mp4"`; no other shape works). An answer that used too
-few tokens to have seen the video is thrown away. Notes are kept a day; each
+few tokens to have seen the video is thrown away. The reply is in the language
+of the user's words, not the video's. Notes are kept a day; each
 new watch counts as a premium message. Tested in `backend/test/videoReader.test.js`.
 
 ## Audio overview: two hosts, real feeling (owner's request)

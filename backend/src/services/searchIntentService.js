@@ -19,6 +19,8 @@ const { searchQueryFor } = require("./searchGrounding");
 const { needsLiveInfo, TIMELESS_MODES, LIVE_INFO_PATTERNS, CHAT_REFERENCE_PATTERNS, normalizeChatSpeak, plainReading, isAboutSelf, isSmallTalk, isFollowUpRequest, isPersonalOrCreative, isOwnTalk } = require("./liveInfoIntent");
 const { queryTerms } = require("./searchPassages");
 const decider = require("./deciderService");
+const { HOLDER_ROLE } = require("./answerCheck");
+const { withThisMonth } = require("./searchFreshness");
 
 // Waiting longer than this for a yes/no would hold up every reply.
 const DECIDE_TIMEOUT_MS = 2500;
@@ -193,6 +195,9 @@ async function decideSearch({ query, history = [], mode, clock, fast = false } =
 // on its own words finds pages about something else. The same small model
 // rewrites it into a search that names the subject, from the conversation.
 const REWRITE_TIMEOUT_MS = 2500;
+// Searches one message may need. The same limit is in searchController.
+const MAX_QUERIES = 4;
+
 const REWRITE_INSTRUCTIONS = `Rewrite the user's latest message as self-contained web search queries, using the conversation to fill in what it refers to: "it", "this movie", "he", "the price", "total", "reviews" and the like become the actual name being discussed (the film, person, team, product or place).
 
 - If the latest message is already a clear search, or starts a new subject, don't mix in the earlier one.
@@ -202,7 +207,7 @@ const REWRITE_INSTRUCTIONS = `Rewrite the user's latest message as self-containe
 - Turn relative times into real ones from today's date: "a year ago" is that month and year.
 - Short and specific, like something typed into a search engine. No answer, no explanation, no quotes, no numbering.
 
-Usually that is ONE query. Only when the message asks for different facts that one page wouldn't have, write one query for each, on its own line, the main one first, three at most. Example: "how much is a barrel of oil now, what was it a year ago and who leads OPEC", asked in May 2025, is
+Usually that is ONE query. Only when the message asks for different facts that one page wouldn't have, write one query for each, on its own line, the main one first, four at most. Leave no part out: "and who is the governor?" needs its own line. Example: "how much is a barrel of oil now, what was it a year ago and who leads OPEC", asked in May 2025, is
 crude oil price May 2025
 crude oil price May 2024
 OPEC secretary general May 2025
@@ -210,12 +215,30 @@ OPEC secretary general May 2025
 Reply with the query lines only.`;
 const rewriteCache = new Map();
 
-/** The queries in a reply, one per line, three at most. */
+/** The queries in a reply, one per line, four at most. */
 function cleanQueries(reply) {
   const lines = String(reply || "").replace(/<think>[\s\S]*?<\/think>/g, "").split(/\r?\n/)
     .map((l) => l.trim().replace(/^(?:[-*•]|\d[.)])\s+/, "").replace(/^(search\s*)?quer(?:y|ies)\s*\d*\s*:\s*/i, "").replace(/^["'`“”]+|["'`“”]+$/g, "").trim())
     .filter((q) => q.length >= 2 && q.length <= 200);
-  return [...new Set(lines)].slice(0, 3);
+  return [...new Set(lines)].slice(0, MAX_QUERIES);
+}
+
+// Who holds a post changes, and a model's memory of it is old: asked in the
+// same breath as a rate ("... and who is the RBI governor?") it was left out
+// of the searches, and the answer named the governor before.
+const HOLDER_ASKED = /\bwho(?:'s|\s+is|\s+are)\s+(?:the\s+)?(?:current\s+|present\s+|new\s+|now\s+)?([^?.,;!\n]{3,60}?)(?=\s+(?:right\s+now|now|currently|today|and|as\s+of)\b|[?.,;!\n]|$)/gi;
+const REFERS_BACK = /\b(?:its?|his|her|their|this|that|these|those|he|she|they)\b/i;
+/** The searches, with one for a post asked about that none of them covers. */
+function withHolders(queries, question, clock) {
+  const out = [...queries];
+  for (const m of String(question || "").matchAll(HOLDER_ASKED)) {
+    const role = m[1].trim();
+    const post = role.match(HOLDER_ROLE)?.[0].toLowerCase();
+    if (!post || REFERS_BACK.test(role) || out.some((q) => q.toLowerCase().includes(post))) continue;
+    if (out.length >= MAX_QUERIES) out.pop();
+    out.push(withThisMonth(role, clock?.now || new Date(), clock?.timeZone));
+  }
+  return out;
 }
 
 // A first message typed as a chat, not as a search: long, or opening with
@@ -294,7 +317,8 @@ async function searchQueryForTurn({ query, history = [], clock } = {}) {
     // Today's date (not the time) is known too: "RBI repo rate 22 December 2026" was refused
     // for its "22", and with it the searches for the question's other parts.
     const said = `${recent.join("\n")}\n${q}\n${plainReading(q)}\n${describeClock(clock || {}).date}`;
-    const queries = written.filter((one) => staysOnSubject(one, said, clock?.now));
+    const kept = written.filter((one) => staysOnSubject(one, said, clock?.now));
+    const queries = kept.length ? withHolders(kept, q, clock) : kept;
     const rewritten = queries[0];
     if (!rewritten) {
       logger.info("searchIntent.rewriteOffSubject", { original: q.slice(0, 80), rewritten: written.join(" | ").slice(0, 200) });
