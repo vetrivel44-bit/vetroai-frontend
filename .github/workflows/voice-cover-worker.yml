@@ -71,11 +71,10 @@ jobs:
       - name: Check the address the app uses
         if: steps.check.outputs.skip != 'true'
         run: |
-          url=$(grep -oE 'https://[a-z0-9.-]+\.modal\.run' deploy.log | tail -1)
-          echo "The worker answers at $url"
-          curl -sS --fail --retry 5 --retry-all-errors --retry-delay 5 --max-time 90 "$url/health"; echo
-          if [ "$url" != "$APP_URL" ]; then
-            echo "::warning::The app asks $APP_URL. Set VITE_VOICE_COVER_URL=$url where the site is built, or change frontend/src/lib/voiceCoverEngine.js."
+          if ! curl -sS --fail --retry 5 --retry-all-errors --retry-delay 5 --max-time 90 "$APP_URL/health"; then
+            url=$(grep -oE 'https://[a-z0-9.-]+\.modal\.run' deploy.log | tail -1)
+            echo "::error::The app asks $APP_URL, which doesn't answer. The worker is at $url: change frontend/src/lib/voiceCoverEngine.js."
+            exit 1
           fi
         env:
           APP_URL: https://vetrivel44-bit--vetroai-voice-cover-web.modal.run

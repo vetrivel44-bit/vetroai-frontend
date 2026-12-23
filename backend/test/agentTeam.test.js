@@ -204,3 +204,47 @@ test("a job in several parts goes to the agents even when it says research; a re
   ]) assert.equal(isTeamJob({ query: report }), false, report);
   assert.equal(isTeamJob({ query: job, enabled: false }), false);
 });
+
+test("a slow or broken planner is overtaken by a second one; its \"no agents\" is final", async () => {
+  const plan = JSON.stringify({ agents: [{ name: "Cost finder", task: "Find the costs of opening", searches: [], after: [] }, { name: "Break‑even analysis", task: "Work out the break-even orders", searches: [], after: [] }] });
+  const wait = (ms, value) => new Promise((r) => { setTimeout(() => r(value), ms); });
+  const run = async (byTry, extra = {}) => {
+    const asked = [];
+    const team = await planTeam({ query: "q", backupMs: 20, timeoutMs: 400, ask: (_m, { try: n }) => { asked.push(n); return byTry[n](); }, ...extra });
+    return { asked, names: team.map((a) => a.name), after: team.at(-1)?.after };
+  };
+  // Too slow: the second one's plan is used.
+  assert.deepEqual(await run([() => wait(2000, plan), async () => plan], { preferMs: 60 }), { asked: [0, 1], names: ["Cost finder", "Break‑even analysis"], after: [1] });
+  // A little late: still the first one's plan, which is the better one.
+  const better = plan.replace("Cost finder", "Better finder");
+  assert.equal((await run([() => wait(60, better), async () => plan], { preferMs: 300 })).names[0], "Better finder");
+  // Broken: the second starts at once.
+  assert.deepEqual((await run([async () => { throw new Error("down"); }, async () => plan], { backupMs: 100000 })).asked, [0, 1]);
+  assert.equal((await run([async () => "Sure! Here is a plan.", async () => plan], { backupMs: 100000 })).names.length, 2);
+  // Answered in time: nobody else is asked.
+  assert.deepEqual((await run([async () => plan, async () => plan])).asked, [0]);
+  assert.deepEqual(await run([async () => '{"agents":[]}', async () => plan]), { asked: [0], names: [], after: undefined });
+  // Neither: the reply is written the usual way.
+  assert.deepEqual((await run([() => wait(2000, plan), () => wait(2000, plan)], { timeoutMs: 60 })).names, []);
+});
+
+test("an agent whose model hangs goes on with the next model", async () => {
+  const tried = [];
+  const result = await runTeam({
+    agents: [agent(1, "Slow"), agent(2, "Fine")], query: "q", callMs: 40,
+    ask: (m, { try: n }) => { if (who(m) === "Fine") return Promise.resolve("Done."); tried.push(n); return n === 0 ? new Promise(() => {}) : Promise.resolve("Found it."); },
+  });
+  assert.deepEqual(tried, [0, 1]);
+  assert.deepEqual(result.agents.map((a) => [a.status, a.report]), [["done", "Found it."], ["done", "Done."]]);
+});
+
+test("an agent that has to find facts always gets a search", () => {
+  const agents = readPlan(JSON.stringify({ agents: [
+    { name: "Market research", task: "Research the local demand for healthy South Indian food in Coimbatore and identify key competitors", searches: [] },
+    { name: "Tips writer", task: "Suggest a friendly name and a slogan for the kitchen", searches: [] },
+    { name: "Break-even analysis", task: "Calculate the break-even orders per day from the costs", searches: [] },
+  ] }));
+  assert.equal(agents[0].searches.length, 1);
+  assert.match(agents[0].searches[0], /demand healthy south indian food coimbatore/);
+  assert.deepEqual(agents.slice(1).map((a) => a.searches), [[], []]);
+});

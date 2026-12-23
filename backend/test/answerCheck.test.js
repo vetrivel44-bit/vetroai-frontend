@@ -1,7 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 
-const { unsupportedFigures, wrongSums, wrongTotals, unknownNames, unknownHolders, correctFigures } = require("../src/services/answerCheck");
+const { unsupportedFigures, wrongSums, wrongTotals, unknownNames, unknownHolders, monthsAsDays, correctFigures } = require("../src/services/answerCheck");
 const { asksForNow, withThisMonth } = require("../src/services/searchFreshness");
 const { rankResults, resultDate } = require("../src/services/searchRelevance");
 const { takeTurns } = require("../src/controllers/searchController");
@@ -171,4 +171,58 @@ test("a researched report has only its own sums and totals checked", async () =>
   assert.equal((await run("Growth is 61% [2].")).text, null);
   assert.equal(asked, 0, "figures it cites itself aren't questioned");
   assert.match((await run(table)).text, /Total \| ₹1,60,000/);
+});
+
+test("a month's orders told as a day's are found", () => {
+  const live = "**Contribution per order**: ₹110  \n- **Orders needed per day**: 636.4  \nWith the realistic monthly cost (~₹70 k), you'd need more.";
+  assert.match(monthsAsDays(live)[0], /for a day it is about 22/);
+  const agent = "- **Fixed monthly cost**: ₹68,000 (rent ₹5,000 + staff ₹45,000).\n- **Profit per order**: ₹220 – ₹66 – ₹55 – ₹9.9 = **₹89.1**.\n- **Break-even orders per day**: ceil(₹68,000 ÷ ₹89.1) = **764 orders/day**.";
+  assert.match(monthsAsDays(agent)[0], /"764 orders\/day" is wrong.*about 26/);
+  assert.deepEqual(monthsAsDays(agent.replace("ceil(₹68,000 ÷ ₹89.1) = **764 orders/day**", "₹68,000 ÷ ₹89.1 ÷ 30 = **26 orders/day**, 764 a month")), []);
+  assert.deepEqual(monthsAsDays("Fixed monthly costs ₹2,00,000. Profit per order ₹80. You need 84 orders per day, or 2,500 a month."), []);
+});
+
+test("a break-even worked out from the one-time setup cost is found", () => {
+  const live = "| **Total setup** | **₹524,500** |\n\nBreak-even orders per month  \n* Swiggy: ₹524,500 ÷ ₹83.27 ≈ **6,300** orders";
+  const { sumProblems } = require("../src/services/answerCheck");
+  assert.match(sumProblems(live).join(), /one-time setup cost/);
+  assert.deepEqual(sumProblems(live.replace("₹524,500 ÷ ₹83.27 ≈ **6,300**", "₹70,000 ÷ ₹83.27 ≈ **841**")), []);
+  assert.deepEqual(sumProblems("Setup cost: ₹5,24,500. Payback: ₹5,24,500 ÷ ₹40,000 a month ≈ 13 months."), []);
+});
+
+test("a long answer is corrected in place, only where a passage is there once", async () => {
+  const filler = "This sentence is only here to make the answer long enough to be corrected in place. ".repeat(40);
+  const answer = `${filler}\nThe rate is 7.5% now.\nRent is due. Rent is due.`;
+  const run = (reply) => correctFigures({ question: "rate?", answer, evidence: "The rate is 6% now.", ask: async (prompt) => { assert.match(prompt, /"edits"/); return reply; } });
+  const good = await run('{"edits":[{"find":"The rate is 7.5% now.","replace":"The rate is 6% now."},{"find":"Rent is due.","replace":"X"},{"find":"not there","replace":"Y"}]}');
+  assert.equal(good.text, answer.replace("7.5%", "6%"));
+  assert.equal((await run("sorry")).text, null);
+  assert.equal((await run('{"edits":[]}')).text, null);
+});
+
+test("a route, a table's own headings and a price for four aren't false alarms", () => {
+  const evidence = "redBus: Chennai to Ooty from ₹614, Ooty to Chennai from ₹1,076.";
+  const answer = "| Segment | Per person | Total for 4 |\n|---|---|---|\n| Chennai → Ooty | ₹614 | ₹2,456 |\n| Ooty → Chennai | ₹1,076 | ₹4,304 |\n| **Total Fixed** | | ₹6,760 |";
+  assert.deepEqual(unsupportedFigures(answer, evidence, { sums: evidence }), []);
+  assert.equal(unsupportedFigures(answer.replace("₹4,304", "₹4,999"), evidence, { sums: evidence }).some((n) => n.includes("4,999")), true);
+});
+
+test("a kitchen's break-even without the food is found; a complete one isn't", () => {
+  const { foodLeftOut } = require("../src/services/answerCheck");
+  const live = "## Break-Even Orders per Day (cloud kitchen)\nAverage order value: ₹220\nEffective deduction per order: ₹82.48 (23 % + GST)\nNet per order: ₹137.52\nOrders per day: 835 ÷ 30 ≈ **28 orders/day**";
+  assert.equal(foodLeftOut(live).length, 1);
+  assert.deepEqual(foodLeftOut(live.replace("(23 % + GST)", "(23 % + GST) and ingredients ₹77")), []);
+  assert.deepEqual(foodLeftOut("A phone shop's break-even: profit per sale ₹900, 12 orders a day."), []);
+  assert.deepEqual(foodLeftOut("Our kitchen takes 30 orders a day."), []);
+});
+
+test("a check that can't be finished says what it had found", async () => {
+  const result = await correctFigures({ question: "rate?", answer: "It is 7.5%.", evidence: "It is 6%.", ask: async () => { throw new Error("too slow"); } });
+  assert.deepEqual([result.text, result.error, result.notes.length], [null, "too slow", 1]);
+});
+
+test("a monthly total isn't held against a one-time cost in the same table", () => {
+  const table = (total) => `| Item | Cost (₹) | Notes |\n|---|---|---|\n| **One-time setup** | 4.5–12 lakh | deposit |\n| Rent | 30 k | |\n| Utilities | 10 k | |\n| Staff | 40 k | 2 cooks + 1 manager |\n| Packaging | 15 k | |\n| Marketing | 20 k | |\n| **Fixed total** | ${total} | Sum of above |`;
+  assert.deepEqual(wrongTotals(table("115 k")), []);
+  assert.equal(wrongTotals(table("165 k")).length, 1);
 });

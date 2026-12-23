@@ -182,6 +182,8 @@ function wrongTotals(text) {
       const name = cells[0].replace(/\([^)]*\)/g, " ");
       if (/\bsub-?\s?total\b/i.test(name)) table.done = true;
       if (!TOTAL_LINE.test(name) || !table.rows.length) { table.rows.push(cells); continue; }
+      // "Fixed total" under a one-time setup row doesn't count that row.
+      if (/\b(?:fixed|monthly|per month|recurring|running)\b/i.test(name)) table.rows = table.rows.filter((r) => !/\b(?:one-?time|set-?\s?up|initial)\b/i.test(r[0]));
       if (!table.done && !NOT_A_SUM.test(name)) {
         cells.forEach((cell, c) => {
           const said = isMoney(c, cell) ? inCell(cell) : null;
@@ -223,7 +225,7 @@ function workedOut(n, known) {
 }
 
 // Words that name no particular thing: "Grand Total", "Hotel (3 nights)".
-const COMMON = new Set("a an the of for in at on to per and or with from by via total grand daily sub budget cost costs price prices rate rates person people day days night nights week month food meals breakfast lunch dinner snacks hotel hotels stay room rooms transport travel bus train car taxi cab flight round trip one way return option options estimate estimated approx average local item items category notes summary contingency entry fee fees ticket tickets best cheapest current new old basic premium standard deluxe family double single phone phones camera battery display storage model variant india indian rs inr usd january february march april may june july august september october november december monday tuesday wednesday thursday friday saturday sunday".split(" "));
+const COMMON = new Set("fixed variable setup recurring operating running expenses expense overall breakdown net gross revenue income profit orders order break even commission staff salaries wages salary utilities ingredients packaging marketing licences licenses equipment deposit subtotal a an the of for in at on to per and or with from by via total grand daily sub budget cost costs price prices rate rates person people day days night nights week month food meals breakfast lunch dinner snacks hotel hotels stay room rooms transport travel bus train car taxi cab flight round trip one way return option options estimate estimated approx average local item items category notes summary contingency entry fee fees ticket tickets best cheapest current new old basic premium standard deluxe family double single phone phones camera battery display storage model variant india indian rs inr usd january february march april may june july august september october november december monday tuesday wednesday thursday friday saturday sunday".split(" "));
 
 /**
  * Names given with a price that no result mentions: "Hotel Green View,
@@ -238,7 +240,8 @@ function unknownNames(answer, evidence) {
     if (!/(?:₹|\$|€|£|\brs\.?\s?)\s*\d{2,}/i.test(row) && !(/\|/.test(row) && /\d{3,}/.test(row))) continue;
     const head = /^\s*\|/.test(line) ? line.split("|")[1] : (line.match(/\*\*([^*]+)\*\*/) || line.match(/^\s*(?:[-*•]|\d+[.)])\s+([^:₹$€£|(–-]{4,60})/) || [])[1];
     const name = plain(head).replace(/\([^)]*\)|\[\d+\]/g, " ").split(/[:–(,]| - /)[0].trim();
-    if (!name || name.length > 60 || (name.match(/(?:^|\s)\p{Lu}/gu) || []).length < 2) continue;
+    // A route ("Ooty → Chennai") isn't the name of something.
+    if (!name || name.length > 60 || /→|->|⇄|↔/.test(name) || (name.match(/(?:^|\s)\p{Lu}/gu) || []).length < 2) continue;
     const words = name.toLowerCase().match(/[\p{L}\p{N}]+/gu) || [];
     if (words.length < 2 || !words.some((w) => !COMMON.has(w) && !/^\d+$/.test(w))) continue;
     // Any two of its words side by side in the results is enough: "Samsung
@@ -269,15 +272,89 @@ function unknownHolders(answer, evidence) {
   return [...new Set(notes)];
 }
 
+const PER_DAY = new RegExp(`${NUMBER}\\s*(?:orders?|meals?|customers?|sales|units|bills?)?\\s*(?:per|a|each|\\/)\\s*day\\b|\\b(?:orders?|meals?|customers?|sales|units)\\b[^.|\\n\\d]{0,30}(?:per|a|\\/)\\s*day\\b[^.\\n\\d]{0,12}${NUMBER}`, "gi");
+/**
+ * A month's costs divided by what one sale leaves gives sales a MONTH. Told as
+ * sales a day, a small kitchen needed "636 orders per day" instead of 22.
+ */
+function monthsAsDays(text) {
+  const lines = String(text || "").replace(/```[\s\S]*?```/g, " ").split("\n").map((l) => plain(l.slice(0, LINE_CHARS)));
+  const costs = new Set();
+  const left = new Set();
+  for (const line of lines) {
+    const monthly = /\bmonth/i.test(line) || /\bfixed\b/i.test(line);
+    const perSale = /\b(?:contribution|profit|margin|left|net)\b/i.test(line);
+    if (!monthly && !perSale) continue;
+    for (const m of [...line.matchAll(RANGE)].slice(0, 40)) {
+      if (!m[1]) continue;
+      const n = scaled(m[2], m[3]);
+      if (monthly && n >= 10000) costs.add(n);
+      if (perSale && n >= 5 && n < 3000) left.add(n);
+    }
+  }
+  const notes = [];
+  for (const line of lines) {
+    for (const m of line.matchAll(PER_DAY)) {
+      const said = toNumber(m[1] || m[2]);
+      if (!(said >= 60)) continue;
+      for (const cost of costs) for (const one of left) {
+        const month = cost / one;
+        if (Math.abs(month - said) <= 1) notes.push(`"${m[0].trim()}" is wrong: ${cost} ÷ ${one} is the number for a whole MONTH; for a day it is about ${Math.ceil(month / 30)}`);
+      }
+    }
+  }
+  return [...new Set(notes)].slice(0, 3);
+}
+
+const DIVIDED = new RegExp(`${CURRENCY}?\\s?${NUMBER}${UNIT}\\s*(?:÷|\\/)\\s*${CURRENCY}?\\s?${NUMBER}`, "gi");
+/** A break-even worked out from the one-time setup cost instead of what every month costs. */
+function setupAsMonthly(text) {
+  const lines = String(text || "").replace(/```[\s\S]*?```/g, " ").split("\n").map((l) => plain(l.slice(0, LINE_CHARS)));
+  const setup = new Set();
+  for (const line of lines) {
+    if (!/\b(?:set-?\s?up|one-?time|initial investment)\b/i.test(line) || /\bmonthly\b/i.test(line)) continue;
+    for (const m of [...line.matchAll(RANGE)].slice(0, 20)) if (scaled(m[2], m[3]) >= 50000) setup.add(scaled(m[2], m[3]));
+  }
+  if (!setup.size) return [];
+  const notes = [];
+  lines.forEach((line, i) => {
+    for (const m of line.matchAll(DIVIDED)) {
+      const cost = scaled(m[1], m[2]);
+      if (!setup.has(cost) || /\b(?:pay\s?back|recover|recoup|earn back)\b/i.test(line)) continue;
+      if (/\bbreak.?even\b/i.test(lines.slice(Math.max(0, i - 4), i + 1).join(" "))) notes.push(`the break-even divides ${cost}, the one-time setup cost: it must divide the fixed MONTHLY costs (rent, wages, power, marketing; not ingredients, already taken off each sale) by what one sale leaves, then by 30 for a day`);
+    }
+  });
+  return [...new Set(notes)].slice(0, 1);
+}
+
+/** A food business whose break-even never takes off the food. */
+function foodLeftOut(text) {
+  const t = plain(text);
+  if (!/\bbreak.?even\b/i.test(t) || !/\borders?\b[^.|]{0,40}\bday\b/i.test(t) || !/\b(?:kitchen|restaurant|caf[eé]|food|meals?|bakery|tiffin|menu)\b/i.test(t)) return [];
+  // Where one order's costs are set out: from "per order" on, and the lines around it.
+  const parts = [...t.matchAll(/\b(?:net|left|contribution|profit|margin|deduct\w*|costs?)\b[^.|]{0,25}\b(?:per|each|an?|one)[ -](?:order|sale|meal)\b/gi)];
+  if (!parts.length || parts.some((m) => /\b(?:ingredients?|food costs?|raw materials?|groceries|cogs|variable costs?|materials?)\b/i.test(t.slice(Math.max(0, m.index - 400), m.index + 400)))) return [];
+  return ["the break-even leaves out the cost of the food: take the ingredients (about 35% of the price, called an estimate, if none was found) off each order too, and correct every figure that follows from it"];
+}
+
+/** Everything wrong with the answer's own arithmetic. */
+const sumProblems = (text) => [...wrongSums(text), ...wrongTotals(text), ...monthsAsDays(text), ...setupAsMonthly(text), ...foodLeftOut(text)];
+
 /** What in `answer` isn't backed by `evidence` (the results, the question, the chat). At most 8 notes. */
 function unsupportedFigures(answer, evidence, { sums = "" } = {}) {
   // Citations, links and code aren't claims.
   const text = plain(String(answer || "").replace(/```[\s\S]*?```/g, " ").replace(/\[\d+\]/g, " ").replace(/https?:\/\/\S+/g, " "));
   const known = plain(evidence);
   const numbers = new Set((known.match(/\d+(?:,\d{2,3})*(?:\.\d+)?/g) || []).map(toNumber));
-  const notes = [...wrongSums(answer), ...wrongTotals(answer), ...unknownNames(answer, evidence), ...unknownHolders(answer, evidence)];
+  const notes = [...sumProblems(answer), ...unknownNames(answer, evidence), ...unknownHolders(answer, evidence)];
   // `sums`: a text whose amounts of money may be multiplied and added up.
   const amounts = new Set([...plain(sums).matchAll(MONEY)].map((m) => toNumber(m[1])));
+  // A price from the results times the people or nights, next to it in the
+  // same line: "₹1,076 | ₹4,304" for four.
+  for (const line of String(answer || "").split("\n")) {
+    const row = [...plain(line.slice(0, LINE_CHARS)).matchAll(MONEY)].map((m) => toNumber(m[1])).slice(0, 12);
+    for (const n of row) if (row.some((m) => m !== n && numbers.has(m) && m > 0 && n / m <= 31 && Number.isInteger(n / m))) { numbers.add(n); amounts.add(n); }
+  }
   const backed = (n) => {
     if (numbers.has(n)) return true;
     if (!workedOut(n, amounts)) return false;
@@ -309,24 +386,47 @@ function unsupportedFigures(answer, evidence, { sums = "" } = {}) {
   return [...new Set(notes)].slice(0, 8);
 }
 
+const LONG_ANSWER = 2500;
+/** `answer` with the edits in a model's reply made; "" when none of them fits. */
+function withEdits(answer, reply) {
+  let edits;
+  try { edits = JSON.parse(reply.slice(reply.indexOf("{"), reply.lastIndexOf("}") + 1)).edits; } catch { return ""; }
+  let text = answer;
+  let made = 0;
+  for (const edit of (Array.isArray(edits) ? edits : []).slice(0, 40)) {
+    const { find, replace } = edit || {};
+    if (typeof find !== "string" || typeof replace !== "string" || !find.trim() || find === replace) continue;
+    // Only a passage that is there once: anywhere else would be a guess.
+    if (text.split(find).length !== 2) continue;
+    text = text.replace(find, () => replace);
+    made += 1;
+  }
+  return made ? text : "";
+}
+
 /**
  * The corrected answer, or null when nothing needs correcting or the
  * correction isn't better. `ask(prompt)` runs a model. `sumsOnly`: only its
  * own sums and totals are checked (a researched report cites its claims itself).
+ * `shown`: the evidence the model reads, when all of it would take too long.
  */
-async function correctFigures({ question, answer, evidence, ask, now = "", sums = "", sumsOnly = false }) {
+async function correctFigures({ question, answer, evidence, ask, now = "", sums = "", sumsOnly = false, shown = evidence }) {
   // Today without its year too: "a year ago, 22 Dec 2025" is worked out, not found.
   const known = `${evidence}\n${question}\n${now}\n${now.replace(/\b20\d\d\b/g, "")}`;
-  const problems = (text) => (sumsOnly ? [...wrongSums(text), ...wrongTotals(text)] : unsupportedFigures(text, known, { sums }));
+  const problems = (text) => (sumsOnly ? sumProblems(text) : unsupportedFigures(text, known, { sums }));
   const notes = problems(answer);
   if (!notes.length) return { notes, text: null };
-  const reply = String(await ask(`Correct an answer that was written from search results. ${now}
+  // Writing a long answer out again takes most of a minute, and ran out of
+  // time: only its wrong passages are rewritten.
+  const inPlace = answer.length > LONG_ANSWER;
+  let said;
+  try { said = String(await ask(`Correct an answer that was written from search results. ${now}
 
 QUESTION:
 ${question}
 
 SEARCH RESULTS:
-${evidence}
+${shown}
 
 ANSWER TO CORRECT:
 ${answer}
@@ -335,11 +435,14 @@ PROBLEMS FOUND:
 ${notes.map((n) => `- ${n}`).join("\n")}
 
 Check every figure, date and name in the answer against the results. For what is true now, use the result with the newest date: an older page's "current" value is out of date. Correct what is wrong; take out a detail the results don't support (a name as much as a number), unless you are certain of it as a settled fact or it is worked out correctly from the results. Change only what is wrong: every other sentence, tip and list stays as it is written, with the same language and layout, and the [n] citations, each only on what that result says.
-Reply with the corrected answer only: no notes about the corrections.`) || "").replace(/<think>[\s\S]*?<\/think>/g, "").trim();
+${inPlace ? `Reply with JSON only: {"edits":[{"find":"","replace":""}]}
+"find" is a passage copied exactly from the answer, one line or less, that appears in it only once; "replace" is that passage corrected. When a figure changes, change it in every place it appears or is used, and any conclusion that rested on it.` : "Reply with the corrected answer only: no notes about the corrections."}`) || "").replace(/<think>[\s\S]*?<\/think>/g, "").trim();
+  } catch (err) { return { notes, text: null, error: err.message }; }
+  const reply = inPlace ? withEdits(answer, said) : said;
   // A correction that threw half the answer away isn't one.
   if (reply.length < answer.length * 0.6) return { notes, text: null };
   const left = problems(reply);
   return { notes, text: left.length < notes.length ? reply : null };
 }
 
-module.exports = { HOLDER_ROLE, unsupportedFigures, wrongSums, wrongTotals, unknownNames, unknownHolders, correctFigures, datesIn };
+module.exports = { HOLDER_ROLE, unsupportedFigures, wrongSums, wrongTotals, unknownNames, unknownHolders, monthsAsDays, setupAsMonthly, foodLeftOut, sumProblems, correctFigures, datesIn };
