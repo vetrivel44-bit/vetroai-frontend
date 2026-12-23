@@ -259,6 +259,9 @@ const readSSEStream = async (reader, onChunk, onStatus, onError, isActive, reqId
         // The other models asked about a hard question, shown only inside
         // the thinking panel (ResponseProcess).
         onMeta?.("council", data);
+      } else if (type === "agents" && data) {
+        // The agents a request was split between, as they work (ResponseProcess).
+        onMeta?.("agents", data);
       } else if (type === "decider" && data) {
         onMeta?.("decider", data);
       } else if ((type === "research" || type === "research_result") && data) {
@@ -8618,6 +8621,7 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
                 if (metaType === "decider") last.decider = { ...(last.decider || {}), ...metaData };
                 if (metaType === "realtime_notice") last.realtimeNotice = metaData;
                 if (metaType === "council") last.council = metaData;
+                if (metaType === "agents") last.agents = metaData;
                 if (metaType === "plugin_live") last.pluginLive = metaData;
                 if (metaType === "code_check") last.codeCheck = metaData;
                 if (metaType === "research") last.research = metaData;
@@ -10809,9 +10813,10 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
                                )}
                              </div>
                            )}
-                           {!m.usageLimit && ((m.content && !m.research) || m.reasoning || m.isThinking || m.searchQuery || m.sources?.length > 0 || m.council?.members?.length > 0 || (isLoading && i === messages.length - 1 && !m.research)) && (
+                           {!m.usageLimit && ((m.content && !m.research) || m.reasoning || m.isThinking || m.searchQuery || m.sources?.length > 0 || m.council?.members?.length > 0 || m.agents?.agents?.length > 0 || (isLoading && i === messages.length - 1 && !m.research)) && (
                              <ResponseProcess
                                council={m.council}
+                               agents={m.agents}
                                writer={m.answeredBy}
                                completed={Boolean(m.content) && !(isLoading && i === messages.length - 1) && !m.research}
                                status={isLoading && i === messages.length - 1 && !m.research ? streamStatus : ""}

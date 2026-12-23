@@ -69,8 +69,26 @@ minutes (`backend/src/utils/keepAwake.js`).
 - **Figures are checked** (`answerCheck.js`): on Auto, a percentage, amount,
   large number or date that isn't in the results, or a rise that doesn't add up, is corrected
   once from the same results (`content_replace`). Nothing wrong: no wait.
-Tested in `backend/test/searchRelevance.test.js`, `answerCheck.test.js` and
-`answerCheckChat.test.js`.
+- **"The ai wedding" may be news:** an open question ("tell about X", "the X")
+  is also searched as "X news" (`openTopic`, `newsOnTopic`). When the reports
+  are about one event those words name, that event is the answer.
+Tested in `backend/test/searchRelevance.test.js`, `answerCheck.test.js`,
+`answerCheckChat.test.js` and `newsTopic.test.js`.
+
+## Agents work together on a big request, only when needed (owner's request)
+
+On Auto, a request with several real parts (a trip plan with a budget, three
+products compared) is split between 2 to 5 agents (`agentTeam.js`): each has
+its own task and web search, may search once more and use a calculator
+(`utils/calc.js`, never the code runner: agents read web pages), and an agent
+that needs others' results waits for them. The writer joins the results.
+- **Not always:** `mayNeedTeam` (words only) keeps everyday messages away from
+  the planner, and the planner may still say no. The list of everyday messages
+  in `backend/test/agentTeam.test.js` must never start a team.
+- An unfinished agent's part is never made up; names with prices that no
+  result mentions and sums that don't add up are corrected (`answerCheck.js`).
+- Shown live in the thinking panel (`agents` event, `ResponseProcess.jsx`).
+  `AGENT_TEAM=off` turns it off.
 
 ## Maths is solved with a program, fast (owner's request)
 

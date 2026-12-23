@@ -8,9 +8,9 @@ const { config } = require("../config/env");
 const { describeClock } = require("../services/clockService");
 const { webSearchProfile } = require("../services/searchEffort");
 const { relevantPassages } = require("../services/searchPassages");
-const { relevantResults, dropUnrelated, rankResults, resultDate } = require("../services/searchRelevance");
+const { relevantResults, dropUnrelated, rankResults, resultDate, wordMatch } = require("../services/searchRelevance");
 const {
-  detectFreshness, asksForNow, withThisMonth, GOOGLE_NEWS_WHEN, DDG_TIME, BING_FRESHNESS,
+  detectFreshness, asksForNow, openTopic, withThisMonth, GOOGLE_NEWS_WHEN, DDG_TIME, BING_FRESHNESS,
 } = require("../services/searchFreshness");
 
 // The one wider window to retry with when a strict one comes back nearly
@@ -241,6 +241,22 @@ const MAX_QUERIES = 3;
 // Sources given to the model and shown; the numbers are the same in both.
 const MAX_SOURCES = 12;
 
+/**
+ * For an open question ("tell about the ai wedding"): what the news has on
+ * the same words, or null. Only reports that have all of them, and at least
+ * two, so a topic that isn't in the news stays an ordinary topic.
+ */
+async function newsOnTopic(query, now, find) {
+  const topic = openTopic(query, now);
+  if (!topic) return null;
+  const q = `${topic} news`;
+  const res = await Promise.resolve(find(q)).catch(() => null);
+  const results = (res?.results || []).filter((r) => (wordMatch(r, topic) ?? 0) === 1);
+  return results.length >= 2 ? { topic, q, res: { ...res, results } } : null;
+}
+
+const newsNote = (topic, numbers) => `**"${topic}" is in the news** (${numbers.map((n) => `[${n}]`).join(", ")}). If these reports are about one particular event or thing that the user's words name, that is what they are asking about: explain it (what happened, who, when, what came of it, why people talk about it), and give the general meaning of the words in one line at most, at the end. If the words name something well known by itself (a place, a person, a concept), answer about that, and use these reports only for something important; leave out small news, videos and social posts.`;
+
 /** The first of each list, then the second of each…, one per page. */
 function takeTurns(lists, limit) {
   const seen = new Set();
@@ -259,9 +275,11 @@ function takeTurns(lists, limit) {
 /**
  * Searches the web for a question. `queries` are the searches it needs when
  * it asks for several things (searchIntentService), `question` the message as
- * typed, which says whether it wants what is true now.
+ * typed, which says whether it wants what is true now. `numberFor(result, i)`
+ * gives a source its citation number, when several searches share one list
+ * (agentTeam.js).
  */
-async function searchWeb(query, { clock, effort, queries = [], question = "" } = {}) {
+async function searchWeb(query, { clock, effort, queries = [], question = "", numberFor = (_r, i) => i + 1 } = {}) {
   if (!query) throw new Error("Query is required");
   const profile = webSearchProfile(effort);
   const deadline = Date.now() + profile.timeoutMs;
@@ -280,8 +298,12 @@ async function searchWeb(query, { clock, effort, queries = [], question = "" } =
   }
 
   // ── Try Tavily first ──────────────────────────────────────────────────────
-  const found = (await Promise.all(searches.map(async (q) => ({ q, res: await searchTavily(q, profile) }))))
-    .filter(({ res }) => res?.results?.length);
+  const [plain, news] = await Promise.all([
+    Promise.all(searches.map(async (q) => ({ q, res: await searchTavily(q, profile) }))),
+    // Always a light search, whatever the effort: it only has to find the event.
+    queries.length ? null : newsOnTopic(query, today, (q) => searchTavily(q, { ...profile, depth: "basic", maxResults: 5 })),
+  ]);
+  const found = [...(news ? [news] : []), ...plain].filter(({ res }) => res?.results?.length);
 
   if (found.length) {
     // Tavily's own one-line answer is a machine summary, sometimes wrong or
@@ -291,8 +313,10 @@ async function searchWeb(query, { clock, effort, queries = [], question = "" } =
     }
 
     const picked = takeTurns(found.map(({ q, res }) => res.results.map((r) => ({ r, q }))), found.length > 1 ? MAX_SOURCES : profile.maxResults);
+    const number = picked.map(({ r }, i) => numberFor(r, i));
+    if (news) snippets.push(newsNote(news.topic, number.filter((_n, i) => news.res.results.some((r) => r.url === picked[i].r.url))));
     const orgText = picked.map(({ r }, i) =>
-      `[${i + 1}] **${r.title}**${datedLabel(r)}\n${r.snippet || r.content?.slice(0, 300) || "(no snippet)"}\n${r.url}`
+      `[${number[i]}] **${r.title}**${datedLabel(r)}\n${r.snippet || r.content?.slice(0, 300) || "(no snippet)"}\n${r.url}`
     ).join("\n\n");
     snippets.push(`**Web Results**:\n\n${orgText}`);
 
@@ -303,7 +327,7 @@ async function searchWeb(query, { clock, effort, queries = [], question = "" } =
     const pageChars = Math.floor((profile.fullPages * profile.pageChars) / pages);
     picked.slice(0, pages).forEach(({ r, q }, i) => {
       const text = relevantPassages(r.rawContent || r.raw_content || r.content || "", q, Math.max(1200, pageChars));
-      if (text.length > 40) snippets.push(`**From result [${i + 1}] — "${r.title}"${datedLabel(r)}**:\n${text}`);
+      if (text.length > 40) snippets.push(`**From result [${number[i]}] — "${r.title}"${datedLabel(r)}**:\n${text}`);
     });
 
     // The page text stays here: only the passages above go on.
@@ -320,19 +344,20 @@ async function searchWeb(query, { clock, effort, queries = [], question = "" } =
     return { context: snippets.join("\n\n"), results: [] };
   }
 
+  const number = results.map((r, i) => numberFor(r, i));
   const orgText = results.map((r, i) =>
-    `[${i + 1}] **${r.title}**${datedLabel(r)}\n${r.description || "(no snippet)"}\n${r.url}`
+    `[${number[i]}] **${r.title}**${datedLabel(r)}\n${r.description || "(no snippet)"}\n${r.url}`
   ).join("\n\n");
   snippets.push(`**Web Results for "${query}"**:\n\n${orgText}`);
 
   // The keyless engines give snippets only: at Deep and Max effort the top
   // pages are read too, so the answer rests on more than a line per result.
-  for (const page of await readTopPages(results, profile, query, deadline - Date.now() - 500)) snippets.push(page);
+  for (const page of await readTopPages(results, profile, query, deadline - Date.now() - 500, number)) snippets.push(page);
 
   return { context: snippets.join("\n\n---\n\n"), results };
 }
 
-async function readTopPages(results, profile, query = "", timeLeftMs = 6000) {
+async function readTopPages(results, profile, query = "", timeLeftMs = 6000, number = results.map((_r, i) => i + 1)) {
   // Only within the search's own time: a late page is skipped, never waited for.
   const waitMs = Math.min(6000, timeLeftMs);
   if (!profile.readPages || waitMs < 1500) return [];
@@ -344,7 +369,7 @@ async function readTopPages(results, profile, query = "", timeLeftMs = 6000) {
   ])));
   return pages
     .map((page, i) => (page?.status === "read" && page.text && page.text.length > 200
-      ? `**From result [${i + 1}] — "${top[i].title}"**:\n${relevantPassages(page.text, query, profile.pageChars)}`
+      ? `**From result [${number[i]}] — "${top[i].title}"**:\n${relevantPassages(page.text, query, profile.pageChars)}`
       : null))
     .filter(Boolean);
 }
@@ -400,4 +425,4 @@ async function performSearch(req, res) {
   }
 }
 
-module.exports = { performSearch, searchWeb, searchForResearch, searchImages, tavilyImages, searchTavily, tavilySearch, searchInWindows, clipQuery, takeTurns, searchDDG, searchBingRss, searchKeyless, parseRssItems };
+module.exports = { performSearch, searchWeb, searchForResearch, searchImages, tavilyImages, searchTavily, tavilySearch, searchInWindows, clipQuery, takeTurns, newsOnTopic, newsNote, searchDDG, searchBingRss, searchKeyless, parseRssItems };

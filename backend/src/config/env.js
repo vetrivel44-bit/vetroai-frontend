@@ -104,6 +104,10 @@ module.exports = {
     // by a few other models first. "off" turns it off; LLM_COUNCIL_MEMBERS
     // ("groq,gemini,mistral") picks who sits on it.
     councilEnabled:      getEnv("LLM_COUNCIL", "on") !== "off",
+    // The agent team (services/agentTeam.js): a request with several parts is
+    // split between agents that work at the same time. AGENT_TEAM=off turns
+    // it off.
+    agentTeamEnabled:    getEnv("AGENT_TEAM", "on") !== "off",
     // Auto mode sends easy messages (small talk, short simple questions) to
     // the cheapest healthy model and skips the routing decider for them
     // (queryComplexity.js). CHEAP_ROUTING=off routes every message as before.

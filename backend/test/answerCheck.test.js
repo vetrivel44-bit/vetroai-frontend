@@ -1,7 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 
-const { unsupportedFigures, correctFigures } = require("../src/services/answerCheck");
+const { unsupportedFigures, wrongSums, unknownNames, correctFigures } = require("../src/services/answerCheck");
 const { asksForNow, withThisMonth } = require("../src/services/searchFreshness");
 const { rankResults, resultDate } = require("../src/services/searchRelevance");
 const { takeTurns } = require("../src/controllers/searchController");
@@ -28,6 +28,23 @@ test("a wrong score is found; years, citations and small numbers aren't question
   const match = "[1] India beat Sri Lanka (274/6) by six wickets in 2011. Dhoni made 91.";
   assert.deepEqual(unsupportedFigures("Bowlers held Sri Lanka to 252 runs in 2011, and India, who last won in 1983, chased it [1].", match), ['"252" is not in the results']);
   assert.deepEqual(unsupportedFigures("Sri Lanka made 274 and lost by 6 wickets in 2011.", match), []);
+});
+
+test("a sum written out is checked, and a total worked out from the results is allowed for a team", () => {
+  assert.deepEqual(wrongSums("Food: ₹400 × 4 × 3 = ₹4,800. Total 4,080 + 9,000 + 4,800 = 17,880. About ₹614 x 4 = ₹2,456."), []);
+  assert.deepEqual(wrongSums("Meals ₹50 + ₹100 + ₹150 + ₹50 = ₹400/day."), ['"₹50 + ₹100 + ₹150 + ₹50 = ₹400" is wrong: it makes 350']);
+  const found = "Bus ₹1,690 per person. Room ₹4,160 a night.";
+  assert.deepEqual(unsupportedFigures("Bus ₹6,760 for 4, hotel ₹12,480, together ₹19,240.", found, { sums: found }), []);
+  assert.equal(unsupportedFigures("Bus ₹6,777 for 4.", found, { sums: found }).length, 1);
+  assert.equal(unsupportedFigures("Bus ₹6,760 for 4.", found).length, 1, "only for a team");
+  assert.deepEqual(unsupportedFigures("A 600k-parameter model", "600,000 parameters"), []);
+});
+
+test("a named hotel with a price that no result mentions is found; real names and headings aren't questioned", () => {
+  const found = "[1] Hotel Lakeview Ooty from ₹2,500. [2] The new Galaxy S26 costs ₹79,999. Take the Nilgiri Express.";
+  const table = "| Hotel | Rate |\n|---|---|\n| **Hotel Green View** | 4\u202f000 |\n| Hotel Lakeview | ₹2,500 |\n| **Grand Total** | ₹2,500 |\n| Round Trip Bus | ₹614 |";
+  assert.deepEqual(unknownNames(table, found), ['the name "Hotel Green View" is not in the results']);
+  assert.deepEqual(unknownNames("- **Samsung Galaxy S26**: ₹79,999\n- **Nilgiri Express** – ₹200\nThe Botanical Garden is lovely.\n**Final Tips** book early", found), []);
 });
 
 test("a right answer passes, however its figures are written", () => {
