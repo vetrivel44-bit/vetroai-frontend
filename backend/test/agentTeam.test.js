@@ -1,7 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 
-const { mayNeedTeam, planTeam, readPlan, runTeam, teamBrief } = require("../src/services/agentTeam");
+const { mayNeedTeam, planTeam, readPlan, runTeam, teamBrief, isTeamJob } = require("../src/services/agentTeam");
 const { calculate } = require("../src/utils/calc");
 
 const TRIP = "Plan a 3 day trip from Chennai to Ooty for 4 people with hotels, food, transport and a total budget under 25000";
@@ -192,4 +192,15 @@ test("the result written with the calculator's figures replaces the one before i
   const replies = ["Total cost about ₹20,000. Bus ₹4,912, hotel ₹11,400, food ₹4,440.", "CALC:\ntotal = 4912 + 11400 + 4440", "Total ₹20,752. Bus ₹4,912, hotel ₹11,400, food ₹4,440."];
   const result = await runTeam({ agents: [agent(1, "Budget"), agent(2, "Other")], query: "q", ask: async (m) => (who(m) === "Other" ? "Fine." : replies.shift()) });
   assert.match(result.agents[0].report, /^Total ₹20,752/);
+});
+
+test("a job in several parts goes to the agents even when it says research; a report goes to DeepSearch", () => {
+  const job = "I have 8 lakh rupees savings and want to open a cloud kitchen in Coimbatore selling healthy South Indian food. Research the local demand and competitors, list every licence I need with its fees, compare Swiggy and Zomato commission rates, estimate setup cost and monthly expenses, calculate the break-even orders per day if the average order is 220 rupees, make a 90 day launch plan, and tell me honestly whether I should do it.";
+  assert.equal(isTeamJob({ query: job }), true);
+  for (const report of [
+    "Write a research report on electric vehicles in India with market size, key players, policy and charging",
+    "Give me a comprehensive analysis of the smartphone market, compare the brands, list trends and estimate growth",
+    "do research on black holes",
+  ]) assert.equal(isTeamJob({ query: report }), false, report);
+  assert.equal(isTeamJob({ query: job, enabled: false }), false);
 });

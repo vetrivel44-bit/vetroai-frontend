@@ -32,6 +32,7 @@ const { modelFor: sarvamModelFor } = require("../providers/sarvamAdapter");
 const airouterModelFor = airouterAdapter.modelFor;
 const { decideSearch } = require("../services/searchIntentService");
 const { decideMode } = require("../services/deciderService");
+const { isTeamJob } = require("../services/agentTeam");
 const { decideScreen } = require("../services/screenIntentService");
 const airouterTts = require("../services/airouterTtsService");
 const medicalService = require("../services/medicalService");
@@ -397,7 +398,13 @@ async function chat(req, res) {
     try {
       const fileNames = files.map((f) => f.originalname || f.filename || "").filter(Boolean);
       const userText = String(req.body?.input || "").trim();
-      const suggested = await decideMode(userText, fileNames);
+      let suggested = await decideMode(userText, fileNames);
+      // A job in several parts, on Auto: the agents' work, not one long report.
+      if (["deep_search", "analyst"].includes(suggested) && !fileNames.length && (!provider || /^(?:auto|undefined)$/i.test(provider))
+        && isTeamJob({ query: userText, effort: req.body?.effort, enabled: config.agentTeamEnabled })) {
+        logger.info("chat.smartMode", { reqId, from: suggested, to: "normal", why: "team job" });
+        suggested = "normal";
+      }
       if (suggested && suggested !== "normal") {
         logger.info("chat.smartMode", { reqId, from: mode || "normal", to: suggested });
         smartMode = suggested;

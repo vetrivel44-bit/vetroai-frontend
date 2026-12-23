@@ -106,6 +106,8 @@ test("\"what are they telling in this <link>\" is answered from the video, and s
   const second = await chat(t, [asked, { role: "assistant", content: "He talks about AI agents." }, { role: "user", content: "what did he say about poetry" }]);
   assert.match(second.prompt, /agents wrote poetry/);
   assert.equal(second.searches, 0);
+  // Asked in English about a Tamil video, the live answer came in Tamil.
+  assert.match(first.prompt, /\[END OF VIDEO\]\nThe video's language is not the reply's language\. The user wrote: "what are they Telling in this"\./);
   assert.equal(watched, 1, "watched once");
   assert.deepEqual([first.locals.watchedVideo, second.locals.watchedVideo], [true, undefined], "and counted once");
   assert.equal(require("../src/config/usageLimits").tierFor("YouTube video").tier, "premium");

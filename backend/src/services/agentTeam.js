@@ -55,6 +55,16 @@ left_per_sale = 220 - 220 * 0.35 - 15 - 220 * 0.25
 sales_per_day = ceil(fixed / left_per_sale / 30)`;
 const count = (rx, q) => new Set((q.match(rx) || []).map((w) => w.toLowerCase())).size;
 
+// A report to read, not a job to get done: that is DeepSearch's work.
+const WANTS_A_REPORT = /\b(?:reports?|comprehensive|in-?depth|deep (?:research|search|dive)|citations?|literature|white ?paper|thesis)\b/i;
+/**
+ * Is a request the mode picker calls research (or data analysis, with no file)
+ * really a job in several parts? "Research the competitors, list the licences,
+ * work out the break-even and make a plan" went to DeepSearch, which writes
+ * one long report and has no calculator.
+ */
+const isTeamJob = (request) => mayNeedTeam({ ...request, mode: "normal" }) && !WANTS_A_REPORT.test(String(request.query || ""));
+
 /** Could this request be worth a team? Words only, no model. */
 function mayNeedTeam({ query = "", mode = "", effort = "balanced", enabled = true } = {}) {
   const q = String(query || "").trim();
@@ -345,4 +355,4 @@ ${done.map((a) => `## ${a.name}: ${a.task.slice(0, 300)}\n${a.report}${a.sums ? 
 # END OF AGENT RESULTS`;
 }
 
-module.exports = { mayNeedTeam, planTeam, readPlan, runTeam, teamBrief, MAX_AGENTS, PLAN_INSTRUCTIONS };
+module.exports = { mayNeedTeam, isTeamJob, planTeam, readPlan, runTeam, teamBrief, MAX_AGENTS, PLAN_INSTRUCTIONS };

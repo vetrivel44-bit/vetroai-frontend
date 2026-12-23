@@ -1833,7 +1833,7 @@ How to use them:
         // An answer from search results on Auto: a figure or date that isn't
         // in the results, or a rise that doesn't add up, is corrected from
         // the same results (answerCheck.js). Nothing wrong found: no wait.
-        if (autoOnRouter && currentProviderName === "airouter" && webContext && !researched && !needsVision && !voiceMode && !drawing
+        if (autoOnRouter && currentProviderName === "airouter" && webContext && !needsVision && !voiceMode && !drawing
           && !params.signal?.aborted && !isDocumentRequest(params.systemPrompt)) {
           const checkStarted = Date.now();
           const model = autoModels[0];
@@ -1849,6 +1849,7 @@ How to use them:
               evidence: `${webContext}\n${said}\n${teamBrief}`.slice(0, 90000),
               now: clockLine(params.clock || {}),
               sums: teamBrief,
+              sumsOnly: researched,
               ask: (prompt) => {
                 this.sendVetroEvent(res, "status", "Checking the figures…");
                 return airouterAdapter.complete([...brief, { role: "user", content: prompt }], { temperature: 0.1, maxTokens: 16000, timeoutMs: ANSWER_CHECK_MS, model });
