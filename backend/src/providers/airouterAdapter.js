@@ -295,10 +295,15 @@ function timed(body, model, startedAt, headersMs) {
 // Non-streaming completion for short side tasks (chat titles, follow-ups,
 // research planning, testing the code in an answer). `model` picks one of
 // AI Router's models; the default model otherwise.
-async function complete(messages, { temperature = 0.4, maxTokens = 120, timeoutMs = COMPLETE_TIMEOUT_MS, model } = {}) {
+async function complete(messages, options) {
+  return (await completeWithUsage(messages, options)).text;
+}
+
+// The same, with how much the model was given to read: { text, promptTokens }.
+async function completeWithUsage(messages, { temperature = 0.4, maxTokens = 120, timeoutMs = COMPLETE_TIMEOUT_MS, model } = {}) {
   const res = await send({ messages, temperature, max_tokens: maxTokens }, { stream: false, timeoutMs, ...(model ? { model } : {}) });
   const data = await res.json();
-  return data.choices?.[0]?.message?.content || "";
+  return { text: data.choices?.[0]?.message?.content || "", promptTokens: Number(data.usage?.prompt_tokens) || 0 };
 }
 
 // DeepSeek V4.1 Flash reasons on its own before answering. Asking it for a
@@ -326,6 +331,7 @@ module.exports = {
   reasonsNatively,
   reasoningAlwaysOn,
   complete,
+  completeWithUsage,
   MODEL,
   LING_MODEL,
   GROK_MODEL,

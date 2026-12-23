@@ -18,7 +18,7 @@
 // message never waits for the planner; the planner may still say no.
 
 const { isMathsProblem, isQuestionBatch } = require("./councilService");
-const { unsupportedFigures, wrongSums } = require("./answerCheck");
+const { unsupportedFigures, wrongSums, wrongTotals } = require("./answerCheck");
 const { FEELINGS_PATTERN, isOwnTalk } = require("./liveInfoIntent");
 const { calculate } = require("../utils/calc");
 
@@ -27,8 +27,9 @@ const PLAN_TIMEOUT_MS = 9000;
 const AGENT_TIMEOUT_MS = 60000;
 // The whole team. What is finished by then is used; the rest is left out.
 const TEAM_TOTAL_MS = 100000;
-// Model calls one agent may make: its answer, one more search, one sum.
-const MAX_ROUNDS = 3;
+// Model calls one agent may make: its answer, one more search, its sums, and
+// one correction when a check finds something wrong.
+const MAX_ROUNDS = 5;
 const REPORT_CHARS = 2600;
 const CONTEXT_CHARS = 9000;
 
@@ -43,6 +44,15 @@ const ONE_WRITER = /\b(?:explain|notes?|essay|exam|quiz|flashcards?|mcqs?|recipe
 const TEAM_WORK = /\b(?:plan|itinerary|trip|compare|research|budget|business|market|shortlist)\b/i;
 const TASK_WORDS = /\b(?:plan|research|compare|find|list|suggest|recommend|analy[sz]e|calculate|estimate|check|prepare|draft|write|create|make|design|build|give|explain|review|evaluate|summari[sz]e|include)\b/gi;
 const QUESTION_WORDS = /\b(?:what|when|who|which|where|why|how)\b/gi;
+// A result with totals in it, whose sums must come from the calculator.
+const HAS_TOTALS = /\b(?:total|break-?even|monthly|per month|profit|overall|sum|budget)\b/i;
+const amountsIn = (text) => (String(text).match(/(?:₹|\$|€|£|\brs\.?\s?)\s?\d/gi) || []).length;
+const DO_THE_SUMS = `Before this can be used, work out every total and result with the calculator. First think what belongs in it: every cost, once, in the right unit (1 lakh = 100000). For a break-even or a profit, take off what each sale itself costs (ingredients or materials, packaging, commission and the tax on it) before dividing the fixed costs by what is left; if a figure like the ingredient cost wasn't found, use a usual share and call it an estimate.
+Reply with only CALC: and one sum per line, for example:
+CALC:
+fixed = 15000 + 80000 + 5000
+left_per_sale = 220 - 220 * 0.35 - 15 - 220 * 0.25
+sales_per_day = ceil(fixed / left_per_sale / 30)`;
 const count = (rx, q) => new Set((q.match(rx) || []).map((w) => w.toLowerCase())).size;
 
 /** Could this request be worth a team? Words only, no model. */
@@ -72,6 +82,7 @@ For each agent:
 - "name": what it does, 2 to 4 words ("Hotel finder").
 - "task": a complete instruction that makes sense alone. Say exactly what to bring back, with every detail from the conversation it needs (place, dates, budget, number of people). Tasks must not overlap.
 - "searches": 0 to 2 web searches, short, like something typed into a search engine; [] when it needs no current facts.
+- Give the sums (a budget, a break-even, a profit) to one agent of their own that waits for the costs. The writer adds the plan of action and the final opinion, so they need no agent.
 - "after": numbers (from 1) of the agents whose results it needs first, such as a budget, which waits for every agent that finds a price, and never guesses one. Usually [].
 
 Reply with JSON only: {"agents":[{"name":"","task":"","searches":[],"after":[]}]}. No agents needed: {"agents":[]}`;
@@ -175,7 +186,7 @@ async function runTeam({ agents, query, clockText = "", ask, search = null, onUp
     const at = sources.findIndex((s) => s.url === r.url);
     return at >= 0 ? at + 1 : sources.push(r);
   };
-  const team = agents.map((a) => ({ ...a, status: "waiting", report: "", context: "", sums: "", searched: [], used: 0, flags: [], ms: null }));
+  const team = agents.map((a) => ({ ...a, status: "waiting", report: "", draft: "", context: "", sums: "", searched: [], used: 0, flags: [], ms: null }));
   let phase = "working";
   const snapshot = () => ({
     phase,
@@ -197,6 +208,13 @@ async function runTeam({ agents, query, clockText = "", ask, search = null, onUp
     return found.context;
   };
 
+  // Figures and names its sources don't have, and sums that are wrong.
+  const problemsIn = (agent, report) => {
+    if (!agent.context) return [...wrongSums(report), ...wrongTotals(report)];
+    const evidence = `${agent.context}\n${agent.sums}\n${query}\n${agent.task}\n${clockText}\n${agent.after.map((id) => team[id - 1].report).join("\n")}`;
+    return unsupportedFigures(report, evidence, { sums: evidence });
+  };
+
   // One try at the task, by one model.
   const attempt = async (agent, n, control) => {
     const needed = agent.after.map((id) => team[id - 1]);
@@ -210,6 +228,8 @@ async function runTeam({ agents, query, clockText = "", ask, search = null, onUp
     ];
     let searchedAgain = false;
     let calculated = false;
+    let corrected = false;
+    let kept = null;
     for (let round = 0; round < MAX_ROUNDS; round++) {
       set(agent, "working");
       const reply = tidy(await ask(messages, { try: n, signal: control.signal }));
@@ -222,7 +242,7 @@ async function runTeam({ agents, query, clockText = "", ask, search = null, onUp
         calculated = true;
         set(agent, "calculating");
         const output = calculate(sums[1]).output.slice(0, 3000);
-        next = `Worked out:\n${output}\n\nNow write your result with these totals.`;
+        next = `Worked out:\n${output}\n\nNow write your whole result with exactly these figures, showing briefly how the main ones come about.`;
         agent.sums = `${agent.sums}\n${output}`;
       } else if (!last && again && search && !searchedAgain) {
         searchedAgain = true;
@@ -231,9 +251,18 @@ async function runTeam({ agents, query, clockText = "", ask, search = null, onUp
         next = "That isn't available now. Write your result with what you have.";
       }
       if (!next) {
-        const report = reply.replace(CALC, "").replace(SEARCH_AGAIN, "").trim();
-        if (!report) throw new Error("no answer");
-        return report.slice(0, REPORT_CHARS);
+        const report = reply.replace(CALC, "").replace(SEARCH_AGAIN, "").trim().slice(0, REPORT_CHARS);
+        if (!report && !kept) throw new Error("no answer");
+        const problems = report ? problemsIn(agent, report) : [];
+        // The best version so far (the later of two as good, which has the
+        // calculator's figures), in case a correction goes wrong or time runs out.
+        if (report && (!kept || problems.length <= kept.problems.length)) { kept = { problems }; agent.draft = report; agent.flags = problems; }
+        if (last || !report) return agent.draft;
+        if (!calculated && amountsIn(report) >= 3 && HAS_TOTALS.test(`${agent.task}\n${report}`)) next = DO_THE_SUMS;
+        else if (problems.length && !corrected) {
+          corrected = true;
+          next = `A check found problems in your result:\n${problems.map((x) => `- ${x}`).join("\n")}\n\nCorrect them from the search results and the calculator's figures. Take out a figure, price or name the results don't have, or say it couldn't be confirmed; an estimate of your own must be called one. Reply with your whole corrected result only.`;
+        } else return agent.draft;
       }
       messages.push({ role: "assistant", content: reply }, { role: "user", content: next });
     }
@@ -253,10 +282,7 @@ async function runTeam({ agents, query, clockText = "", ask, search = null, onUp
           try { agent.report = await attempt(agent, n, control); } catch (err) { if (n === tries - 1) throw err; }
         }
       })(), Math.max(1000, Math.min(timeoutMs, left())), control);
-      // Figures its sources don't have: the lead is told which.
-      const evidence = `${agent.context}\n${agent.sums}\n${query}\n${agent.task}\n${clockText}\n${agent.after.map((id) => team[id - 1].report).join("\n")}`;
-      agent.flags = agent.context ? unsupportedFigures(agent.report, evidence, { sums: evidence }) : wrongSums(agent.report);
-    } catch { agent.report = ""; } finally {
+    } catch { agent.report = agent.draft; } finally {
       signal?.removeEventListener?.("abort", stop);
     }
     agent.ms = Date.now() - t0;
@@ -287,7 +313,7 @@ async function runTeam({ agents, query, clockText = "", ask, search = null, onUp
   const last = snapshot();
   tell();
   return {
-    agents: team.map(({ name, task, status, report, flags }) => ({ name, task, status, report, flags })),
+    agents: team.map(({ name, task, status, report, flags, sums }) => ({ name, task, status, report, flags, sums: sums.trim() })),
     sources,
     // An agent that didn't finish still leaves what it had found.
     context: team.filter((a) => a.context).map((a) => `# Found for "${a.name}"\n${a.context.slice(0, CONTEXT_CHARS)}`).join("\n\n"),
@@ -306,13 +332,16 @@ function teamBrief(result) {
 
 # RESULTS FROM YOUR AGENTS (internal: never mention agents or these notes)
 Your agents each worked on one part of the user's latest message. Write the one complete reply it asks for, in your own voice and following every rule above:
-- Cover every part that was asked, joined into one answer in a sensible order, not a list of separate reports. Say each thing once.
-- Check before you use anything: where two results disagree, or one differs from the search results, use the best-supported, newest value. Make totals add up from the figures you show.
+- Open with the answer itself in two or three sentences: the decision, recommendation or main result, with its key figures. If they asked for your honest opinion, that comes first, and it follows from the figures: don't call something viable when the numbers say it isn't.
+- Then every part that was asked, in the order asked, each under a short ## heading. A table for things compared on several points, a list for steps, a sentence or two for the rest. Say each thing once; no filler, no closing summary.
+- Copy totals and results from "Worked out" exactly as they are, with the same assumptions; don't work them out again or change a figure on the way (1.5 lakh is 1,50,000, not 15,00,000). A total you show equals the rows you show above it.
+- Where two results disagree, or one differs from the search results, use the best-supported, newest value.
+- Say which figures are estimates.
 - Keep the [n] citation numbers exactly as given, each on the claim it supports.
 - Never fill a gap with a guess: say briefly what couldn't be confirmed. Name a hotel, shop, product or service with a price only when an agent's result or the search results name it.
 - A sum of what you show must be right; an extra like "contingency" is what is left, not a new cost.
 
-${done.map((a) => `## ${a.name}: ${a.task.slice(0, 300)}\n${a.report}${a.flags.length ? `\n(Careful, not found in its sources: ${a.flags.join("; ")})` : ""}`).join("\n\n")}${missing.length ? `\n\nNot finished in time. Answer these only from the search results; what they don't have, say it couldn't be confirmed and make up nothing: ${missing.map((a) => a.task.slice(0, 200)).join(" | ")}` : ""}${result.check ? `\n\n## Problems a checker found (fix them)\n${result.check}` : ""}
+${done.map((a) => `## ${a.name}: ${a.task.slice(0, 300)}\n${a.report}${a.sums ? `\nWorked out:\n${a.sums}` : ""}${a.flags.length ? `\n(Careful, not found in its sources: ${a.flags.join("; ")})` : ""}`).join("\n\n")}${missing.length ? `\n\nNot finished in time. Answer these only from the search results; what they don't have, say it couldn't be confirmed and make up nothing: ${missing.map((a) => a.task.slice(0, 200)).join(" | ")}` : ""}${result.check ? `\n\n## Problems a checker found (fix them)\n${result.check}` : ""}
 # END OF AGENT RESULTS`;
 }
 

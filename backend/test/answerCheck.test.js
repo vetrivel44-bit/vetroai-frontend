@@ -1,7 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 
-const { unsupportedFigures, wrongSums, unknownNames, correctFigures } = require("../src/services/answerCheck");
+const { unsupportedFigures, wrongSums, wrongTotals, unknownNames, correctFigures } = require("../src/services/answerCheck");
 const { asksForNow, withThisMonth } = require("../src/services/searchFreshness");
 const { rankResults, resultDate } = require("../src/services/searchRelevance");
 const { takeTurns } = require("../src/controllers/searchController");
@@ -54,6 +54,7 @@ test("a right answer passes, however its figures are written", () => {
 
 test("thousands grouped with a thin space are read as one number", () => {
   assert.deepEqual(unsupportedFigures("About \u20b918\u202f999, with a 7\u202f000\u00a0mAh battery.", "Price \u20b918,999. Battery 7000mAh."), []);
+  assert.deepEqual(unsupportedFigures("The Pro is \u20b91\u202f34\u202f900.", "Pro \u20b91,34,900"), []);
   assert.equal(unsupportedFigures("About \u20b917\u202f999.", "Price \u20b918,999.").length, 1);
 });
 
@@ -108,4 +109,24 @@ test("a question with several parts is searched once for each", async (t) => {
   assert.deepEqual(turn.queries, ["RBI repo rate December 2026", "RBI repo rate December 2025", "RBI governor December 2026"]);
   assert.equal(turn.query, turn.queries[0]);
   assert.deepEqual((await intent.searchQueryForTurn({ query, clock: { now: NOW } })).queries, turn.queries, "kept in the cache too");
+});
+
+test("sums with units, division and brackets are checked; percentages and ranges are left alone", () => {
+  assert.deepEqual(wrongSums("Revenue ₹1.92 lakh ÷ 0.8 = ₹2.4 lakh. (₹1,92,000 ÷ 0.8) ÷ ₹220 ≈ 1,091 orders. Fee ₹14.90 per order + 18 % GST = ₹17.58. Rent ₹8,000 – 15,000 × 3 = ₹30,000."), []);
+  assert.match(wrongSums("orders = (₹1,92,000 ÷ 0.8) ÷ ₹220 ≈ 109")[0], /it makes 1090\.91/);
+  assert.match(wrongSums("- Staff wages (1 cook ₹50,000 + prep ₹30,000): ₹1,50,000")[0], /it makes 80000/);
+  assert.deepEqual(wrongSums("x = 5\nSwiggy: 17 % – 25 % = high\nSection 2 = intro\n4 people × 3 days 2 rooms = ₹900"), []);
+});
+
+test("a total that doesn't match its own list or table is found", () => {
+  const list = "**Setup (one‑time) – ₹41,06,000**  \n- Equipment: ₹2,50,000 (₹1.8–3 L for lean)[21]\n- Deposit (3 mo. of ₹15,000 / mo.): ₹45,000\n- Renovation (250 sq ft × ₹2,000 / sq ft): ₹5,00,000\n- POS: ₹55,000\n";
+  assert.match(wrongTotals(list)[0], /which makes 850000/);
+  assert.deepEqual(wrongTotals(list.replace("41,06,000", "8,50,000")), []);
+  const ranges = "Costs:\n- Equipment: ₹2 – 3 lakh.\n- Build: ₹4 – 6 lakh (≈ ₹2,000 per sq ft).\n- Stock: ₹0.8 – 1.2 lakh.\n\n";
+  assert.equal(wrongTotals(`${ranges}**Total one-time cost**: ₹4 – 6 lakh`).length, 1);
+  assert.deepEqual(wrongTotals(`${ranges}**Total one-time cost**: ₹7 – 10 lakh`), []);
+  const table = "| Item | Nights | Cost |\n|---|---|---|\n| Bus | - | ₹4,912 |\n| Hotel | 3 | ₹11,400 |\n| Food | - | ₹4,440 |\n| **Grand Total** | | **₹20,752** |";
+  assert.deepEqual(wrongTotals(table), []);
+  assert.equal(wrongTotals(table.replace("20,752", "25,752")).length, 1);
+  assert.deepEqual(wrongTotals("Budget: total savings ₹8,00,000\n- Rent: ₹15,000\n- Wages: ₹80,000\n- Power: ₹5,000"), []);
 });

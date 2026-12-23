@@ -98,7 +98,8 @@ test("a long first message is searched by its question; a rewrite that changes t
   for (const wrong of ["Taj Mahal history", "best gaming phone under 45 dollars"]) {
     intent.clearCache();
     intent.setModel(async () => wrong);
-    const turn = await intent.searchQueryForTurn({ query: long });
+    // At a quarter to: the "45" on the clock isn't a number the user said.
+    const turn = await intent.searchQueryForTurn({ query: long, clock: { now: new Date("2026-12-23T20:45:00Z"), timeZone: "UTC" } });
     assert.equal(turn.reason, "off subject", wrong);
     assert.match(turn.query, /phone/);
   }

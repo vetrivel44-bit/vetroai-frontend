@@ -97,7 +97,7 @@ test("agents work at the same time, share one list of sources, and a waiting age
     },
   });
   assert.deepEqual(log.slice(0, 2).sort(), ["Bus starts", "Hotels starts"]);
-  assert.equal(log[4], "Budget starts");
+  assert.ok(log.indexOf("Budget starts") > log.lastIndexOf("Bus ends"), "the budget waits");
   assert.deepEqual(result.sources.map((s) => s.url), ["h", "shared", "b"], "a page two agents found has one number");
   assert.deepEqual(result.agents.map((a) => a.status), ["done", "done", "done"]);
   assert.match(result.agents[1].flags[0], /9,999/, "a price its sources don't have is pointed out");
@@ -160,4 +160,36 @@ test("what an unfinished agent had found still reaches the writer and the agents
   assert.match(budgetSaw, /It didn't finish\. Don't guess[\s\S]*Hotel price ₹2,500/);
   assert.match(result.context, /Hotel price ₹2,500/);
   assert.match(teamBrief(result), /make up nothing: Hotels task/);
+});
+
+test("a very complex request with sums in it is team work, not a maths problem", () => {
+  const { isMathsProblem } = require("../src/services/councilService");
+  const query = "I have 8 lakh rupees savings and want to open a cloud kitchen in Coimbatore selling healthy South Indian food. Research the local demand and competitors, list every licence I need with its fees, compare Swiggy and Zomato commission rates, estimate setup cost and monthly expenses, calculate the break-even orders per day if the average order is 220 rupees, make a 90 day launch plan, and tell me honestly whether I should do it.";
+  assert.equal(isMathsProblem(query), false);
+  assert.equal(mayNeedTeam({ query }), true);
+  assert.equal(isMathsProblem("solve x^2 - 5x + 6 = 0"), true);
+  assert.equal(isMathsProblem("find cos 60 and sin(30)"), true);
+  assert.equal(isMathsProblem("find the cost of a bus since last year"), false, "cos in cost, sin in since");
+});
+
+test("an agent that added up in its head is sent to the calculator, then corrects what a check finds", async () => {
+  const seen = [];
+  const replies = ["Total cost ₹41,000:\n- Rent: ₹15,000\n- Wages: ₹80,000\n- Power: ₹5,000", "CALC:\ntotal = 15000 + 80000 + 5000", "Total ₹1,00,000. Rent ₹15,000, wages ₹80,000, power ₹5,000. Hall ₹7,777.", "Total ₹1,00,000. Rent ₹15,000, wages ₹80,000, power ₹5,000."];
+  const result = await runTeam({
+    agents: [agent(1, "Costs", { searches: ["costs"] }), agent(2, "Other")], query: "q",
+    search: async ({ numberFor }) => ({ results: [{ url: "c" }], context: `[${numberFor({ url: "c" })}] rent ₹15,000 wages ₹80,000 power ₹5,000` }),
+    ask: async (m) => { if (who(m) === "Other") return "Fine."; seen.push(m.at(-1).content); return replies[seen.length - 1]; },
+  });
+  assert.match(seen[1], /work out every total and result with the calculator/);
+  assert.match(seen[2], /total = 100000/);
+  assert.match(seen[3], /A check found problems[\s\S]*7,777/);
+  assert.equal(result.agents[0].report, replies[3]);
+  assert.deepEqual(result.agents[0].flags, []);
+  assert.match(teamBrief(result), /Worked out:\ntotal = 100000/);
+});
+
+test("the result written with the calculator's figures replaces the one before it", async () => {
+  const replies = ["Total cost about ₹20,000. Bus ₹4,912, hotel ₹11,400, food ₹4,440.", "CALC:\ntotal = 4912 + 11400 + 4440", "Total ₹20,752. Bus ₹4,912, hotel ₹11,400, food ₹4,440."];
+  const result = await runTeam({ agents: [agent(1, "Budget"), agent(2, "Other")], query: "q", ask: async (m) => (who(m) === "Other" ? "Fine." : replies.shift()) });
+  assert.match(result.agents[0].report, /^Total ₹20,752/);
 });

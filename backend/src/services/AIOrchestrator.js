@@ -28,6 +28,7 @@ const { withTimeout } = require("../utils/withTimeout");
 const { loopCut, openSketchAt, asksForRepeats } = require("../utils/loopGuard");
 const council = require("./councilService");
 const agentTeam = require("./agentTeam");
+const videoReader = require("./videoReader");
 const { PICTURES_IN_CHAT, ABOUT_PICTURES } = require("../config/aboutVetroAI");
 
 // Adapters that read a message's `images` field, so they can be handed a
@@ -1082,11 +1083,20 @@ How to use them:
     // Asking for a video to learn from ("give me a yt link in Tamil") is a
     // request for real links, so it is searched even with a picture attached.
     const videoAsk = asksForVideoLinks(userQuery) && !voiceMode;
-    const searchAllowed = !isGreeting && !isIdentityQuestion && !isRedo && !answeredByClock && (!params.hasAttachments || videoAsk);
+    // A YouTube video linked in this message, or earlier in the chat.
+    const linkedVideo = isAgenticModeOf(mode) || isComputerUse || params.browse === true ? null : videoReader.videoIn(userQuery);
+    const saidBefore = messages.slice(0, -1).filter((m) => m?.role === "user" && typeof m.content === "string").reverse().slice(0, 8);
+    const videoAgo = linkedVideo || voiceMode ? -1 : saidBefore.findIndex((m) => videoReader.videoIn(m.content));
+    const earlierVideo = videoAgo >= 0 ? videoReader.videoIn(saidBefore[videoAgo].content) : null;
+    // Right after it, "what did he say about…" is about the video; later, only
+    // when the message says so.
+    const aboutEarlierVideo = Boolean(earlierVideo) && (/\b(?:video|clip|speaker|youtuber)\b/i.test(userQuery)
+      || (videoAgo <= 1 && (isRedo || leansOnContext(userQuery) || /\b(?:he|she|they|him|her|them)\b/i.test(userQuery))));
+    const searchAllowed = !linkedVideo && !aboutEarlierVideo && !isGreeting && !isIdentityQuestion && !isRedo && !answeredByClock && (!params.hasAttachments || videoAsk);
     let shouldSearch = searchAllowed && (params.forceSearch || isExplicitSearchMode || videoAsk);
     // A request with several parts may be worth a team of agents
     // (agentTeam.js). Planned while the search judge decides, on Auto only.
-    const teamPossible = autoOnRouter && !voiceMode && !needsVision && !options?.drawing && !isAgenticModeOf(mode) && params.browse !== true
+    const teamPossible = autoOnRouter && !linkedVideo && !aboutEarlierVideo && !voiceMode && !needsVision && !options?.drawing && !isAgenticModeOf(mode) && params.browse !== true
       && !isGreeting && !isIdentityQuestion && !isRedo && !answeredByClock && !videoAsk
       && !params.hasAttachments && !(params.fileNames || []).length && !(params.activePlugins || []).length
       && !params.forceSearch && !params._codeRounds && !isQuizBrief(userQuery) && !FLASHCARDS_REQUEST.test(userQuery)
@@ -1306,6 +1316,28 @@ How to use them:
     const researched = isAgentic && !!webContext;
     let promptExtras = "";
     if (clockNote) promptExtras += clockNote;
+    // The video: its transcript, or full notes from watching it. Asked about
+    // later in the chat, the notes are still there; read again only when the
+    // question is plainly about it.
+    let videoShared = false;
+    if (linkedVideo || earlierVideo) {
+      const known = videoReader.knownVideo(linkedVideo || earlierVideo);
+      if (linkedVideo || known || aboutEarlierVideo) {
+        if (!known) this.sendVetroEvent(res, "status", "Opening the video…");
+        const video = known || await videoReader.readVideo(linkedVideo || earlierVideo, {
+          given: params.videoGiven, onStatus: (text) => this.sendVetroEvent(res, "status", text),
+        });
+        videoShared = true;
+        // Watching costs real money: counted once, as a premium message.
+        if (!known && video.how === "watched" && res.locals) res.locals.watchedVideo = true;
+        promptExtras += videoReader.videoPrompt(video, {
+          asked: Boolean(linkedVideo) || aboutEarlierVideo,
+          question: videoReader.questionWithoutLink(userQuery),
+          ...(TIGHT_BUDGET_PROVIDERS.has(currentProviderName) ? { maxChars: 5000 } : {}),
+        });
+        logger.info("AIOrchestrator.video", { reqId, id: video.id, how: video.how, chars: video.text?.length || 0 });
+      }
+    }
     // "What day was 15 August 1947?": the weekday is computed, not guessed.
     const calendarNote = weekdayNote(userQuery);
     if (calendarNote) promptExtras += calendarNote;
@@ -1517,7 +1549,7 @@ How to use them:
       && !voiceMode && !drawing && !needsVision && !isComputerUse && !isAgentic
       && !params.hasAttachments && !carriesImages && !(params.fileNames || []).length
       && !params.browse && !browsed && !params.forceSearch && !params._codeRanAlready
-      && !shouldSearch && !teamBrief && !webContext && !noRealtimeData && !shouldFetchImages
+      && !videoShared && !shouldSearch && !teamBrief && !webContext && !noRealtimeData && !shouldFetchImages
       && !clockQuestion && !clockNote
       && !(memories || []).length && !String(params.systemPrompt || "").trim()
       && !(params.activePlugins || []).length && !params.pluginContext
@@ -1538,7 +1570,7 @@ How to use them:
     // A quiz (the app's quiz brief) is written straight away: other models'
     // answers add nothing to it, and asking them only kept the person waiting.
     // Nor after a team of agents, whose results the writer already has.
-    if (!voiceMode && !teamBrief && !isQuizBrief(userQuery) && council.needsCouncil({
+    if (!voiceMode && !teamBrief && !videoShared && !isQuizBrief(userQuery) && council.needsCouncil({
       query: userQuery, effort: params.effort, mode, isGreeting, light, drawing, needsVision,
       hasAttachments: params.hasAttachments, document: isDocumentRequest(params.systemPrompt), enabled: config.councilEnabled,
       picked: !!pickedAlone,

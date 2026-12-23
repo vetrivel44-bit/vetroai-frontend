@@ -85,10 +85,48 @@ that needs others' results waits for them. The writer joins the results.
 - **Not always:** `mayNeedTeam` (words only) keeps everyday messages away from
   the planner, and the planner may still say no. The list of everyday messages
   in `backend/test/agentTeam.test.js` must never start a team.
+- Totals come from the calculator: a result with money and a total in it is
+  sent back to it, then once more when a check finds a wrong sum or figure.
 - An unfinished agent's part is never made up; names with prices that no
   result mentions and sums that don't add up are corrected (`answerCheck.js`).
 - Shown live in the thinking panel (`agents` event, `ResponseProcess.jsx`).
   `AGENT_TEAM=off` turns it off.
+
+## A YouTube link is read, not refused
+
+`videoReader.js`: a video linked in a message (or earlier in the chat) is put
+in the prompt. Free ways first: the transcript the app fetched (`ytContext`),
+then YouTube's captions; else a Gemini model on AI Router watches the video
+(`AIROUTER_VIDEO_MODEL`, about $0.025 for 13 minutes, sent as a `file` part
+with `media_type: "video/mp4"`; no other shape works). An answer that used too
+few tokens to have seen the video is thrown away. Notes are kept a day; each
+new watch counts as a premium message. Tested in `backend/test/videoReader.test.js`.
+
+## Audio overview: two hosts, real feeling (owner's request)
+
+`audioOverview.js` writes the talk (moods in [brackets], laughs and pauses as
+tags) and speaks it a few lines at a time; `AudioOverview.jsx` plays it.
+- **AI Router only, or free** (owner's rule); Sarvam is allowed for Indian
+  languages. AI Router has no Gemini speech model.
+- Voices by ear-test: English Fish Audio S2.1 Pro with fixed voices; Tamil and
+  Hindi Voxtral `gb_jane_…`/`gb_oliver_…` with `[laughs]`. An English voice
+  reading Tamil has a strong accent, so never give Fish's fixed voices another
+  language. Only tags a model was heard to act out are sent; others are cut.
+- No robotic fallback: if no natural voice works, say so.
+Tested in `backend/test/audioOverview.test.js`, `frontend/test/audioOverview.test.js`.
+
+## Voice Cover runs on its own worker, never on Hugging Face (owner's rule)
+
+`modal/voice_cover.py`: on CPU without a payment method on Modal, on a T4 with
+one; the deploy workflow picks, then makes one real cover as a test. When the
+worker can't be used the panel says why (`workerProblem`). Don't bring back
+the Hugging Face Spaces.
+
+## Phone and PC show different tools (owner's choice)
+
+Phone (under 1024px): no Code or Design; the + menu has only files and Camera
+translate. PC: no Camera translate; + has files, Create image and Doodle
+(`polish.css`, `PlusMenu.jsx`). Everything else is on both.
 
 ## Maths is solved with a program, fast (owner's request)
 

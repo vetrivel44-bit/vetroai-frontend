@@ -242,10 +242,16 @@ div:has(> .chat-user-bubble) { max-width: min(85%, 620px); }
   .chat-header .vetro-mode-chat-pill svg { width: 18px; height: 18px; }
 }
 
-/* Products are the same on every device: Code, Design, Flashcards, Camera
-   translate and Doodle to picture all work on a phone and on a computer (a
-   webcam for Camera translate, a mouse for Doodle). They used to be split by
-   screen size, so the two apps offered different things. */
+/* Products are split by device (the owner's choice): Code and Design are for a
+   computer, Camera translate needs a phone's camera. Everything else is on
+   both. The 1024px breakpoint matches COMPUTER_MIN_WIDTH in App.jsx and
+   PlusMenu.jsx. */
+@media (max-width: 1023.98px) {
+  .claude-sb-item.sb-product-desktop { display: none !important; }
+}
+@media (min-width: 1024px) {
+  .claude-sb-item.sb-product-mobile { display: none !important; }
+}
 
 /* The switch sits in the middle of the chat's top bar. */
 .chat-header { position: relative; }

@@ -7,6 +7,8 @@
 // or a rise that doesn't add up, is found here without a model; only then is
 // the answer corrected, once, from the same results.
 
+const { calculate } = require("../utils/calc");
+
 const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 const MONTH = "(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\\.?";
 const DATE_FORMS = [
@@ -16,8 +18,9 @@ const DATE_FORMS = [
 const ISO_DATE = /\b((?:19|20)\d\d)-(\d{2})-(\d{2})\b/g;
 
 // Narrow spaces and odd hyphens, as models write them, become plain ones.
-// A thin space between digits groups thousands: "₹18 999" is 18999.
-const plain = (text) => String(text || "").replace(/(?<=\d)[\u00a0\u2009\u202f](?=\d{3}(?!\d))/g, "").normalize("NFKC").replace(/[\u2010-\u2015]/g, "-").replace(/\*\*|__/g, "").replace(/\s+/g, " ");
+// A thin space between digits groups thousands: "₹18 999" is 18999 (and
+// "₹1 34 900", grouped the Indian way, 134900).
+const plain = (text) => String(text || "").replace(/(?<=\d)[\u00a0\u2009\u202f](?=(?:\d{2}[\u00a0\u2009\u202f])*\d{3}(?!\d))/g, "").normalize("NFKC").replace(/[\u2010-\u2015]/g, "-").replace(/\*\*|__/g, "").replace(/\s+/g, " ");
 
 /** Every day named in `text`: [{ day, month (0-11), year or null, said }]. */
 function datesIn(text) {
@@ -47,25 +50,127 @@ const toNumber = (s) => Number(String(s).replace(/,/g, ""));
 const BPS = /(\d+(?:\.\d+)?)[\s-]*(?:bps\b|basis[\s-]points?\b)/i;
 const FROM_TO = /\bfrom\s+(\d+(?:\.\d+)?)\s*(?:%|per ?cent)?\s+to\s+(\d+(?:\.\d+)?)\s*(?:%|per ?cent)/i;
 
-// "₹400 × 4 × 3 = ₹4,800", "4,080 + 9,000 = 13,080": sums written out.
-const AMOUNT = "(?:₹|\\$|€|£|rs\\.?\\s?)?\\s?(\\d+(?:,\\d{2,3})*(?:\\.\\d+)?)";
-const SUM = new RegExp(`(?<![\\d.,/=+*×-]\\s?)${AMOUNT}((?:[^\\d=+*×\\n]{0,24}[+*×]\\s*${AMOUNT}){1,8})[^\\d=\\n]{0,24}=\\s*(?:≈\\s*)?${AMOUNT}(?!\\s?%)`, "gi");
-const PART = new RegExp(`([+*×])\\s*${AMOUNT}`, "gi");
+// Amounts as people write them: "₹1,92,000", "1.5 lakh", "₹2 – 3 lakh", "40k".
+const UNITS = { lakh: 1e5, lakhs: 1e5, lac: 1e5, lacs: 1e5, l: 1e5, crore: 1e7, crores: 1e7, cr: 1e7, k: 1e3, thousand: 1e3, million: 1e6, mn: 1e6, billion: 1e9, bn: 1e9 };
+const UNIT = "(?:\\s?(lakhs?|lacs?|crores?|cr|thousand|million|mn|billion|bn|k|L)(?![a-z]))?";
+const NUMBER = "(\\d+(?:,\\d{2,3})*(?:\\.\\d+)?)";
+const CURRENCY = "(?:₹|\\$|€|£|rs\\.?|inr|usd)";
+const scaled = (n, unit) => toNumber(n) * (UNITS[String(unit || "").toLowerCase()] || 1);
+const TOKEN = new RegExp(`${CURRENCY}?\\s?${NUMBER}${UNIT}(\\s?%)?|[+×÷*()]|(?<=[\\d)a-z%]\\s)x(?=\\s?[₹$€£(\\d])`, "gi");
+
+/** One side of "=": its value, or null when it isn't a plain sum. */
+function valueOf(side) {
+  // A percentage or a range ("8,000 - 15,000") isn't worked out here.
+  if (/%|per ?cent|\d\s*(?:-|to)\s*(?:₹|\$|€|£|rs\.?)?\s*\d/i.test(side)) return null;
+  // "1 cook ₹50,000": how many, not an amount.
+  side = side.replace(/(?<![×÷*]\s?)\b\d{1,3}\s+(?=[a-z]{3,}\s*(?:₹|\$|€|£|rs\b))/gi, "");
+  const parts = [...side.matchAll(TOKEN)];
+  let sum = "";
+  let from = -1;
+  for (const m of parts) {
+    if (from < 0) from = m.index;
+    sum += m[1] !== undefined ? ` ${scaled(m[1], m[2])} ` : { "×": "*", x: "*", X: "*", "÷": "/" }[m[0]] || m[0];
+  }
+  if (!/\d\s*[)\s]*[+*/]\s*[(\s]*\d/.test(sum)) return null;
+  // Two numbers with no sign between them ("4 people × 3 days 2 rooms").
+  if (/\d\s+\d/.test(sum) || (sum.match(/\(/g) || []).length !== (sum.match(/\)/g) || []).length) return null;
+  const { output, error } = calculate(sum);
+  return error ? null : { value: Number(output.split(" = ").pop()), said: side.slice(from).trim() };
+}
+
+// Longer lines aren't sums or list rows, and would only be slow to read.
+const LINE_CHARS = 2000;
 
 /** Sums written out in `text` that don't add up. */
 function wrongSums(text) {
   const notes = [];
-  for (const m of plain(text).matchAll(SUM)) {
-    // Products first, then the additions.
-    const terms = [toNumber(m[1])];
-    for (const p of m[2].matchAll(PART)) {
-      if (p[1] === "+") terms.push(toNumber(p[2])); else terms[terms.length - 1] *= toNumber(p[2]);
+  // "Wages (cook ₹50,000 + helper ₹30,000): ₹1,50,000" is a sum too.
+  const t = String(text || "").split("\n").map((line) => plain(line.slice(0, LINE_CHARS)).replace(/\(([^()]*\d[^()]*\+[^()]*\d[^()]*)\)\s*[:-]\s*(?=[₹$€£]|rs)/gi, ": $1 = "));
+  const right = new RegExp(`^\\s*(?:≈|~|about\\s)?\\s*${CURRENCY}?\\s?${NUMBER}${UNIT}(\\s?%)?`, "i");
+  for (const line of t) {
+    const sides = line.split(/\s*(?:=|≈|→)\s*/);
+    for (let i = 1; i < sides.length; i++) {
+      const total = sides[i].match(right);
+      if (!total || total[3]) continue;
+      // The sum itself: what comes after the last colon, bullet, comma or bar.
+      const left = valueOf(sides[i - 1].split(/[:;|•`]|,\s|\.\s|^\s*[-*]\s/).pop());
+      if (!left) continue;
+      const said = scaled(total[1], total[2]);
+      // A rounded total is fine.
+      if (Math.abs(left.value - said) > Math.max(1, Math.abs(left.value) * 0.015)) notes.push(`"${left.said} = ${total[0].trim()}" is wrong: it makes ${Math.round(left.value * 100) / 100}`);
     }
-    const real = terms.reduce((a, b) => a + b, 0);
-    const said = toNumber(m[m.length - 1]);
-    // A rounded total is fine.
-    if (Math.abs(real - said) > Math.max(1, real * 0.01)) notes.push(`"${m[0].trim()}" is wrong: it makes ${Math.round(real * 100) / 100}`);
   }
+  return notes;
+}
+
+const RANGE = new RegExp(`(${CURRENCY}\\s?)?${NUMBER}${UNIT}(?:\\s*(?:-|to)\\s*${CURRENCY}?\\s?${NUMBER}${UNIT})?`, "gi");
+/** The money in a cell or line as { low, high }, or null. Several amounts give the widest range. */
+function moneyRange(cell, bare = false) {
+  let low = Infinity;
+  let high = 0;
+  for (const m of cell.matchAll(RANGE)) {
+    if (/^\s?%/.test(cell.slice(m.index + m[0].length)) || (!m[1] && !bare && !m[3] && !m[5])) continue;
+    const unit = m[3] || m[5];
+    const a = scaled(m[2], unit);
+    const b = m[4] ? scaled(m[4], m[5] || m[3]) : a;
+    low = Math.min(low, a, b);
+    high = Math.max(high, a, b);
+  }
+  return high ? { low, high } : null;
+}
+
+const TOTAL_LINE = /\b(?:grand total|total|altogether|in all|one-?time|overall|all together)\b/i;
+// "Total" of something the list above doesn't add up to.
+const NOT_A_SUM = /\b(?:budget|savings?|under|limit|per (?:person|day|night|order|month each)|average|remaining|left|balance|buffer|orders?|revenue|market)\b/i;
+
+/**
+ * Totals that don't match their own list or table: costs that came to
+ * ₹9,56,000 were headed "Setup: ₹41,06,000". Ranges count as wrong only when
+ * the total can't be reached at all.
+ */
+function wrongTotals(text) {
+  const notes = [];
+  const lines = String(text || "").replace(/```[\s\S]*?```/g, " ").split("\n");
+  let items = [];
+  let heading = "";
+  const compare = (line, said) => {
+    if (items.length < 3 || !said) return;
+    const low = items.reduce((n, x) => n + x.low, 0);
+    const high = items.reduce((n, x) => n + x.high, 0);
+    if (said.high < low * 0.97 || said.low > high * 1.03) {
+      const makes = low === high ? low : `${low} to ${high}`;
+      notes.push(`the total in "${plain(line).replace(/[|#]/g, " ").replace(/\s+/g, " ").trim().slice(0, 90)}" doesn't match its list, which makes ${makes}`);
+    }
+  };
+  const close = () => {
+    if (TOTAL_LINE.test(plain(heading)) && !NOT_A_SUM.test(heading)) compare(heading, moneyRange(plain(heading).replace(/\([^)]*\)/g, " ")));
+    items = [];
+  };
+  for (const full of lines) {
+    const raw = full.slice(0, LINE_CHARS);
+    const line = plain(raw).trim();
+    if (!line || /^\|?[\s:|-]+\|?$/.test(line)) continue;
+    const isRow = line.startsWith("|");
+    const isItem = isRow || /^\s*(?:[-*•]|\d+[.)])\s+/.test(raw);
+    const cells = isRow ? line.split("|").map((c) => c.trim()).filter(Boolean) : [];
+    // A row's amount is its last cell; a bullet's is what follows its last colon.
+    const bare = line.replace(/\([^)]*\)/g, " ");
+    const amount = isRow
+      ? moneyRange((cells.slice(1).reverse().find((c) => /\d/.test(c) && !/%/.test(c)) || "").replace(/\([^)]*\)/g, " "), true)
+      : moneyRange(bare.includes(":") ? bare.slice(bare.lastIndexOf(":") + 1) : bare);
+    const name = isRow ? cells[0] || "" : bare.split(":")[0];
+    if (TOTAL_LINE.test(name) && amount && items.length) {
+      if (!NOT_A_SUM.test(name)) compare(raw, amount);
+      items = []; heading = "";
+    } else if (isItem) {
+      if (amount) items.push(amount);
+    } else {
+      // A sentence or heading: the end of one list, maybe the start of the next.
+      if (items.length && TOTAL_LINE.test(line) && !NOT_A_SUM.test(line)) { compare(raw, moneyRange(bare)); items = []; heading = ""; } else close();
+      heading = raw;
+    }
+  }
+  close();
   return notes;
 }
 
@@ -110,7 +215,7 @@ function unsupportedFigures(answer, evidence, { sums = "" } = {}) {
   const text = plain(String(answer || "").replace(/```[\s\S]*?```/g, " ").replace(/\[\d+\]/g, " ").replace(/https?:\/\/\S+/g, " "));
   const known = plain(evidence);
   const numbers = new Set((known.match(/\d+(?:,\d{2,3})*(?:\.\d+)?/g) || []).map(toNumber));
-  const notes = [...wrongSums(text), ...unknownNames(answer, evidence)];
+  const notes = [...wrongSums(answer), ...wrongTotals(answer), ...unknownNames(answer, evidence)];
   // `sums`: a text whose amounts of money may be multiplied and added up.
   const amounts = new Set([...plain(sums).matchAll(MONEY)].map((m) => toNumber(m[1])));
   const backed = (n) => {
@@ -175,4 +280,4 @@ Reply with the corrected answer only: no notes about the corrections.`) || "").r
   return { notes, text: left.length < notes.length ? reply : null };
 }
 
-module.exports = { unsupportedFigures, wrongSums, unknownNames, correctFigures, datesIn };
+module.exports = { unsupportedFigures, wrongSums, wrongTotals, unknownNames, correctFigures, datesIn };

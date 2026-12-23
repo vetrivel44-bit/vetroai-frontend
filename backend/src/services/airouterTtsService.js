@@ -85,23 +85,27 @@ class SpeechError extends Error {
  * Ask AI Router for the audio and resolve with the upstream response still
  * unread, so the caller can stream it. Rejects with a SpeechError.
  */
-async function requestSpeech({ text, voice, rate, speed }) {
+async function requestSpeech({ text, voice, rate, speed, model: wantedModel, format, style }) {
   const input = String(text ?? "");
   if (!input.trim()) throw new SpeechError(400, "Nothing to speak.");
   if (!available()) throw new SpeechError(503, "Voice playback isn't set up on this server (AIROUTER_API_KEY).");
 
-  const model = config.airouterTtsModel || "mistral/voxtral-mini-tts-3";
+  // `model`, `format` and `style` are the audio overview's own (audioOverview.js).
+  const model = wantedModel || config.airouterTtsModel || "mistral/voxtral-mini-tts-3";
   const voxtral = isVoxtral(model);
   // Voxtral can't do AAC; fall back to opus when the config says aac.
-  const fmt = voxtral && FORMAT() === "aac" ? "opus" : FORMAT();
+  const fmt = format || (voxtral && FORMAT() === "aac" ? "opus" : FORMAT());
   const body = {
     model,
     input: input.slice(0, MAX_CHARS),
     response_format: fmt,
   };
-  // Voxtral rejects voice and speed parameters.
-  if (takesStyle(model)) body.instructions = SPEAKING_STYLE;
-  if (!voxtral) {
+  // Voxtral rejects tts-1's voices and a speed.
+  if (takesStyle(model)) body.instructions = style || SPEAKING_STYLE;
+  if (wantedModel) {
+    // The audio overview names a voice its model really has, Voxtral's too.
+    if (voice) body.voice = voice;
+  } else if (!voxtral) {
     body.voice = voiceFor(voice);
     const pace = speedFor(rate, speed);
     if (pace !== 1) body.speed = pace;
@@ -132,15 +136,14 @@ async function requestSpeech({ text, voice, rate, speed }) {
   }
   const usedVoice = voxtral ? "voxtral" : body.voice;
   const honorsRate = !voxtral;
-  return { res, model: body.model, voice: usedVoice, honorsRate };
+  return { res, model: body.model, voice: usedVoice, honorsRate, format: fmt };
 }
 
 /** The whole clip as a Buffer (a direct call, or a player that can't stream). */
-async function synthesize({ text, voice, rate, speed }) {
-  const { res, model, voice: used, honorsRate } = await requestSpeech({ text, voice, rate, speed });
+async function synthesize({ text, voice, rate, speed, model: wantedModel, format, style }) {
+  const { res, model, voice: used, honorsRate, format: fmt } = await requestSpeech({ text, voice, rate, speed, model: wantedModel, format, style });
   const buffer = Buffer.from(await res.arrayBuffer());
   if (buffer.length < 200) throw new SpeechError(502, "AI Router's voice returned no audio.");
-  const fmt = isVoxtral(model) && FORMAT() === "aac" ? "opus" : FORMAT();
   return { buffer, contentType: FORMATS[fmt], provider: "airouter", model, voice: `${model}/${used}`, honorsRate };
 }
 

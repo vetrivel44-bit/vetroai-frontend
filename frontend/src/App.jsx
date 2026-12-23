@@ -76,7 +76,7 @@ import { PAIR_PARAM, readPairLink, stashPair } from "./lib/dispatchCore";
 import { extractMemory, isDuplicate, makeMemory, toPromptList, MAX_MEMORIES, MAX_MEMORY_LENGTH, looksMemorable, AUTO_MEMORY_SYSTEM_PROMPT, parseAutoMemoryResponse } from "./lib/memory";
 import { loadUserData, upsertUserProfile, flushPending, resetSyncState } from "./lib/firestoreStore";
 import { Paperclip, X, CornerDownRight, ArrowDown, Zap, Globe, Play, Calendar, Paintbrush, Brain, Calculator, Target, Coffee, Leaf, Bot, GraduationCap, Terminal, Star, Smile, Pause, RotateCcw, Check, Timer, User, Flame, Rocket, Palette, Moon, Sun, Compass, Anchor, Crown, Gem, Shield, Heart, Key, Lock, ThumbsUp, Frown, Search, FileText, PenLine, Code, Lightbulb, Download, MessageSquare, FolderClosed, LayoutGrid, SlidersHorizontal, FlaskConical, Ghost, ChevronDown, ChevronUp, ChevronLeft, ChevronRight, MoreHorizontal, Pencil, Trash2, LogOut, Settings, HelpCircle, Plus, ExternalLink, Smartphone, Tablet, Monitor, Layers, Newspaper, Briefcase, Puzzle, Swords, AlertTriangle, Bell, Volume2, Gauge, Loader2, ScanText } from "lucide-react";
-import { BookOpen, Info, Radio, Square, Trophy, Cpu, TrendingUp, Landmark, Clapperboard, HeartPulse, Atom, CloudSun, Plane, Car, Scale, MoreVertical, ArrowLeft, MailCheck, Navigation, Mail, Eye, EyeOff, ArrowRight, Sparkles, ArrowUp, ShoppingBag, Copy, Utensils, ZoomIn, ZoomOut, Maximize2, Minimize2, History, ScanSearch, StopCircle, PenTool, Hotel, LayoutPanelLeft, Wand2 } from "lucide-react";
+import { BookOpen, Info, Radio, Square, Trophy, Cpu, TrendingUp, Landmark, Clapperboard, HeartPulse, Atom, CloudSun, Plane, Car, Scale, MoreVertical, ArrowLeft, MailCheck, Navigation, Mail, Eye, EyeOff, ArrowRight, Sparkles, ArrowUp, ShoppingBag, Copy, Utensils, ZoomIn, ZoomOut, Maximize2, Minimize2, History, ScanSearch, StopCircle, PenTool, Hotel, LayoutPanelLeft, Wand2, AudioLines } from "lucide-react";
 import "./components/DesignStudio.css";
 import { needsLiveInfo, isAboutSelf, isSmallTalk, isFollowUpRequest, plainReading } from "./lib/liveInfoIntent";
 import { READING_THE_USER, thisMessageNote } from "./lib/readingTheUser";
@@ -106,6 +106,7 @@ import { useSmoothStream, rehypeStreamWords, ReplyLiveContext } from "./lib/stre
 const GlobalSearch = React.lazy(() => import("./components/screens/GlobalSearch"));
 const UpgradeModal = React.lazy(() => import("./components/screens/UpgradeModal"));
 const JobSearchPanel = React.lazy(() => import("./components/screens/JobSearchPanel"));
+const AudioOverview = React.lazy(() => import("./components/screens/AudioOverview"));
 const FlashcardsPanel = React.lazy(() => import("./components/screens/FlashcardsPanel"));
 const StudyPanel = React.lazy(() => import("./components/screens/StudyPanel"));
 const CameraTranslate = React.lazy(() => import("./components/screens/CameraTranslate"));
@@ -5478,6 +5479,9 @@ export default function App() {
   const [flashcards, setFlashcards]         = useState([]);
   const flashcardsRef                       = useRef([]);
   const [showFlashcards, setShowFlashcards] = useState(false);
+  // Audio overview (lib/audioOverview.js): null, {} from the menu, or
+  // { text, title } from an answer.
+  const [overviewFor, setOverviewFor] = useState(null);
   const [makingCardsFor, setMakingCardsFor] = useState(null);
   // Camera translate (lib/lens.js): point the camera at a sign or menu.
   const [showCameraTranslate, setShowCameraTranslate] = useState(false);
@@ -6532,6 +6536,17 @@ export default function App() {
   // again, or opening/starting another chat, stops it. While it reads, a bar
   // under the reply pauses it, moves a sentence back or forward and changes
   // the speed, and the sentence being heard is highlighted in the reply.
+  const closeOverview = useCallback(() => setOverviewFor(null), []);
+  // "Audio overview" under an answer: two hosts talk about it. Code, charts
+  // and other drawn blocks are left out of what they read.
+  const openOverview = (idx, content) => {
+    const asked = messages[idx - 1]?.role === "user" && typeof messages[idx - 1].content === "string" ? messages[idx - 1].content : "";
+    const text = String(content || "").replace(/```[\s\S]*?(?:```|$)/g, " ").replace(/\n{3,}/g, "\n\n").trim();
+    if (text.length < 80) { addToast("This answer is too short for an audio overview.", "info"); return; }
+    stopSpeak();
+    setOverviewFor({ text, title: asked.replace(/\s+/g, " ").trim().slice(0, 120) });
+  };
+
   // "Flashcards" under an answer: the server turns it into study cards
   // (POST /api/flashcards), added to a deck named for the topic. Code,
   // charts and other drawn blocks are left out of what it reads.
@@ -8428,7 +8443,7 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
       // backend doesn't know them — it used to answer with its own top-weighted
       // model instead of the one the user picked. So search here via
       // the backend, then let the chosen model answer from those results.
-      const canSearchFirst = puterModelId && !humanizing && !researchWriterFailed && fileCount === 0 && !puterOutOfCredits && !puterCreditsExhaustedRef.current.has(effectivePuterProvider);
+      const canSearchFirst = puterModelId && !ytContext && !humanizing && !researchWriterFailed && fileCount === 0 && !puterOutOfCredits && !puterCreditsExhaustedRef.current.has(effectivePuterProvider);
       const browserSearch = canSearchFirst && !notALookup && (explicitSearch || (autoSearch && await askSearchIntent(API, {
         query: userQuery, history: hist.slice(0, -1).map(withReplyText), mode: selectedMode, timeZone: userTimeZone(),
       }, { fallback: () => needsLiveInfo(userQuery, { mode: selectedMode }) })));
@@ -8471,7 +8486,8 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
 
       // An automatic search that failed still lets the chosen model answer; an
       // explicit web search falls through to the backend, which can search.
-      if (puterModelId && !explicitSearch && !puterOutOfCredits && !puterCreditsExhaustedRef.current.has(effectivePuterProvider)) {
+      // (A YouTube video is read on the server: a browser model only sees the link.)
+      if (puterModelId && !ytContext && !explicitSearch && !puterOutOfCredits && !puterCreditsExhaustedRef.current.has(effectivePuterProvider)) {
         // Browser models read text documents here (they used to refuse every
         // attachment). A file whose text can't be read goes to the backend.
         const puterDocs = fileCount > 0 ? newDocs : null;
@@ -9278,7 +9294,7 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
         if (transcript) transcriptCacheRef.current.set(videoId, transcript);
       }
       setIsYtFetching(false);
-      const ytContext = { videoId, title: info?.title || "YouTube Video", author: info?.author || "", transcript: transcript ? transcript.slice(0, 8000) : null, wantsNotes };
+      const ytContext = { videoId, title: info?.title || "YouTube Video", author: info?.author || "", transcript: transcript ? transcript.slice(0, 60000) : null, wantsNotes };
       if (hist.length === 1) updateSessionTitle(text);
       triggerAI(hist, null, ytContext);
       return;
@@ -10346,11 +10362,11 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
         {/* Products section */}
         <div className="px-1 flex flex-col gap-0.5" style={{ marginTop: 12 }}>
           <p className="claude-sb-group-label text-[11.5px] font-medium px-3 py-1" style={{ color: 'var(--ink-4)' }}>Products</p>
-          {/* Code and Design are desktop-only; the phone/tablet rows below are hidden on desktop (styles/polish.css). */}
+          {/* Code and Design are for a computer, Camera translate for a phone (styles/polish.css). */}
           <button onClick={() => { setActiveNav('code'); setShowPlayground(true); }} className={`claude-sb-item sb-product-desktop flex items-center gap-3 w-full px-3 py-2 text-[13.5px] rounded-lg transition-colors ${activeNav === 'code' ? 'active' : ''}`}>
             <Code size={17} /> Code
           </button>
-          <button onClick={() => { setSidebarMobileOpen(false); setShowFlashcards(true); }} className="claude-sb-item sb-product-mobile flex items-center justify-between gap-3 w-full px-3 py-2 text-[13.5px] rounded-lg transition-colors">
+          <button onClick={() => { setSidebarMobileOpen(false); setShowFlashcards(true); }} className="claude-sb-item flex items-center justify-between gap-3 w-full px-3 py-2 text-[13.5px] rounded-lg transition-colors">
             <span className="flex items-center gap-3"><Layers size={17} /> Flashcards</span>
             {flashcardsDue > 0 && <span className="plugin-toolbar-count" title={`${flashcardsDue} to review`}>{flashcardsDue}</span>}
           </button>
@@ -10361,7 +10377,10 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
           <button onClick={() => { setSidebarMobileOpen(false); setShowCameraTranslate(true); }} className="claude-sb-item sb-product-mobile flex items-center gap-3 w-full px-3 py-2 text-[13.5px] rounded-lg transition-colors">
             <ScanText size={17} /> Camera translate
           </button>
-          <button onClick={() => { setSidebarMobileOpen(false); setShowDoodle(true); }} className="claude-sb-item sb-product-mobile flex items-center gap-3 w-full px-3 py-2 text-[13.5px] rounded-lg transition-colors">
+          <button onClick={() => { setSidebarMobileOpen(false); setOverviewFor({}); }} className="claude-sb-item flex items-center gap-3 w-full px-3 py-2 text-[13.5px] rounded-lg transition-colors">
+            <AudioLines size={17} /> Audio overview
+          </button>
+          <button onClick={() => { setSidebarMobileOpen(false); setShowDoodle(true); }} className="claude-sb-item flex items-center gap-3 w-full px-3 py-2 text-[13.5px] rounded-lg transition-colors">
             <Paintbrush size={17} /> Doodle to picture
           </button>
           <button onClick={() => { setActiveNav('design'); setShowDesign(true); }} className={`claude-sb-item sb-product-desktop flex items-center justify-between gap-3 w-full px-3 py-2 text-[13.5px] rounded-lg transition-colors ${activeNav === 'design' ? 'active' : ''}`}>
@@ -10609,6 +10628,18 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
               apiBase={API}
               onClose={() => setShowCameraTranslate(false)}
               onAsk={(prompt) => { setShowCameraTranslate(false); sendMessage(null, prompt); }}
+            />
+          </Suspense>
+        )}
+        {overviewFor && (
+          <Suspense fallback={<ScreenLoader />}>
+            <AudioOverview
+              apiBase={API}
+              initial={overviewFor.text ? overviewFor : null}
+              timeZone={userTimeZone()}
+              readFile={knowledgeFileText}
+              accept={KNOWLEDGE_ACCEPT}
+              onClose={closeOverview}
             />
           </Suspense>
         )}
@@ -11024,6 +11055,9 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
                                </button>
                                <button className={`msg-action-btn${readingIdx === i ? ' is-reading' : ''}`} onClick={() => readAloud(i, m.content)} title={readingIdx === i ? "Stop reading" : "Read aloud"} aria-label={readingIdx === i ? "Stop reading" : "Read aloud"} aria-pressed={readingIdx === i}>
                                  {readingIdx === i ? <Square size={14} fill="currentColor" /> : <Volume2 size={16} />}
+                               </button>
+                               <button className="msg-action-btn" onClick={() => openOverview(i, m.content)} title="Audio overview" aria-label="Make an audio overview of this answer">
+                                 <AudioLines size={16} />
                                </button>
                                <button className="msg-action-btn" onClick={() => makeFlashcards(i, m.content)} title="Make flashcards" aria-label="Make flashcards from this answer" disabled={makingCardsFor !== null}>
                                  {makingCardsFor === i ? <Loader2 size={16} className="animate-spin" /> : <Layers size={16} />}

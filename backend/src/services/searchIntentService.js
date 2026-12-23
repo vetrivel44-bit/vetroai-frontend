@@ -14,7 +14,7 @@ const Groq = require("groq-sdk");
 const { config } = require("../config/env");
 const logger = require("../utils/logger");
 const { withGroqModel, quietReasoning } = require("../utils/groqModel");
-const { clockLine } = require("./clockService");
+const { clockLine, describeClock } = require("./clockService");
 const { searchQueryFor } = require("./searchGrounding");
 const { needsLiveInfo, TIMELESS_MODES, LIVE_INFO_PATTERNS, CHAT_REFERENCE_PATTERNS, normalizeChatSpeak, plainReading, isAboutSelf, isSmallTalk, isFollowUpRequest, isPersonalOrCreative, isOwnTalk } = require("./liveInfoIntent");
 const { queryTerms } = require("./searchPassages");
@@ -291,9 +291,9 @@ async function searchQueryForTurn({ query, history = [], clock } = {}) {
     ], { maxTokens: 120 }), REWRITE_TIMEOUT_MS);
     const written = cleanQueries(reply);
     if (!written.length) return { query: rules, by: "rules", reason: "unclear reply" };
-    // Today's date is known too: "RBI repo rate 22 December 2026" was refused
+    // Today's date (not the time) is known too: "RBI repo rate 22 December 2026" was refused
     // for its "22", and with it the searches for the question's other parts.
-    const said = `${recent.join("\n")}\n${q}\n${plainReading(q)}\n${clockLine(clock || {})}`;
+    const said = `${recent.join("\n")}\n${q}\n${plainReading(q)}\n${describeClock(clock || {}).date}`;
     const queries = written.filter((one) => staysOnSubject(one, said, clock?.now));
     const rewritten = queries[0];
     if (!rewritten) {

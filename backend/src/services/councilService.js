@@ -53,10 +53,13 @@ const CLEARLY_HARD = /\b(?:compare|versus|pros and cons|trade-?offs?|should (?:i
 // A maths problem (an equation, "find all integers", a proof, an integral):
 // one model works it out; three other models' opinions first only made the
 // person wait (the owner asked that maths skip it).
-const MATH_SIGNS = /[\^²³√∫∑π≤≥≠]|\d\s*[a-z]\b|\b[a-z]\s*[+\-*/=]\s*[a-z0-9]|\b(?:sin|cos|tan|log|ln|lim)\s*\(?/i;
+const MATH_SIGNS = /[\^²³√∫∑π≤≥≠]|\d\s*[a-z]\b|\b[a-z]\s*[+\-*/=]\s*[a-z0-9]|\b(?:sin|cos|tan|log|ln|lim)(?![a-z])\s*\(?/i;
 const MATH_WORDS = /\b(?:equations?|integers?|integrals?|integrate|derivatives?|differentiate|polynomials?|theorem|lemma|matri(?:x|ces)|determinant|modulo|primes?|divisib\w*|inequalit(?:y|ies)|real numbers|natural numbers|solve for|simplify|factori[sz]e|roots? of|quadratic|cubic|logarithm|trigonometr\w*|geometry|triangle|probability|permutations?|calculus|algebra|arithmetic|mathematical induction)\b/i;
 function isMathsProblem(q) {
   const s = String(q || "");
+  // "Open a cloud kitchen… calculate the break-even": a plan with sums in it,
+  // not a maths problem (it was answered with a program and nothing else).
+  if (s.length > 160 && /\b(?:plan|research|compare|budget|business|recommend|market|itinerary)\b/i.test(s)) return false;
   return MATH_WORDS.test(s) || (MATH_SIGNS.test(s) && /=|\b(?:solve|find|prove|show|calculate|compute|evaluate)\b/i.test(s));
 }
 

@@ -85,6 +85,12 @@ module.exports = {
     // The only image generator: Gemini 3.1 Flash Lite Image (Nano Banana 2 Lite).
     airouterImageModel:  getEnv("AIROUTER_IMAGE_MODEL",  "google/gemini-3.1-flash-lite-image"),
     // Voice Mode's speech, on the same key: Voxtral Mini TTS through AI Router.
+    // Audio overview (services/audioOverview.js): the model that writes the
+    // two hosts' talk. Its voices are chosen per language in that file.
+    audioOverviewModel:  getEnv("AUDIO_OVERVIEW_MODEL",  "google/gemini-2.5-flash-lite"),
+    // Watches a YouTube video (services/videoReader.js) when its words can't be
+    // had for free: about $0.025 for a 13 minute video.
+    videoModel:          getEnv("AIROUTER_VIDEO_MODEL",  "google/gemini-3.1-flash-lite"),
     airouterTtsModel:    getEnv("AIROUTER_TTS_MODEL",    "mistral/voxtral-mini-tts-3"),
     // Voxtral can't produce AAC; opus streams fastest (~1.4s first audio).
     airouterTtsFormat:   getEnv("AIROUTER_TTS_FORMAT",   "opus"),
