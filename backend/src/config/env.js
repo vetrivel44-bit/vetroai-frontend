@@ -97,7 +97,7 @@ module.exports = {
     // Voice Mode's replies: a fast model that doesn't think first. Gemini 2.5
     // Flash Lite started in ~1.1s (Grok 4.20 Non-Reasoning ~1.6s) and wrote
     // natural Tamil, where faster small models garbled it.
-    airouterVoiceModel:  getEnv("AIROUTER_VOICE_MODEL",  "google/gemini-2.5-flash-lite"),
+    airouterVoiceModel:  getEnv("AIROUTER_VOICE_MODEL",  "google/gemini-3.5-flash-lite"),
     airouterTtsVoice:    getEnv("AIROUTER_TTS_VOICE",    "nova"),
     airouterTtsStartTimeoutMs: Number(getEnv("AIROUTER_TTS_START_TIMEOUT_MS", "45000")),
     airouterStartTimeoutMs: Number(getEnv("AIROUTER_START_TIMEOUT_MS", "90000")),

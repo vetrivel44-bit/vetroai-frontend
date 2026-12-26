@@ -211,7 +211,12 @@ Goal: start speaking about a second after the user stops. Keep:
   `buildVoicePrompt` in AIOrchestrator.js, ~1k tokens, not the ~5–13k
   typed-chat one), the last 20 messages, and at most 300 reply tokens
   (still continued if cut off).
-- Model: AI Router `AIROUTER_VOICE_MODEL` (Gemini 2.5 Flash Lite, no thinking).
+- Model: AI Router `AIROUTER_VOICE_MODEL` (Gemini 3.5 Flash Lite: as fast as 2.5,
+  and it keeps to each language's own script).
+- **Natural in every language** (owner's request): everyday spoken style, each
+  language in its own script. Tamil in English letters is read with a foreign
+  accent. The prompt names the language just spoken (`voiceLanguageNote`); an
+  example in one language made Telugu and Malayalam replies mix Tamil in.
 - Reply is spoken sentence by sentence while it streams (`voiceStream.js`).
 - Speech keeps its feeling: `speakableText` keeps "..." pauses and turns a
   sentence-ending happy emoji into "!" and a sad one into "..."; the voice
