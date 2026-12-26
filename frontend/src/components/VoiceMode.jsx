@@ -2,17 +2,17 @@ import React, { useEffect, useState } from "react";
 import { Check, ChevronDown, HelpCircle, Lightbulb, Mic, MicOff, Sparkles, X } from "lucide-react";
 import "./VoiceMode.css";
 
-// OpenAI's tts-1 voices, spoken by AI Router on the backend (/api/tts): fast,
-// natural and the same voice in every language, so a reply that switches from
-// English to Tamil or Hindi keeps its tone. nova is the default (initialVoice
-// in App.jsx).
+// Grok's voices, spoken by AI Router on the backend (/api/tts): each speaks
+// every language, so a reply that mixes English into Tamil or Hindi keeps its
+// tone. Eve is the default, chosen by the owner by ear (initialVoice in
+// App.jsx). The notes go by how high or low each voice measures.
 const VOICES = [
-  { id: "nova", name: "Nova", note: "Warm and expressive", accent: "Natural" },
-  { id: "shimmer", name: "Shimmer", note: "Clear and gentle", accent: "Natural" },
-  { id: "alloy", name: "Alloy", note: "Even and neutral", accent: "Natural" },
-  { id: "echo", name: "Echo", note: "Calm and steady", accent: "Natural" },
-  { id: "fable", name: "Fable", note: "Bright storyteller", accent: "British" },
-  { id: "onyx", name: "Onyx", note: "Deep and relaxed", accent: "Natural" },
+  { id: "eve", name: "Eve", note: "Warm and natural" },
+  { id: "ara", name: "Ara", note: "Bright, the highest" },
+  { id: "una", name: "Una", note: "Light and clear" },
+  { id: "leo", name: "Leo", note: "Lower and steady" },
+  { id: "sal", name: "Sal", note: "Low and calm" },
+  { id: "rex", name: "Rex", note: "Deep, the lowest" },
 ];
 
 // Tutor shortcuts: each sends one of these as the person's next turn.
@@ -126,7 +126,7 @@ export default function VoiceMode({
                 >
                   <span className="vm-voice-text">
                     <strong>{v.name}</strong>
-                    <small>{v.note} · {v.accent}</small>
+                    <small>{v.note}</small>
                   </span>
                   <span className="vm-check">{v.id === current.id && <Check size={16} />}</span>
                 </button>

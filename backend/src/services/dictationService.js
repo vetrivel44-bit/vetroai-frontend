@@ -252,14 +252,15 @@ function languageHint(codes) {
 }
 
 /** Sends the audio to GPT Transcribe; resolves to its reply ({ text, language? }). Tests replace it. */
-let recogniseGpt = async ({ buffer, filename, type, language, hints = [] }) => {
+let recogniseGpt = async ({ buffer, filename, type, language, hints = [], model = gptModel() }) => {
   const key = String(config.airouterApiKey || "").trim().replace(/^["']|["']$/g, "").replace(/^Bearer\s+/i, "");
   const form = new FormData();
   form.append("file", new Blob([buffer], { type }), filename);
-  form.append("model", gptModel());
+  form.append("model", model);
   form.append("response_format", "json");
   if (language) form.append("language", language);
-  const hint = languageHint(language ? [language] : hints);
+  // Only OpenAI's takes a note about the languages.
+  const hint = /^openai\//.test(model) ? languageHint(language ? [language] : hints) : "";
   if (hint) form.append("prompt", hint);
   const base = String(config.airouterBaseUrl || "https://api.airouter.in/v1").replace(/\/+$/, "");
   const res = await fetch(`${base}/audio/transcriptions`, {
@@ -302,13 +303,13 @@ const SAMPLE = { ta: "அ", te: "అ", kn: "ಅ", ml: "അ", bn: "অ", as: "অ
 const sampleOf = (code) => SAMPLE[code] || "";
 
 /** GPT Transcribe's reading as { text, language, duration }, or null so the fallback reads it. */
-async function hearGpt({ buffer, filename, type, language, hints }, failure = {}) {
+async function hearGpt({ buffer, filename, type, language, hints, model }, failure = {}) {
   if (!gptAvailable()) return null;
   const startedAt = Date.now();
   try {
-    const reply = await recogniseGpt({ buffer, filename, type, language, hints });
+    const reply = await recogniseGpt({ buffer, filename, type, language, hints, model });
     const text = String(reply?.text || "").replace(/\s+/g, " ").trim();
-    logger.info("dictation.gpt", { ms: Date.now() - startedAt, chars: text.length });
+    logger.info("dictation.gpt", { model, ms: Date.now() - startedAt, chars: text.length });
     return { text, language: language || languageCode(reply?.language) || languageOfText(text, hints), duration: Number(reply?.duration) || null };
   } catch (err) {
     failure.status = err?.status;
@@ -440,8 +441,8 @@ async function hear(input) {
  * Write down a voice recording, in whatever language it was spoken.
  * `language` forces one (rarely wanted); `hints` are the languages this
  * person uses, most likely first.
- * `voice` (voice mode) uses AI Router only (owner's rule): one more try there
- * when it fails quickly, never Whisper or Sarvam.
+ * `voice` (voice mode) uses AI Router only (owner's rule): Grok's model, then
+ * GPT Transcribe when it fails quickly, never Whisper or Sarvam.
  * Resolves to { text, language, duration }; language is an ISO code, text ""
  * when nothing was said.
  */
@@ -458,7 +459,7 @@ async function transcribeDictation({ buffer, mimetype, language, hints, voice = 
   const input = { buffer, filename, type, language: forced, hints: hinted };
   const startedAt = Date.now();
   const failure = {};
-  let gpt = await hearGpt(input, failure);
+  let gpt = await hearGpt(voice && config.voiceSttModel ? { ...input, model: config.voiceSttModel } : input, failure);
   if (voice && gptAvailable() && !gpt) {
     if (failure.status !== 429 && Date.now() - startedAt < VOICE_RETRY_WITHIN_MS) gpt = await hearGpt(input, failure);
     if (!gpt && failure.status === 429) throw new DictationError(429, "Voice typing is busy right now. Try again in a moment.", "ASR_BUSY");

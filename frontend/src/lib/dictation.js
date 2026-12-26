@@ -99,13 +99,15 @@ export async function serverDictationAvailable(apiBase, { fetchImpl = globalThis
  * Sends a recording to the server; resolves to { text, language }: what was
  * said ("" for nothing) and the language it was said in (an ISO code).
  */
-export async function transcribeRecording(apiBase, blob, { fetchImpl = globalThis.fetch, language, hints = [], timeoutMs = 90000, signal, voice = false } = {}) {
+export async function transcribeRecording(apiBase, blob, { fetchImpl = globalThis.fetch, language, hints = [], timeoutMs = 90000, signal, voice = false, head } = {}) {
   const form = new FormData();
   form.append("audio", blob, recordingFileName(blob?.type));
   if (language) form.append("language", language);
   if (hints.length) form.append("hints", hints.join(","));
   // Voice mode: AI Router only (backend dictationService.js).
   if (voice) form.append("voice", "1");
+  // What the reply will need, so the server can begin it (voiceHead.js there).
+  if (voice && head) form.append("head", JSON.stringify(head));
   const timeout = AbortSignal.timeout(timeoutMs);
   // AbortSignal.any is recent (Safari 17.4); without it, cancelling wins.
   const both = signal ? (typeof AbortSignal.any === "function" ? AbortSignal.any([timeout, signal]) : signal) : timeout;
@@ -128,7 +130,17 @@ export async function transcribeRecording(apiBase, blob, { fetchImpl = globalThi
     throw new DictationError(code, message, res.status);
   }
   const data = body?.data ?? body ?? {};
-  return { text: String(data.text ?? "").trim(), language: typeof data.language === "string" ? data.language : null };
+  return { text: String(data.text ?? "").trim(), language: typeof data.language === "string" ? data.language : null, ...(typeof data.head === "string" ? { head: data.head } : {}) };
+}
+
+/** Which quick reaction fits a recording: "sympathy", "delight", "thinking" or null. */
+export async function reactionTo(apiBase, blob, { fetchImpl = globalThis.fetch, signal } = {}) {
+  const form = new FormData();
+  form.append("audio", blob, recordingFileName(blob?.type));
+  const res = await fetchImpl(`${apiBase}/transcribe/reaction`, { method: "POST", body: form, signal });
+  if (!res.ok) return null;
+  const body = await res.json();
+  return body?.data?.kind || null;
 }
 
 const LANGUAGE_CODE = /^[a-z]{2,3}$/;

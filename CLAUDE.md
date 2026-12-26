@@ -197,31 +197,50 @@ Goal: start speaking about a second after the user stops. Keep:
   after 600 ms of silence (700 ms after a word or two).
 - **Steps overlap:** 250 ms into that silence the recording is already sent to
   be written down (`earlyTranscript.js`); it's dropped if they go on talking.
+- **Head start** (`backend/src/services/voiceHead.js`): the recording carries what
+  the next chat request will need (`voiceHeadRef` in App.jsx). Once it's written
+  down the server runs that request itself and has its first sentence voiced;
+  `/api/chat` is then given that reply. If anything differs, it's dropped and
+  the log says what (`voiceHead.dropped`). Something new sent with a voice turn
+  has to be in both, or every head start is lost.
+- **Quick reactions** (`frontend/src/lib/voiceReactions.js`): "Hmm…" at once,
+  then "அச்சோ…", "Oh wow!" or "Okay, so…", picked from the recording by
+  `voiceReaction.js`. The prompts tell the model not to open with one itself.
+- The recording is sent as Ogg Opus (`opusOgg.js`), WAV where the browser can't.
 - `/tts` is asked for as a plain form (no CORS preflight, a whole trip per
   clip), and lines up to 60 characters are kept in the server's memory.
 - **Cutting in** (talking for 600 ms, or a tap) stops the voice, cancels the AI
   request and marks the reply `interrupted` (`cutReplyShort` in App.jsx). A
   reply with no text yet isn't cancelled: it may only have been a noise.
-- Measured live (Dec 2026): speech-to-text ~2.0 s, model's first words ~1.3 s,
-  tts-1 ~2.3 s however short the text. The audio itself arrives in ~0.1 s, so
-  playing it chunk by chunk gains nothing; a faster voice model would.
+- Measured with the real AI Router (Dec 2026): "Hmm…" 0.6 s, reaction ~1.9 s,
+  reply ~4.5 s after they stop (was ~6 s of silence). AI Router has no live
+  (speech-to-speech) connection; that's what a faster reply would need. Sending
+  the recording straight to Gemini for the reply was tried: it often answered
+  Tamil in English, so it only picks the reaction.
 - Voice searches the web only for clearly live questions (weather, news,
   scores, prices, "current"): `decideSearch({ fast: true })`.
 - Voice gets its own short system prompt (`VOICE_CORE_PROMPT` /
   `buildVoicePrompt` in AIOrchestrator.js, ~1k tokens, not the ~5–13k
   typed-chat one), the last 20 messages, and at most 300 reply tokens
   (still continued if cut off).
-- Model: AI Router `AIROUTER_VOICE_MODEL` (Gemini 2.5 Flash Lite, no thinking).
+- Model: AI Router `AIROUTER_VOICE_MODEL` (Gemini 3.5 Flash Lite: as fast as 2.5,
+  and it keeps to each language's own script).
+- **Natural in every language** (owner's request): everyday spoken style, each
+  language in its own script. Tamil in English letters is read with a foreign
+  accent. The prompt names the language just spoken (`voiceLanguageNote`); an
+  example in one language made Telugu and Malayalam replies mix Tamil in.
 - Reply is spoken sentence by sentence while it streams (`voiceStream.js`).
 - Speech keeps its feeling: `speakableText` keeps "..." pauses and turns a
   sentence-ending happy emoji into "!" and a sad one into "..."; the voice
   prompt asks for expressive wording; `gpt-4o-mini-tts` (only) gets a
-  speaking-style `instructions` note (`airouterTtsService.js`). Don't switch
-  the TTS model without the owner asking.
+  speaking-style `instructions` note (`airouterTtsService.js`). The voice is Grok's Eve
+  (`AIROUTER_SPEECH_MODEL`), chosen by the owner by ear; tts-1 can't be
+  understood in Tamil or Hindi. Don't switch it without the owner asking.
 - Timing: the browser console prints `[voice timing] …` per turn
   (`lib/voiceTiming.js`); the server logs `AIOrchestrator.voiceTiming`.
 Tested in `backend/test/voiceSpeed.test.js`, `frontend/test/voiceTiming.test.js`,
-`frontend/test/voiceListener.test.js`, `frontend/test/earlyTranscript.test.js`.
+`frontend/test/voiceListener.test.js`, `frontend/test/earlyTranscript.test.js`, `frontend/test/voiceReactions.test.js`,
+`frontend/test/opusOgg.test.js`, `backend/test/voiceHead.test.js`.
 
 ## Plugins
 

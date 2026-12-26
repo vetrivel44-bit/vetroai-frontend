@@ -21,6 +21,8 @@ export const voiceConfig = {
   speechOverNoiseWhileSpeakingDb: 20,
   speechFloorWhileSpeakingDb: -44,
 
+  reactAfterMs: 600,           // a "Hmm…" only after speaking at least this long
+
   // Interrupting
   cutInMs: 600,                // talking over VetroAI this long stops it
   duckedVolume: 0.18,          // how quiet it goes while it finds out

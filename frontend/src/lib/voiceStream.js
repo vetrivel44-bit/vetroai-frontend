@@ -242,6 +242,43 @@ const decode = (ctx, data) => new Promise((resolve, reject) => {
   if (result && typeof result.then === "function") result.then(resolve, reject);
 });
 
+/** Asks the server for one clip of VetroAI's voice: { blob, buffer } (decoded where it can be). */
+export async function fetchShortClip(apiBase, text, { voice, rate, fetchImpl = globalThis.fetch } = {}) {
+  const res = await fetchImpl(`${apiBase}/tts`, { method: "POST", body: new URLSearchParams({ text, ...(voice ? { voice } : {}), ...(rate ? { rate } : {}) }) });
+  if (!res.ok) throw new Error(`TTS ${res.status}`);
+  const blob = await res.blob();
+  const ctx = audioContext();
+  let buffer = null;
+  if (ctx) { try { buffer = await decode(ctx, await blob.arrayBuffer()); } catch { buffer = null; } }
+  return { blob, buffer };
+}
+
+/** Plays a clip there already, at once. Returns { done, stop() }; `done` always resolves. */
+export function playShortClip({ blob, buffer }) {
+  let finish;
+  let halt = () => {};
+  const done = new Promise((resolve) => { finish = resolve; });
+  const ctx = buffer ? audioContext() : null;
+  if (ctx && ctx.state === "running") {
+    const { start, end } = speechBounds(buffer.getChannelData(0), buffer.sampleRate);
+    const source = ctx.createBufferSource();
+    source.buffer = buffer;
+    source.connect(ctx.destination);
+    source.onended = () => finish();
+    halt = () => { try { source.stop(); } catch { /* over */ } };
+    source.start(0, start, Math.max(0.05, end - start));
+  } else {
+    const url = URL.createObjectURL(blob);
+    const audio = new Audio(url);
+    const over = () => { URL.revokeObjectURL(url); finish(); };
+    audio.onended = over;
+    audio.onerror = over;
+    halt = () => { try { audio.pause(); } catch { /* over */ } over(); };
+    audio.play().catch(over);
+  }
+  return { done, stop: () => { halt(); finish(); } };
+}
+
 /**
  * Where the speech in a clip starts and ends, in seconds: the silence speech
  * engines put before and after every clip is left out, keeping a breath of it
@@ -306,18 +343,17 @@ export function duckActiveSpeaker(down) {
 
 // ── Read-aloud controls ─────────────────────────────────────────────────────
 // Read aloud can be paused, moved a sentence back or forward, and sped up or
-// slowed down. The speed is asked of the voice itself (tts-1's speed), so a
+// slowed down. The speed is asked of the voice itself (its own speed setting), so a
 // faster voice keeps its pitch; only the clip already playing when the speed
 // changes is sped up in the browser.
 
 /**
- * The voice Read aloud uses: nova, OpenAI's tts-1 voice through AI Router. It
- * reads English and the Indian languages in their own script, at one price,
- * so a long reply and a Tamil one sound equally natural. The reply's language
- * is no longer needed: tts-1 works it out from the text itself.
+ * The voice Read aloud uses: Eve, Grok's voice through AI Router, natural in
+ * English and the Indian languages alike. It works the language out from the
+ * text itself.
  */
 export function freeReadAloudVoice() {
-  return "nova";
+  return "eve";
 }
 
 /** The speeds the read-aloud bar offers. */
@@ -397,6 +433,7 @@ export function seekPoint(samples, sampleRate, { start, end }, fraction) {
  *           onDone?: () => void, onStop?: () => void,
  *           onSentence?: (index: number, text: string) => void }} options
  *   onReady: the reply's first piece is ready to be spoken (voice timing).
+ *   beforeStart: awaited before the first audio (a quick reaction finishing).
  *   onStart: the first audio is about to play. onDone({ spoken }): it's over;
  *   spoken is false when not one clip could be made.
  *   onStop: speech was cut short (error, abort, interrupt).
@@ -410,7 +447,7 @@ export function seekPoint(samples, sampleRate, { start, end }, fraction) {
 // the picked voice's language is read by a native voice for that language.
 // rate: speaking speed for the voice ("+5%"), when not the voice's own.
 // speed: the listener's speed (READ_SPEEDS), changed later with setSpeed().
-export function createStreamingSpeaker({ apiBase, voice, onReady, onStart, onDone, onStop, onSentence, maxChars = MAX_SPOKEN_CHARS, chunkChars = VOICE_CHUNK_CHARS, lang, rate, speed: initialSpeed = 1 }) {
+export function createStreamingSpeaker({ apiBase, voice, onReady, beforeStart, onStart, onDone, onStop, onSentence, maxChars = MAX_SPOKEN_CHARS, chunkChars = VOICE_CHUNK_CHARS, lang, rate, speed: initialSpeed = 1 }) {
   active?.stop();
   let abort = new AbortController();
   // Every clip of the reply in order, played or not, so a skip back can
@@ -688,6 +725,10 @@ export function createStreamingSpeaker({ apiBase, voice, onReady, onStart, onDon
     try {
       const clip = await item.audio;
       if (stopped || gen !== generation) return;
+      if (!started && clip && beforeStart) {
+        await beforeStart();
+        if (stopped || gen !== generation) return;
+      }
       if (!started && clip) { started = true; onStart?.(); startTracking(); }
       currentItem = item;
       if (item.first >= 0) emit(item.first + from);

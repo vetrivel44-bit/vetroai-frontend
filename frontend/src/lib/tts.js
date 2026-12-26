@@ -1,4 +1,4 @@
-// Speak text with VetroAI's voice (/api/tts on the backend: openai/tts-1
+// Speak text with VetroAI's voice (/api/tts on the backend: Grok's voice
 // through AI Router). There is no browser-voice fallback any more: a robotic
 // reading is worse than none. Used by news "Listen" and Computer narration;
 // chat voice mode has its own mic-aware loop in App.jsx that calls the same

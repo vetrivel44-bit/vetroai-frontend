@@ -68,3 +68,13 @@ test("a voice turn sends a short prompt, the last 20 messages and a small reply 
   assert.equal(sent.options.maxTokens, 300);
   assert.deepEqual(fetched, [], "nothing looked up before answering");
 });
+
+test("voice replies are asked for in the language just spoken, in its own script", async () => {
+  const orchestrator = require("../src/services/AIOrchestrator");
+  const promptFor = (userQuery) => orchestrator.buildSystemPrompt("normal", { voice: true, userQuery });
+  assert.match(await promptFor("நாளைக்கு எனக்கு பரீட்சை இருக்கு"), /latest message is in Tamil/);
+  assert.match(await promptFor("నాకు బోర్ కొడుతోంది"), /latest message is in Telugu/);
+  assert.match(await promptFor("मला कंटाळा आला आहे"), /Hindi, Marathi or another/, "the script can't tell these apart");
+  assert.doesNotMatch(await promptFor("How are you?"), /# THIS MESSAGE/);
+  assert.match(await promptFor("How are you?"), /never in English letters/);
+});

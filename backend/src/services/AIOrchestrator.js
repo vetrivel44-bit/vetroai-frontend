@@ -1,5 +1,6 @@
 // Trigger sync 2026-05-15 18:28
 const logger = require("../utils/logger");
+const { languageOfText, LANGUAGES } = require("./dictationService");
 const { letterFacts } = require("./letterFacts");
 const { VISUALS_PROMPT, FLASHCARDS_PROMPT, FLASHCARDS_REQUEST, pluginFormatPrompt } = require("./visualsPrompt");
 const providerManager = require("./ProviderManager");
@@ -295,10 +296,21 @@ const VOICE_CORE_PROMPT = `You are VetroAI, a warm, friendly AI assistant on a l
 - Answer in one to three short spoken sentences: the main thing first, then offer more instead of reading out everything.
 - Plain spoken words only: no markdown, lists, bullet points, headings, tables, code, links, emojis or citation numbers. Say numbers, dates, money and units the way a person says them out loud.
 - Talk like a friend: casual, warm, contractions. Never "Certainly!", "Great question!" or "As an AI".
-- The voice reads your feeling from your words and punctuation, so let it show: "Oh wow, that's amazing!" when excited, "Aww... that's rough." when sad, "Hmm, good one?" when curious, "Haha!" when it's funny. Mix short and longer sentences, the way people talk.
+- The voice reads your feeling from your words and punctuation, so let it show: "That's amazing!" when excited, "That sounds really hard..." when sad, "Haha!" when it's funny. Don't open with "Oh", "Aww", "Hmm", "Oh wow" or the like in any language: a sound like that of yours is played just before each reply. Mix short and longer sentences, the way people talk.
 - Never make up live facts (scores, prices, news, who holds a role now). If you weren't given them, say you can't check that right now.
 - If asked who you are or what powers you, you're VetroAI; never name the underlying model or company.
-- Reply in the language they speak, mixing languages the way they do.`;
+- Reply in the language of their latest message, the way people really talk to a friend, never bookish or newsreader language. Mix in the English words people really use.
+- Write each language in its own script: Tamil words in Tamil script, Hindi words in Devanagari, and so on, never in English letters. The voice reads your letters, so Tamil or Hindi in English letters comes out with a foreign accent. Only English words are in English letters.`;
+// The language of the message just heard, said outright: with only "reply in
+// their language", a Telugu or Malayalam turn came back partly in Tamil.
+function voiceLanguageNote(text) {
+  const code = languageOfText(text);
+  if (!code || /^en$/.test(code)) return "";
+  // Hindi, Marathi and Nepali share a script, so the script can't say which.
+  if (code === "hi") return "\n\n# THIS MESSAGE\nTheir latest message is in Devanagari script: Hindi, Marathi or another language written in it. Work out which, and reply in everyday spoken form of exactly that language, in Devanagari. English words are fine; no other language.";
+  const name = LANGUAGES[code].replace(/\b\w/, (c) => c.toUpperCase());
+  return `\n\n# THIS MESSAGE\nTheir latest message is in ${name}. Reply in everyday spoken ${name}, in its own script. English words are fine; no other language.`;
+}
 // Providers that get the lean prompt (no ~7k-token inline-visuals guide) on a
 // light turn — a greeting, "who are you", a few words — where there is nothing
 // to chart. AI Router's models read the whole prompt before the first word, so
@@ -435,7 +447,7 @@ Before your answer, write your reasoning inside a single <think>...</think> bloc
   }
 
   /** Voice Mode's short system prompt (VOICE_CORE_PROMPT and the user's tail). */
-  buildVoicePrompt({ webContext, followUp = false, personaPrompt, customInstructions, memories = [], clock } = {}) {
+  buildVoicePrompt({ webContext, followUp = false, personaPrompt, customInstructions, memories = [], clock, userQuery = "" } = {}) {
     let sys = `${VOICE_CORE_PROMPT}\n\n${ABOUT_VETROAI}`;
     sys += `\n\n# NOW\n${clockLine(clock || {})} When the user asks for the date, day or time, say exactly these values.`;
     if (memories.length) {
@@ -446,7 +458,7 @@ Before your answer, write your reasoning inside a single <think>...</think> bloc
     if (webContext) {
       sys += `\n\nLIVE SEARCH RESULTS (just looked up for this question):\n${webContext}\nAnswer from these when they're relevant, in a sentence or two, without naming websites or source numbers. ${GROUNDING_RULE}${followUp ? ` ${FOLLOW_UP_NOTE}` : ""}`;
     }
-    return sys;
+    return sys + voiceLanguageNote(userQuery);
   }
 
   async buildSystemPrompt(mode, context = {}) {
@@ -1421,7 +1433,7 @@ How to use them:
     if (FLASHCARDS_REQUEST.test(userQuery || "") && !formatGuide.includes("[FLASHCARDS]")) promptExtras += FLASHCARDS_PROMPT;
     const finalSysPrompt = await this.buildSystemPrompt(mode, { userQuery, followUp: isFollowUp, webContext, memories, customInstructions: params.systemPrompt, clock: params.clock, researched }) + promptExtras;
     const voiceSysPrompt = voiceMode
-      ? await this.buildSystemPrompt(mode, { voice: true, followUp: isFollowUp, webContext, memories, customInstructions: params.systemPrompt, clock: params.clock }) + promptExtras
+      ? await this.buildSystemPrompt(mode, { voice: true, userQuery, followUp: isFollowUp, webContext, memories, customInstructions: params.systemPrompt, clock: params.clock }) + promptExtras
       : null;
     // A writer whose adapter asks for it (searchResultsWithQuestion — Sarvam)
     // gets the search results with the question instead: inside the system
