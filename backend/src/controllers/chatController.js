@@ -35,6 +35,7 @@ const { decideMode } = require("../services/deciderService");
 const { isTeamJob } = require("../services/agentTeam");
 const { decideScreen } = require("../services/screenIntentService");
 const airouterTts = require("../services/airouterTtsService");
+const { claimHead } = require("../services/voiceHead");
 const medicalService = require("../services/medicalService");
 const followUpService = require("../services/followUpService");
 const flashcardService = require("../services/flashcardService");
@@ -417,7 +418,7 @@ async function chat(req, res) {
 
   let answered = false;
   try {
-    answered = await AIOrchestrator.processRequest(reqId, {
+    const params = {
       messages,
       mode: smartMode,
       provider,
@@ -447,7 +448,10 @@ async function chat(req, res) {
         airouterModel: airouterModelFor(req.body?.modelLabel || provider) || undefined,
         drawing: systemPrompt.includes("[DRAWING REQUEST"),
       }
-    }, res) === true;
+    };
+    // Voice mode: this reply may already be under way (services/voiceHead.js).
+    const underway = voiceMode ? await claimHead(req.body?.voiceHead, params) : null;
+    answered = underway ? await underway(res) : await AIOrchestrator.processRequest(reqId, params, res) === true;
   } catch (err) {
     logger.error("chat.request.failed", { reqId, error: err.message });
     // AIOrchestrator already tries to send an error event, but we ensure it's closed
@@ -657,7 +661,7 @@ async function medicalAnswer(req, res) {
   return successResponse(res, "Medical answer generated", result);
 }
 
-// Voice Mode's speech: openai/tts-1 through AI Router (airouterTtsService.js).
+// Voice Mode's speech: Grok's voices through AI Router (airouterTtsService.js).
 // The MP3 is streamed straight back as it arrives, so the first words play
 // without waiting for the whole clip. The text is sent exactly as written -
 // full UTF-8, no stripping or transliterating - so Indian languages are read
@@ -665,7 +669,7 @@ async function medicalAnswer(req, res) {
 async function textToSpeech(req, res) {
   const text = String(req.body?.text || "");
   if (!text.trim()) throw new ApiError(400, "text is required");
-  const voice = String(req.body?.voice || config.airouterTtsVoice || "nova").slice(0, 48);
+  const voice = String(req.body?.voice || config.airouterTtsVoice || "eve").slice(0, 48);
   // Speaking speed relative to the voice's own ("+6%"); anything else is ignored.
   const rate = /^[+-]\d{1,2}%$/.test(String(req.body?.rate || "")) ? String(req.body.rate) : undefined;
 
@@ -697,4 +701,4 @@ async function screenIntent(req, res) {
   return successResponse(res, "Screen decision", { screen: decision.screen, by: decision.by });
 }
 
-module.exports = { chat, attachImages, quizCard, generateTitle, followUps, flashcards, getHealth, medicalAnswer, textToSpeech, getAttachmentContext, normalizeMessages, searchIntent, screenIntent };
+module.exports = { sanitizePrompt, SYSTEM_PROMPT_LIMIT, chat, attachImages, quizCard, generateTitle, followUps, flashcards, getHealth, medicalAnswer, textToSpeech, getAttachmentContext, normalizeMessages, searchIntent, screenIntent };

@@ -41,19 +41,34 @@ function withKey(t, key = "test-key") {
 
 const apiBase = () => String(config.airouterBaseUrl || "https://api.airouter.in/v1").replace(/\/+$/, "");
 
-test("default TTS is Voxtral: no voice, no speed, opus format", async (t) => {
+const withModel = (t, model) => {
+  const saved = config.airouterTtsModel;
+  config.airouterTtsModel = model;
+  t.after(() => { config.airouterTtsModel = saved; });
+};
+
+test("VetroAI speaks with Grok's Eve: the picked voice and speed, as mp3", async (t) => {
   withKey(t);
+  const sent = fakeRouter(t, { body: Buffer.concat([Buffer.from("ID3"), Buffer.alloc(400, 1)]) });
+  const audio = await tts.synthesize({ text: "Hello there.", rate: "+6%" });
+  assert.equal(sent[0].url, `${apiBase()}/audio/speech`);
+  assert.equal(sent[0].body.model, "spacexai/grok-tts");
+  assert.equal(sent[0].body.voice, "eve");
+  assert.equal(sent[0].body.speed, 1.06);
+  assert.equal(sent[0].body.response_format, "mp3", "Grok makes only mp3 and wav");
+  assert.equal(audio.contentType, "audio/mpeg");
+  assert.equal(audio.honorsRate, true);
+});
+
+test("Voxtral still works when it's set: no voice, no speed, opus format", async (t) => {
+  withKey(t);
+  withModel(t, "mistral/voxtral-mini-tts-3");
   const sent = fakeRouter(t, { body: Buffer.concat([Buffer.from("OggS"), Buffer.alloc(400, 1)]), headers: { "content-type": "audio/ogg" } });
   const audio = await tts.synthesize({ text: "Hello there.", voice: "nova", rate: "+6%" });
-  assert.equal(sent.length, 1);
-  assert.equal(sent[0].url, `${apiBase()}/audio/speech`);
-  assert.equal(sent[0].body.model, "mistral/voxtral-mini-tts-3");
-  assert.equal(sent[0].body.input, "Hello there.");
   assert.equal(sent[0].body.voice, undefined, "Voxtral rejects voice");
   assert.equal(sent[0].body.speed, undefined, "Voxtral rejects speed");
   assert.equal(sent[0].body.response_format, "opus");
   assert.equal(audio.contentType, "audio/ogg");
-  assert.equal(audio.provider, "airouter");
   assert.equal(audio.honorsRate, false, "frontend must apply playback speed");
 });
 
@@ -65,17 +80,11 @@ test("the text goes out as full UTF-8: Indian languages are not stripped or tran
   assert.equal(sent[0].body.input, text);
 });
 
-test("old saved voices move to the closest tts-1 voice", () => {
-  assert.equal(tts.voiceFor("nova"), "nova");
-  assert.equal(tts.voiceFor("onyx"), "onyx");
-  assert.equal(tts.voiceFor("en-US-AvaMultilingualNeural"), "nova", "Ava was the old default");
-  assert.equal(tts.voiceFor("google-en-IN"), "nova");
-  assert.equal(tts.voiceFor("en-US-JennyNeural"), "shimmer");
-  assert.equal(tts.voiceFor("en-GB-SoniaNeural"), "shimmer");
-  assert.equal(tts.voiceFor("sarvam-dev"), "onyx");
-  assert.equal(tts.voiceFor("sarvam-aparna"), "nova");
-  assert.equal(tts.voiceFor(""), "nova");
-  assert.equal(tts.voiceFor("<script>"), "nova");
+test("old saved voices move to the closest Grok voice", () => {
+  for (const [saved, now] of [["eve", "eve"], ["rex", "rex"], ["nova", "eve"], ["onyx", "rex"], ["en-US-AvaMultilingualNeural", "eve"], ["google-en-IN", "eve"],
+    ["en-US-JennyNeural", "ara"], ["sarvam-dev", "rex"], ["", "eve"], ["<script>", "eve"]]) assert.equal(tts.voiceFor(saved), now, saved);
+  assert.equal(tts.voiceFor("eve", "openai/tts-1"), "nova", "and back, on a server set to tts-1");
+  assert.equal(tts.voiceFor("onyx", "openai/tts-1"), "onyx");
 });
 
 test("a speaking speed becomes tts-1's speed, within its own range", () => {
@@ -89,6 +98,7 @@ test("a speaking speed becomes tts-1's speed, within its own range", () => {
 
 test("/api/tts streams the audio back as it arrives", async (t) => {
   withKey(t);
+  withModel(t, "mistral/voxtral-mini-tts-3");
   const app = require("../src/app");
   const audio = Buffer.concat([Buffer.from("OggS"), Buffer.alloc(900, 7)]);
   const sent = fakeRouter(t, { body: audio, stream: true, headers: { "content-type": "audio/ogg" } });

@@ -41,10 +41,11 @@ const previewImageLimiter = rateLimit({
 
 // The composer's microphone. One request per dictated message; a person
 // talking instead of typing sends a few a minute at most. Voice mode also
-// sends a recording early when the person pauses (up to two more a turn).
+// sends a recording early when the person pauses (up to two more a turn), and
+// asks which reaction fits each one.
 const dictationLimiter = rateLimit({
   windowMs: 60 * 1000,
-  limit: 60,
+  limit: 120,
   standardHeaders: true,
   legacyHeaders: false,
   validate: { xForwardedForHeader: false },

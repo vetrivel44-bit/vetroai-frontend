@@ -294,12 +294,12 @@ test("a reply that is retried from scratch never plays a clip from before", asyn
   }
 });
 
-test("Read aloud uses the natural tts-1 voice, whatever the reply's language", async () => {
+test("Read aloud uses Eve, natural in every language, whatever the reply's language", async () => {
   const { freeReadAloudVoice } = await import("../src/lib/voiceStream.js");
   // One voice reads English and the Indian languages alike, so the reply's
   // language no longer picks a different (robotic) engine.
   for (const lang of [undefined, "en", "ta", "hi", "kn", "ml", "es", "sarvam-aparna"]) {
-    assert.equal(freeReadAloudVoice(lang), "nova", String(lang));
+    assert.equal(freeReadAloudVoice(lang), "eve", String(lang));
   }
 });
 

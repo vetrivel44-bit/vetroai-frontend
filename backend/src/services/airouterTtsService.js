@@ -1,6 +1,6 @@
 "use strict";
 
-// Voice Mode's speech: Voxtral Mini TTS (default) or tts-1, via AI Router.
+// VetroAI's voice: Grok's voices (default), tts-1 or Voxtral, via AI Router.
 //
 // The reply text goes to POST {AIROUTER_BASE_URL}/audio/speech and the audio
 // streams back chunk by chunk, so the browser plays on the first bytes.
@@ -15,11 +15,15 @@ const { config } = require("../config/env");
 const logger = require("../utils/logger");
 const { startTimeout } = require("../utils/withTimeout");
 
-// tts-1's voices (Voxtral has only one and rejects any voice parameter).
-const VOICES = ["nova", "shimmer", "alloy", "echo", "fable", "onyx"];
+// Grok's voices, the ones offered in the app; each speaks every language.
+const VOICES = ["eve", "ara", "una", "leo", "rex", "sal"];
+const DEFAULT_VOICE = "eve";
+// tts-1's voices (Voxtral has only one and rejects any voice parameter), each
+// with the Grok voice nearest to it, for a pick saved by an older app.
+const TTS1 = { nova: "eve", shimmer: "ara", alloy: "una", echo: "leo", fable: "sal", onyx: "rex" };
+const isGrok = (m) => /grok-tts/i.test(m);
 const FORMATS = { aac: "audio/aac", mp3: "audio/mpeg", opus: "audio/ogg", wav: "audio/wav", flac: "audio/flac" };
 const FORMAT = () => (FORMATS[String(config.airouterTtsFormat || "").toLowerCase()] ? String(config.airouterTtsFormat).toLowerCase() : "opus");
-const DEFAULT_VOICE = "nova";
 const isVoxtral = (m) => /voxtral/i.test(m);
 // OpenAI's gpt-4o-mini-tts can be told how to speak (tts-1 and Voxtral
 // can't, and get no such note). Read flat, a voice reply lost the feeling in
@@ -42,12 +46,18 @@ const LEGACY = [
   [/^(?:en-US-(?:Guy|Andrew|Brian|Steffan)|en-GB-(?:Ryan|Thomas)|en-IN-Prabhat|en-AU-William|sarvam-(?:dev|shubh|ratan))/i, "onyx"],
 ];
 
-/** The tts-1 voice to speak with, for a new id or one saved by an older build. */
-function voiceFor(id) {
+/** The voice to speak with, for a new id or one saved by an older build. */
+function voiceFor(id, model = config.airouterTtsModel) {
   const wanted = String(id || "").trim();
-  if (VOICES.includes(wanted)) return wanted;
-  for (const [pattern, voice] of LEGACY) if (pattern.test(wanted)) return voice;
-  return DEFAULT_VOICE;
+  const older = TTS1[wanted] ? wanted : LEGACY.find(([pattern]) => pattern.test(wanted))?.[1];
+  if (isGrok(model)) return VOICES.includes(wanted) ? wanted : TTS1[older] || DEFAULT_VOICE;
+  return older || Object.keys(TTS1).find((voice) => TTS1[voice] === wanted) || "nova";
+}
+
+/** The format to ask `model` for: the server's, or one the model can make. */
+function formatFor(model) {
+  if (isGrok(model)) return FORMAT() === "wav" ? "wav" : "mp3";
+  return isVoxtral(model) && FORMAT() === "aac" ? "opus" : FORMAT();
 }
 
 /** "a person speaks a little faster" as tts-1's speed: "+6%" → 1.06, within 0.25–4. */
@@ -91,10 +101,9 @@ async function requestSpeech({ text, voice, rate, speed, model: wantedModel, for
   if (!available()) throw new SpeechError(503, "Voice playback isn't set up on this server (AIROUTER_API_KEY).");
 
   // `model`, `format` and `style` are the audio overview's own (audioOverview.js).
-  const model = wantedModel || config.airouterTtsModel || "mistral/voxtral-mini-tts-3";
+  const model = wantedModel || config.airouterTtsModel;
   const voxtral = isVoxtral(model);
-  // Voxtral can't do AAC; fall back to opus when the config says aac.
-  const fmt = format || (voxtral && FORMAT() === "aac" ? "opus" : FORMAT());
+  const fmt = format || formatFor(model);
   const body = {
     model,
     input: input.slice(0, MAX_CHARS),
@@ -106,7 +115,7 @@ async function requestSpeech({ text, voice, rate, speed, model: wantedModel, for
     // The audio overview names a voice its model really has, Voxtral's too.
     if (voice) body.voice = voice;
   } else if (!voxtral) {
-    body.voice = voiceFor(voice);
+    body.voice = voiceFor(voice, model);
     const pace = speedFor(rate, speed);
     if (pace !== 1) body.speed = pace;
   }
@@ -152,15 +161,49 @@ async function synthesize({ text, voice, rate, speed, model: wantedModel, format
 // these are the first sound of a reply, so their audio is kept: said again,
 // they play at once. Only in memory, and only complete clips.
 const KEEP_MAX_CHARS = 60;
-const KEEP_CLIPS = 200;
+const KEEP_CLIPS = 400;
 const KEEP_MAX_BYTES = 100 * 1024;
 const kept = new Map();
 
 function clipKey({ text, voice, rate, speed }) {
   const input = String(text ?? "").trim();
   if (!input || input.length > KEEP_MAX_CHARS) return null;
-  const model = config.airouterTtsModel || "mistral/voxtral-mini-tts-3";
-  return JSON.stringify([model, FORMAT(), isVoxtral(model) ? "" : voiceFor(voice), isVoxtral(model) ? 1 : speedFor(rate, speed), input]);
+  return speechKey({ text: input, voice, rate, speed });
+}
+
+function speechKey({ text, voice, rate, speed }) {
+  const model = config.airouterTtsModel;
+  return JSON.stringify([model, formatFor(model), isVoxtral(model) ? "" : voiceFor(voice, model), isVoxtral(model) ? 1 : speedFor(rate, speed), String(text).trim()]);
+}
+
+const headersFor = ({ contentType, model, voice, honorsRate }) => ({
+  "Content-Type": contentType,
+  "Cache-Control": "no-store",
+  "X-TTS-Provider": "airouter",
+  "X-TTS-Model": model,
+  "X-TTS-Voice": String(`${model}/${voice}`).slice(0, 80),
+  "X-TTS-Honors-Rate": honorsRate ? "true" : "false",
+});
+
+// Clips being made before the app asks for them (services/voiceHead.js): the
+// app's own request for the same words is given that one.
+const PREPARED_MS = 30000;
+const prepared = new Map();
+
+/** Starts making the audio for `text` now. A failure is left to the app's own request. */
+function prepareSpeech({ text, voice, rate, speed }) {
+  const key = speechKey({ text, voice, rate, speed });
+  if (!available() || !String(text || "").trim() || prepared.has(key) || kept.has(key)) return;
+  const making = (async () => {
+    const { res, model, voice: used, honorsRate, format } = await requestSpeech({ text, voice, rate, speed });
+    const buffer = Buffer.from(await res.arrayBuffer());
+    if (buffer.length < 200) throw new SpeechError(502, "AI Router's voice returned no audio.");
+    const clip = { buffer, headers: headersFor({ contentType: FORMATS[format], model, voice: used, honorsRate }) };
+    keepClip(clipKey({ text, voice, rate, speed }), clip);
+    return clip;
+  })().catch((err) => { logger.info("tts.prepare.failed", { error: err?.message }); return null; });
+  prepared.set(key, making);
+  setTimeout(() => prepared.delete(key), PREPARED_MS).unref?.();
 }
 
 function keepClip(key, clip) {
@@ -176,7 +219,8 @@ function keepClip(key, clip) {
  */
 async function streamSpeech({ text, voice, rate, speed }, res) {
   const key = available() ? clipKey({ text, voice, rate, speed }) : null;
-  const again = key && kept.get(key);
+  // Kept from before, or being made already.
+  const again = (key && kept.get(key)) || await prepared.get(speechKey({ text, voice, rate, speed }));
   if (again) {
     keepClip(key, again); // the most recently used are kept longest
     res.status(200);
@@ -185,19 +229,12 @@ async function streamSpeech({ text, voice, rate, speed }, res) {
     return;
   }
   const { res: upstream, model, voice: used, honorsRate } = await requestSpeech({ text, voice, rate, speed });
-  const fmt = isVoxtral(model) && FORMAT() === "aac" ? "opus" : FORMAT();
+  const fmt = formatFor(model);
   const contentType = String(upstream.headers?.get?.("content-type") || "").startsWith("audio/")
     ? upstream.headers.get("content-type")
     : FORMATS[fmt];
 
-  const headers = {
-    "Content-Type": contentType,
-    "Cache-Control": "no-store",
-    "X-TTS-Provider": "airouter",
-    "X-TTS-Model": model,
-    "X-TTS-Voice": String(`${model}/${used}`).slice(0, 80),
-    "X-TTS-Honors-Rate": honorsRate ? "true" : "false",
-  };
+  const headers = headersFor({ contentType, model, voice: used, honorsRate });
   res.status(200);
   for (const [name, value] of Object.entries(headers)) res.setHeader(name, value);
   res.flushHeaders?.();
@@ -226,6 +263,7 @@ async function streamSpeech({ text, voice, rate, speed }, res) {
 module.exports = {
   synthesize,
   streamSpeech,
+  prepareSpeech,
   voiceFor,
   speedFor,
   available,

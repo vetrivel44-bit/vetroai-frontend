@@ -11,10 +11,12 @@
 
 const STEPS = [
   ["silence", "heard"],        // the listener decided they'd finished
+  ["hum", "hmm"],              // the first small sound (voiceReactions.js)
   ["stt", "text"],             // the server wrote down what they said
   ["sent", "sent"],            // the question left for /api/chat
   ["firstToken", "first word"],// the model's first words arrived
   ["firstSentence", "first sentence"], // enough of it to start making the voice
+  ["react", "reaction"],       // "Aww…", "Oh wow!": what fits what they said
   ["replyDone", "full reply"], // the whole reply had arrived
   ["firstAudio", "first sound"], // the first speech started playing
 ];

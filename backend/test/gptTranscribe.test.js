@@ -41,9 +41,10 @@ test("voice mode uses AI Router only: asked once more when it fails, never Whisp
   const restore = dictation.setSarvamRecogniser(async () => { throw new Error("Sarvam must not be asked"); });
   t.after(() => { dictation.setGptRecogniser(null); restore(); });
 
-  dictation.setGptRecogniser(failing(1));
+  const models = [];
+  dictation.setGptRecogniser(async (input) => { models.push(input.model); return failing(1)(); });
   assert.equal((await dictation.transcribeDictation({ ...AUDIO, hints: "ta,en", voice: true })).text, "hello there");
-  assert.equal(calls, 2);
+  assert.deepEqual(models, ["spacexai/grok-stt", undefined], "Grok's first, then GPT Transcribe");
 
   calls = 0;
   dictation.setGptRecogniser(failing(9));

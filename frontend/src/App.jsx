@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect, useCallback, useMemo, useId, useContext, Suspense } from "react";
-import { READ_ALOUD_CHUNK_CHARS, freeReadAloudVoice, READ_SPEEDS, createStreamingSpeaker, duckActiveSpeaker, speakableText, stopActiveSpeaker, unlockSpeechAudio } from "./lib/voiceStream.js";
+import { READ_ALOUD_CHUNK_CHARS, freeReadAloudVoice, READ_SPEEDS, createStreamingSpeaker, duckActiveSpeaker, fetchShortClip, playShortClip, speakableText, stopActiveSpeaker, unlockSpeechAudio } from "./lib/voiceStream.js";
 import { createReadHighlighter } from "./lib/readAloudHighlight.js";
 import ReadAloudBar from "./components/ReadAloudBar.jsx";
 import ResponseProcess from "./components/ResponseProcess.jsx";
@@ -8,6 +8,8 @@ import { canListen, createVoiceListener, interruptsReply } from "./lib/voiceList
 import { startVoiceTurn, voiceMark } from "./lib/voiceTiming.js";
 import { createEarlyTranscript } from "./lib/earlyTranscript.js";
 import { voiceConfig } from "./lib/voiceConfig.js";
+import { compactAudio } from "./lib/opusOgg.js";
+import { createReactions } from "./lib/voiceReactions.js";
 import { speakText, stopSpeaking } from "./lib/tts.js";
 import { detectSpeechLanguage, typedLanguage } from "./lib/speechLanguage.js";
 import { autoModeFor } from "./lib/autoMode.js";
@@ -152,7 +154,7 @@ import { chatIdFromPath, chatPath, isChatPath } from "./lib/chatUrl";
 import { artifactDate, artifactLanguage, artifactName, artifactNames, codeLangLabel, nameFromCode, newArtifactTitle } from "./lib/artifactNames";
 import UserAvatar from "./components/UserAvatar";
 import { useDictation } from "./hooks/useDictation";
-import { SPEECH_LANGUAGES, appendDictated, dictationHints, formatElapsed, joinRecognitionResults, micErrorMessage, recognitionLocale, rememberLanguage, rememberedLanguages, saveSpeechLanguage, savedSpeechLanguage, serverDictationAvailable, transcribeRecording } from "./lib/dictation";
+import { SPEECH_LANGUAGES, appendDictated, dictationHints, formatElapsed, joinRecognitionResults, micErrorMessage, recognitionLocale, rememberLanguage, rememberedLanguages, saveSpeechLanguage, savedSpeechLanguage, serverDictationAvailable, reactionTo, transcribeRecording } from "./lib/dictation";
 
 // Text of files the visitor's local model has read, keyed by the user message
 // they came with, so follow-up questions can include them again. (Every
@@ -956,16 +958,16 @@ const BEDROCK_PROVIDER = "AWS Bedrock";
 const PROVIDERS = ["Auto", "GPT-5.6 Sol", "GPT-5.6 Terra", "GPT-5.6 Luna", "GPT-5.3 Codex", CLAUDE_FABLE_PROVIDER, VETROAI_PROVIDER, AIROUTER_PROVIDER, LING_PROVIDER, GROK_420_PROVIDER, HAIKU_55_PROVIDER, "VetroAI Fast", "Gemini", SARVAM_105B_PROVIDER, SARVAM_105B_CHAT_PROVIDER, BEDROCK_PROVIDER];
 const CODE_GENERATION_RE = /\b(write|create|generate|build|implement|develop|debug|fix|refactor|optimi[sz]e|explain)\b[\s\S]{0,100}\b(code|function|class|method|script|program|algorithm|api|component|website|app|sql|query|regex|python|javascript|typescript|java|c\+\+|react|node|html|css)\b|\b(code|function|class|script|program|algorithm)\b[\s\S]{0,80}\b(in|using|for)\b/i;
 const shouldUseCodex = (query, mode) => mode === "debugger" || CODE_GENERATION_RE.test(query || "");
-// The voice for voice mode and Read aloud: OpenAI's tts-1 voices, spoken by AI
-// Router (backend airouterTtsService.js). nova is the default. An id saved by
-// an older build (Edge, Google's free voice, a Sarvam Premium voice) maps to
-// the closest tts-1 voice — on the server too — so an old pick keeps speaking.
-const TTS_VOICES = ["nova", "shimmer", "alloy", "echo", "fable", "onyx"];
-const VOICE_DEFAULT = "nova";
+// The voice for voice mode and Read aloud: Grok's voices, spoken by AI Router
+// (backend airouterTtsService.js). Eve is the default. A pick saved by an
+// older build moves to the closest of these — on the server too.
+const TTS_VOICES = ["eve", "ara", "una", "leo", "rex", "sal"];
+const OLDER_VOICES = { nova: "eve", shimmer: "ara", alloy: "una", echo: "leo", fable: "sal", onyx: "rex" };
+const VOICE_DEFAULT = "eve";
 function initialVoice() {
   try {
     const saved = localStorage.getItem("vetro_tts_voice");
-    return TTS_VOICES.includes(saved) ? saved : VOICE_DEFAULT;
+    return TTS_VOICES.includes(saved) ? saved : OLDER_VOICES[saved] || VOICE_DEFAULT;
   } catch {
     return VOICE_DEFAULT;
   }
@@ -975,7 +977,8 @@ function initialVoice() {
 // prompt, so it is written to win over the formatting rules for typed chat.
 const VOICE_MODE_PROMPT = `[VOICE MODE: A LIVE CONVERSATION]
 You're on a voice call with the user. They talk to you out loud and hear everything you write read aloud by a voice, so talk the way a close friend does on the phone.
-- Be warm, casual and real. Show feeling that fits the moment: excited for their good news, sympathetic when something's hard, curious, playful when they're joking. React the way a person would ("Oh nice!", "Hmm, good question.", "Aw, that's rough.") when it fits, never as a formula.
+- Be warm, casual and real. Show feeling that fits the moment: excited for their good news, sympathetic when something's hard, curious, playful when they're joking.
+- You've already reacted: a quick "Hmm…", "Aww…" or "Okay, so…" of yours is played before each reply. So don't open with one, and don't greet again; start straight with what you want to say. Keep the first sentence very short, under eight words: it's heard sooner.
 - Everyday words and contractions. No "Certainly!", "Great question!", "As an AI" or other assistant phrases. Don't repeat their question back.
 - Keep each turn short, one to three sentences, like a turn in a real conversation. Give the main thing first; offer more instead of reading out everything. Ask a quick question back when it keeps the conversation going naturally.
 - Everything you write is spoken: no emojis, lists, bullet points, headings, tables, code, links, URLs, source numbers or markdown. Say numbers, dates, times, money and units the way a person says them out loud.
@@ -5637,6 +5640,11 @@ export default function App() {
   const msgsRef        = useRef(messages);
   const loadRef        = useRef(isLoading);
   const submitVoiceRef = useRef(null);
+  const triggerAIRef   = useRef(null);
+  const voiceHeadRef   = useRef(null); // () => what the reply will need
+  const voiceHeadIdRef = useRef(null); // { text, id } of a reply under way
+  const reactionsRef   = useRef(null); // "Hmm…", "Aww…" (lib/voiceReactions.js)
+  const voiceLangRef   = useRef(null); // the language last spoken
   // Voice-mode mic controller state. micRunningRef mirrors what the browser's
   // SpeechRecognition is actually doing (set from onstart/onend) so we never
   // call start() on an already-running instance — that throws InvalidStateError
@@ -6518,7 +6526,9 @@ export default function App() {
   }, [rxnFor]);
 
   // ── Voice helpers ─────────────────────────────────────────────────────────────────────────────
-  const stopSpeak = () => {
+  // keepReaction: a voice turn being sent, whose "Aww…" is still to come.
+  const stopSpeak = ({ keepReaction = false } = {}) => {
+    if (!keepReaction) reactionsRef.current?.stop();
     stopActiveSpeaker();
     if (window.currentAudio) {
       window.currentAudio.pause();
@@ -7044,20 +7054,63 @@ export default function App() {
   // over VetroAI, it's a new turn (VetroAI stops), unless it was VetroAI's
   // own voice coming back from the speaker.
   const earlyTextRef = useRef(null);
-  const earlyText = () => (earlyTextRef.current ||= createEarlyTranscript((wav, signal) => transcribeRecording(API, wav, {
+  const earlyText = () => (earlyTextRef.current ||= createEarlyTranscript((wav, signal) => compactAudio(wav).then((audio) => transcribeRecording(API, audio, {
     language: speechLangRef.current || undefined, hints: speechHints(), timeoutMs: voiceConfig.transcribeTimeoutMs, voice: true,
     // Without AbortSignal.any (older Safari) the time limit matters more.
     signal: typeof AbortSignal.any === "function" ? signal : undefined,
-  })));
+    head: voiceHeadRef.current?.(),
+  }))));
+  // The quick reaction that fits, asked for alongside: { kind, drop() }.
+  const reactionAskRef = useRef(null);
+  const askReaction = (wav) => {
+    reactionAskRef.current?.abort.abort();
+    const abort = new AbortController();
+    const kind = compactAudio(wav).then((audio) => reactionTo(API, audio, { signal: abort.signal })).catch(() => null);
+    reactionAskRef.current = { abort, kind };
+    return kind;
+  };
+  // Its clips are made when voice mode opens, in the voice and language in use.
+  const openReactions = () => {
+    const voice = ttsVoiceRef.current;
+    reactionsRef.current?.stop();
+    const marks = ["hum", "react"];
+    reactionsRef.current = createReactions({
+      fetchClip: (text) => fetchShortClip(API, text, { voice, rate: VOICE_MODE_RATE }),
+      playClip: (clip) => { voiceMark(marks[Math.min(1, reactionCountRef.current++)]); return playShortClip(clip); },
+    });
+    // The language in use first, then the other one they're likely to speak.
+    const likely = [speechLangRef.current, ...speechHints(), "en"].filter(Boolean);
+    voiceLangRef.current ||= likely[0];
+    const { load } = reactionsRef.current;
+    const other = likely.find((code) => code !== voiceLangRef.current);
+    load(voiceLangRef.current).then(() => other && load(other));
+  };
+  const reactionCountRef = useRef(0);
+  useEffect(() => { if (voiceRef.current) openReactions(); /* a new voice says them itself */ }, [ttsVoice]); // eslint-disable-line react-hooks/exhaustive-deps
   const handleVoiceUtterance = async (wav, early) => {
     setVoiceHearing(false);
     setVoiceTranscribing(true);
     let heard = "";
+    const written = earlyText().take(wav, early);
+    // Not over VetroAI, nor after a word or two ("Hi" needs no "Hmm…").
+    const speechMs = wav.size / 32 - voiceConfig.prerollMs - voiceConfig.endOfSpeechMs;
+    if (!isTTSActive() && !cutInRef.current && speechMs >= voiceConfig.reactAfterMs) {
+      reactionCountRef.current = 0;
+      reactionsRef.current?.begin({
+        language: voiceLangRef.current,
+        kind: early && reactionAskRef.current ? reactionAskRef.current.kind : askReaction(wav),
+        heard: written,
+      });
+    }
     try {
-      const result = await earlyText().take(wav, early);
+      const result = await written;
       heard = result.text;
       voiceMark("stt");
-      if (heard) rememberLanguage(result.language);
+      voiceHeadIdRef.current = result.head ? { text: heard, id: result.head } : null;
+      if (heard) {
+        rememberLanguage(result.language);
+        if (result.language) { voiceLangRef.current = result.language; reactionsRef.current?.load(result.language); }
+      }
     } catch (err) {
       setVoiceTranscribing(false);
       duckReply(false);
@@ -7076,6 +7129,8 @@ export default function App() {
     cutInRef.current = null;
     if (cutIn && (!words || !interruptsReply(words, speakableText(cutIn)))) return;
     if (!words) { duckReply(false); return; }
+    // Its own "Hmm…" coming back from the speaker.
+    if (!isTTSActive() && reactionsRef.current?.isOwn(words)) return;
     if (isTTSActive()) {
       // Heard while VetroAI talks: only the person really cutting in stops
       // it (lib/voiceListener.js interruptsReply). A stray word, a "yeah",
@@ -7091,6 +7146,8 @@ export default function App() {
       onSpeechStart: () => {
         if (voiceMutedRef.current) return;
         setVoiceHearing(true);
+        // They're going on: no "Hmm…" over them.
+        reactionsRef.current?.stop();
         if (isTTSActive()) duckReply(true);
       },
       onSpeechCancel: () => { setVoiceHearing(false); duckReply(false); },
@@ -7103,10 +7160,10 @@ export default function App() {
       onUtterance: (wav, info) => { if (!voiceMutedRef.current) { startVoiceTurn(info); handleVoiceUtterance(wav, info?.early); } },
       // They've paused: start writing it down while the rest of the pause is
       // waited for (lib/earlyTranscript.js).
-      onEarlyPause: (wav) => { if (!voiceMutedRef.current && serverVoiceRef.current !== false) earlyText().start(wav); },
-      onEarlyDropped: () => earlyTextRef.current?.drop(),
+      onEarlyPause: (wav) => { if (!voiceMutedRef.current && serverVoiceRef.current !== false) { earlyText().start(wav); askReaction(wav); } },
+      onEarlyDropped: () => { earlyTextRef.current?.drop(); reactionAskRef.current?.abort.abort(); reactionAskRef.current = null; },
       onError: (err) => voiceMicFailedRef.current?.(err),
-      isAssistantSpeaking: () => isTTSActive(),
+      isAssistantSpeaking: () => isTTSActive() || Boolean(reactionsRef.current?.playing),
     });
     listenerRef.current = listener;
     micWantedRef.current = true;
@@ -7143,7 +7200,7 @@ export default function App() {
     setMuted(false);
     setIsVoiceOpen(true);
     voiceRef.current = true;
-    if (listen) openListener();
+    if (listen) { openReactions(); openListener(); }
     else startMic({ unmute: true });
   };
 
@@ -7531,6 +7588,34 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
   });
   const answerLocationAsk = useCallback((choice) => { locationAskRef.current?.(choice); }, []);
 
+  // The system prompt every turn starts from: the user's instructions, the
+  // effort, voice mode's rules and the open Space. Voice mode's head start
+  // sends the same one with the recording (voiceHeadRef).
+  const baseSystemPrompt = (turnEffort, voiceTurn) => {
+    let finalSystemPrompt = systemPromptRef.current || "";
+    finalSystemPrompt = `${finalSystemPrompt}\n\n[REASONING EFFORT: ${turnEffort.toUpperCase()}]\n${EFFORT_INSTRUCTIONS[turnEffort] || EFFORT_INSTRUCTIONS.balanced}`.trim();
+    // Voice mode: a spoken conversation, the way two friends talk.
+    if (voiceTurn) finalSystemPrompt += `\n\n${VOICE_MODE_PROMPT}`;
+    if (currentSpaceId) {
+      const space = spaces.find(s => s.id === currentSpaceId);
+      if (space) {
+        if (space.systemPrompt) {
+          finalSystemPrompt = `[SPACE INSTRUCTIONS]\n${space.systemPrompt}\n\n` + finalSystemPrompt;
+        }
+        if (space.files && space.files.length > 0) {
+          // Capped to leave room in the backend's 30000-character limit for
+          // the notes appended after it (nearby places, medical mode).
+          const filesContext = space.files.map(f => `--- FILE: ${f.name} ---\n${f.content}\n`).join("\n");
+          const capped = filesContext.length > SPACE_KNOWLEDGE_LIMIT
+            ? `${filesContext.slice(0, SPACE_KNOWLEDGE_LIMIT)}\n[…the rest of the knowledge files was cut to fit. If the answer may be in the missing part, say so.]`
+            : filesContext;
+          finalSystemPrompt += `\n\n[SPACE KNOWLEDGE FILES]\n${capped}`;
+        }
+      }
+    }
+    return finalSystemPrompt;
+  };
+
   const triggerAI = async (hist, filesData = null, ytContext = null) => {
     // No Mode menu: the workflow for this message is picked from what it asks
     // (lib/autoMode.js). The web search toggle still forces a search.
@@ -7585,7 +7670,7 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
       addToast: onScreen(addToast),
     };
 
-    ui.setIsLoading(true); ui.setIsTyping(true); ui.setStreamStatus("Understanding your request"); ui.scrollToBottom(); stopSpeak();
+    ui.setIsLoading(true); ui.setIsTyping(true); ui.setStreamStatus("Understanding your request"); ui.scrollToBottom(); stopSpeak({ keepReaction: voiceTurn });
     ui.setRequestActivity(describeRequest({ query: hist[hist.length - 1]?.content, files: filesData, mode: selectedMode }));
     ui.setFollowUps([]); ui.setIsContinuing(false);
 
@@ -7680,7 +7765,12 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
     fd.append("temperature", String(temperature));
     fd.append("maxTokens", String(effectiveMaxTokens));
     fd.append("effort", turnEffort);
-    if (voiceTurn) fd.append("voiceMode", "true");
+    if (voiceTurn) {
+      fd.append("voiceMode", "true");
+      // This reply is already under way on the server (backend voiceHead.js).
+      if (voiceHeadIdRef.current?.text === userQuery) fd.append("voiceHead", voiceHeadIdRef.current.id);
+      voiceHeadIdRef.current = null;
+    }
     fd.append("reqId", reqId);
     fd.append("memories", JSON.stringify(isMemoryEnabled() ? toPromptList(memories) : []));
     fd.append("plugins", JSON.stringify(requestPlugins));
@@ -7688,27 +7778,7 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
     // prompt and fetches live data for the live ones (config/plugins.js).
     if (requestPlugins.length) fd.append("pluginContext", JSON.stringify(pluginContext(requestPlugins, userQuery)));
 
-    let finalSystemPrompt = systemPromptRef.current || "";
-    finalSystemPrompt = `${finalSystemPrompt}\n\n[REASONING EFFORT: ${turnEffort.toUpperCase()}]\n${EFFORT_INSTRUCTIONS[turnEffort] || EFFORT_INSTRUCTIONS.balanced}`.trim();
-    // Voice mode: a spoken conversation, the way two friends talk.
-    if (voiceTurn) finalSystemPrompt += `\n\n${VOICE_MODE_PROMPT}`;
-    if (currentSpaceId) {
-      const space = spaces.find(s => s.id === currentSpaceId);
-      if (space) {
-        if (space.systemPrompt) {
-          finalSystemPrompt = `[SPACE INSTRUCTIONS]\n${space.systemPrompt}\n\n` + finalSystemPrompt;
-        }
-        if (space.files && space.files.length > 0) {
-          // Capped to leave room in the backend's 30000-character limit for
-          // the notes appended after it (nearby places, medical mode).
-          const filesContext = space.files.map(f => `--- FILE: ${f.name} ---\n${f.content}\n`).join("\n");
-          const capped = filesContext.length > SPACE_KNOWLEDGE_LIMIT
-            ? `${filesContext.slice(0, SPACE_KNOWLEDGE_LIMIT)}\n[…the rest of the knowledge files was cut to fit. If the answer may be in the missing part, say so.]`
-            : filesContext;
-          finalSystemPrompt += `\n\n[SPACE KNOWLEDGE FILES]\n${capped}`;
-        }
-      }
-    }
+    let finalSystemPrompt = baseSystemPrompt(turnEffort, voiceTurn);
     // First, so it survives if the backend has to cut a very long prompt.
     // Asked for in words ("as an Excel sheet"), or by a plugin whose answer
     // is a file (Sheets → Excel, Docs → Word).
@@ -8572,6 +8642,8 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
           voice: ttsVoiceRef.current,
           rate: voiceTurn ? VOICE_MODE_RATE : undefined,
           onReady: () => { if (voiceTurn) voiceMark("firstSentence"); },
+          // A quick reaction still being said finishes first; no new one starts.
+          beforeStart: async () => { reactionsRef.current?.settle(); await reactionsRef.current?.quiet(); },
           onStart: () => { if (voiceTurn) voiceMark("firstAudio"); setVoicePreparing(false); stopMic({ keepWanted: true }); ui.setIsSpeaking(true); },
           onDone: ({ spoken } = {}) => {
             setVoicePreparing(false);
@@ -8920,10 +8992,27 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
     transcriptRef.current = "";
     const ts   = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
     const hist = [...msgsRef.current, { role: "user", content: txt, timestamp: ts, sentAt: Date.now() }];
-    setMessages(hist); setInput(""); triggerAI(hist);
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+    setMessages(hist); setInput(""); triggerAIRef.current(hist);
   }, []);
   useEffect(() => { submitVoiceRef.current = submitVoice; }, [submitVoice]);
+  // Voice mode's callbacks live as long as it's open: they get this render's
+  // triggerAI, with the memories, Space and settings of now. (They had the
+  // first render's, so a Space opened later was ignored.)
+  useEffect(() => {
+    triggerAIRef.current = triggerAI;
+    // What the server needs to begin the reply while the words are still on
+    // their way back: the same things triggerAI sends for a voice turn.
+    voiceHeadRef.current = () => {
+      const turnEffort = effortForTurn({ selected: selectedEffort, voice: true, documentTurn: false });
+      return {
+        messages: historyForServer([...msgsRef.current.slice(-19), { role: "user", content: "" }]).slice(0, -1).map(({ role, content, files }) => ({ role, content, ...(files ? { files } : {}) })),
+        systemPrompt: baseSystemPrompt(turnEffort, true).trim(),
+        memories: isMemoryEnabled() ? toPromptList(memories) : [],
+        effort: turnEffort, temperature, clientTimeZone: userTimeZone(),
+        voice: ttsVoiceRef.current, rate: VOICE_MODE_RATE,
+      };
+    };
+  });
   useEffect(() => { stopMicRef.current = stopMic; }, [stopMic]);
 
   // + → Create image: starts the request in the message box ("Create an

@@ -84,21 +84,31 @@ module.exports = {
     airouterVisionModel: getEnv("AIROUTER_VISION_MODEL", "anthropic/claude-haiku-5.5"),
     // The only image generator: Gemini 3.1 Flash Lite Image (Nano Banana 2 Lite).
     airouterImageModel:  getEnv("AIROUTER_IMAGE_MODEL",  "google/gemini-3.1-flash-lite-image"),
-    // Voice Mode's speech, on the same key: Voxtral Mini TTS through AI Router.
     // Audio overview (services/audioOverview.js): the model that writes the
     // two hosts' talk. Its voices are chosen per language in that file.
     audioOverviewModel:  getEnv("AUDIO_OVERVIEW_MODEL",  "google/gemini-2.5-flash-lite"),
     // Watches a YouTube video (services/videoReader.js) when its words can't be
     // had for free: about $0.025 for a 13 minute video.
     videoModel:          getEnv("AIROUTER_VIDEO_MODEL",  "google/gemini-3.1-flash-lite"),
-    airouterTtsModel:    getEnv("AIROUTER_TTS_MODEL",    "mistral/voxtral-mini-tts-3"),
-    // Voxtral can't produce AAC; opus streams fastest (~1.4s first audio).
+    // VetroAI's voice (voice mode, Read aloud): Grok's, on the same key. The
+    // owner chose it by ear (Dec 2026): about a second faster than tts-1, at
+    // the same price, and natural in Tamil, Hindi and the other Indian
+    // languages, where tts-1 can't be understood. A name of its own: servers
+    // set up earlier still have AIROUTER_TTS_MODEL on tts-1.
+    airouterTtsModel:    getEnv("AIROUTER_SPEECH_MODEL", "spacexai/grok-tts"),
+    // What a model can make: Grok only mp3 and wav (airouterTtsService.js).
     airouterTtsFormat:   getEnv("AIROUTER_TTS_FORMAT",   "opus"),
-    // Voice Mode's replies: a fast model that doesn't think first. Gemini 2.5
-    // Flash Lite started in ~1.1s (Grok 4.20 Non-Reasoning ~1.6s) and wrote
-    // natural Tamil, where faster small models garbled it.
+    // Voice mode's first choice for writing down what was said, then
+    // DICTATION_GPT_MODEL, also on AI Router. Better than it on Malayalam and
+    // on Tamil and Hindi with English words mixed in.
+    voiceSttModel:       getEnv("VOICE_STT_MODEL",       "spacexai/grok-stt"),
+    // Hears which quick reaction fits (services/voiceReaction.js). "" turns it off.
+    airouterReactionModel: getEnv("AIROUTER_REACTION_MODEL", "google/gemini-3.5-flash-lite"),
+    // Voice Mode's replies: a fast model that doesn't think first. Gemini 3.5
+    // Flash Lite starts in ~1.0s, like 2.5, and keeps to everyday speech in
+    // each language's own script, which 2.5 often didn't.
     airouterVoiceModel:  getEnv("AIROUTER_VOICE_MODEL",  "google/gemini-3.5-flash-lite"),
-    airouterTtsVoice:    getEnv("AIROUTER_TTS_VOICE",    "nova"),
+    airouterTtsVoice:    getEnv("AIROUTER_SPEECH_VOICE", "eve"),
     airouterTtsStartTimeoutMs: Number(getEnv("AIROUTER_TTS_START_TIMEOUT_MS", "45000")),
     airouterStartTimeoutMs: Number(getEnv("AIROUTER_START_TIMEOUT_MS", "90000")),
     airouterIdleTimeoutMs:  Number(getEnv("AIROUTER_IDLE_TIMEOUT_MS",  "90000")),
