@@ -170,3 +170,40 @@ test("gpt-4o-mini-tts is told to speak with feeling; tts-1 and Voxtral are not",
   assert.equal(sent[1].body.instructions, undefined);
   assert.equal(sent[2].body.instructions, undefined);
 });
+
+test("a short line said again plays at once from the kept clip; a different voice or a broken clip doesn't", async (t) => {
+  withKey(t);
+  const saved = config.airouterTtsModel;
+  config.airouterTtsModel = "openai/tts-1";
+  t.after(() => { config.airouterTtsModel = saved; });
+  const app = require("../src/app");
+  const audio = Buffer.concat([Buffer.from("OggS"), Buffer.alloc(900, 9)]);
+  const sent = fakeRouter(t, { body: audio, stream: true, headers: { "content-type": "audio/ogg" } });
+  const server = app.listen(0, "127.0.0.1");
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  await new Promise((resolve) => server.once("listening", resolve));
+  // Sent the way the app sends it: a plain form.
+  const say = async (fields) => {
+    const res = await clientFetch(`http://127.0.0.1:${server.address().port}/api/tts`, { method: "POST", body: new URLSearchParams(fields) });
+    return { type: res.headers.get("content-type"), voice: res.headers.get("x-tts-voice"), bytes: Buffer.from(await res.arrayBuffer()) };
+  };
+  const first = await say({ text: "Oh nice, kept!", voice: "nova", rate: "+6%" });
+  const again = await say({ text: "Oh nice, kept!", voice: "nova", rate: "+6%" });
+  assert.equal(sent.length, 1, "made once");
+  assert.equal(sent[0].body.speed, 1.06, "the + in the rate survives the form");
+  assert.deepEqual(again, first);
+  assert.deepEqual(again.bytes, audio);
+  await say({ text: "Oh nice, kept!", voice: "onyx", rate: "+6%" });
+  await say({ text: "Oh nice, kept!", voice: "nova" });
+  assert.equal(sent.length, 3, "another voice or speed is its own clip");
+  const long = "This is a much longer sentence that nobody is likely to say again word for word.";
+  await say({ text: long, voice: "nova" });
+  await say({ text: long, voice: "nova" });
+  assert.equal(sent.length, 5, "long lines aren't kept");
+
+  global.fetch = async () => ({ ok: true, status: 200, headers: { get: () => "audio/ogg" }, body: new ReadableStream({ start(c) { c.enqueue(Buffer.alloc(400, 1)); setTimeout(() => c.error(new Error("cut")), 20); } }) });
+  await say({ text: "Cut short!", voice: "nova" }).catch(() => {});
+  const whole = fakeRouter(t, { body: audio, stream: true, headers: { "content-type": "audio/ogg" } });
+  assert.deepEqual((await say({ text: "Cut short!", voice: "nova" })).bytes, audio);
+  assert.equal(whole.length, 1, "half a clip is never kept");
+});

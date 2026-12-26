@@ -1,7 +1,7 @@
 // POST /api/transcribe: the composer's microphone (dictationService.js).
 // POST: a multipart upload with the recording in "audio", and optionally
 // "hints" (the languages this person uses, "ta,en") or "language" (force
-// one). Replies { text, language, duration }.
+// one). "voice" ("1", voice mode): AI Router only. Replies { text, language, duration }.
 
 const express = require("express");
 const multer = require("multer");
@@ -34,6 +34,7 @@ router.post("/", dictationLimiter, upload.single("audio"), asyncHandler(async (r
       mimetype: req.file?.mimetype,
       language: req.body?.language,
       hints: req.body?.hints,
+      voice: req.body?.voice === "1",
     });
     return successResponse(res, result.text ? "Transcribed" : "No speech heard", result);
   } catch (err) {

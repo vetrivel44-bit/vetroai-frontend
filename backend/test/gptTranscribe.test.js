@@ -33,3 +33,25 @@ test("the language of a transcript comes from its script, or the person's langua
   assert.equal(dictation.languageOfText("hello", []), "en");
   assert.match(dictation.languageHint(["ta", "en"]), /Tamil and English/);
 });
+
+test("voice mode uses AI Router only: asked once more when it fails, never Whisper or Sarvam", async (t) => {
+  let calls = 0;
+  const failing = (times, status = 503) => async () => { if (++calls <= times) throw Object.assign(new Error("down"), { status }); return { text: "hello there" }; };
+  dictation.setRecogniser(async () => { throw new Error("Whisper must not be asked"); });
+  const restore = dictation.setSarvamRecogniser(async () => { throw new Error("Sarvam must not be asked"); });
+  t.after(() => { dictation.setGptRecogniser(null); restore(); });
+
+  dictation.setGptRecogniser(failing(1));
+  assert.equal((await dictation.transcribeDictation({ ...AUDIO, hints: "ta,en", voice: true })).text, "hello there");
+  assert.equal(calls, 2);
+
+  calls = 0;
+  dictation.setGptRecogniser(failing(9));
+  await assert.rejects(dictation.transcribeDictation({ ...AUDIO, hints: "ta,en", voice: true }), { code: "ASR_FAILED", statusCode: 502 });
+  assert.equal(calls, 2);
+
+  calls = 0;
+  dictation.setGptRecogniser(failing(9, 429));
+  await assert.rejects(dictation.transcribeDictation({ ...AUDIO, voice: true }), { code: "ASR_BUSY", statusCode: 429 });
+  assert.equal(calls, 1, "a busy service isn't pressed");
+});

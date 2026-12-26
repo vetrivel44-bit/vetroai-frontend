@@ -5,7 +5,7 @@
 // too). When the turn's first sound has played and the whole reply is in,
 // one line is printed in the browser console:
 //
-//   [voice timing] heard 0.62s · text 1.40s · first word 1.95s · full reply 2.80s · first sound 2.35s
+//   [voice timing] heard 0.62s · text 1.40s · first word 1.95s · first sentence 2.05s · full reply 2.80s · first sound 2.35s
 //
 // and every turn is kept in window.__vetroVoiceTimings (the last 20).
 
@@ -14,6 +14,7 @@ const STEPS = [
   ["stt", "text"],             // the server wrote down what they said
   ["sent", "sent"],            // the question left for /api/chat
   ["firstToken", "first word"],// the model's first words arrived
+  ["firstSentence", "first sentence"], // enough of it to start making the voice
   ["replyDone", "full reply"], // the whole reply had arrived
   ["firstAudio", "first sound"], // the first speech started playing
 ];

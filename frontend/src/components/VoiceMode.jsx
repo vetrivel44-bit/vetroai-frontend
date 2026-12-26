@@ -39,7 +39,7 @@ function captionText(markdown, max = 280) {
  * line saying which it is, and two small controls.
  */
 export default function VoiceMode({
-  listening, hearing, speaking, thinking, muted,
+  listening, hearing, speaking, thinking, canInterrupt = false, muted,
   voice, onVoiceChange, onOrb, onMute, onClose,
   caption = "", onTutor,
 }) {
@@ -61,7 +61,7 @@ export default function VoiceMode({
     hearing: "Listening",
     listening: "Listening",
     thinking: "Thinking",
-    speaking: "Speaking",
+    speaking: "Speaking · tap or talk to interrupt",
     muted: "Microphone off",
     idle: "Tap to talk",
   }[state];
@@ -80,7 +80,7 @@ export default function VoiceMode({
           type="button"
           className="vm-shape"
           onClick={onOrb}
-          disabled={thinking}
+          disabled={thinking && !canInterrupt}
           aria-label={speaking ? "Interrupt and talk" : hearing ? "Send what you said" : listening ? "Listening — just talk" : "Start talking"}
           title={speaking ? "Tap to interrupt, or just start talking" : hearing ? "Tap to send now" : listening ? "Just talk" : "Tap to talk"}
         >

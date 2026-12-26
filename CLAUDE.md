@@ -190,8 +190,21 @@ gets one fix that must pass the same test before it replaces the code
 ## Voice Mode answers fast (owner's request)
 
 Goal: start speaking about a second after the user stops. Keep:
-- Mic stops listening after 600 ms of silence (700 ms after a word or two),
-  `END_SILENCE_MS` in `frontend/src/lib/voiceListener.js`.
+- **AI Router only** (owner's rule): speech-to-text, model and voice. In voice
+  mode `/api/transcribe` gets `voice=1`: a quick failure is asked once more on
+  AI Router, never Groq's Whisper or Sarvam (typing by voice keeps those).
+- Every number is in `frontend/src/lib/voiceConfig.js`. Mic stops listening
+  after 600 ms of silence (700 ms after a word or two).
+- **Steps overlap:** 250 ms into that silence the recording is already sent to
+  be written down (`earlyTranscript.js`); it's dropped if they go on talking.
+- `/tts` is asked for as a plain form (no CORS preflight, a whole trip per
+  clip), and lines up to 60 characters are kept in the server's memory.
+- **Cutting in** (talking for 600 ms, or a tap) stops the voice, cancels the AI
+  request and marks the reply `interrupted` (`cutReplyShort` in App.jsx). A
+  reply with no text yet isn't cancelled: it may only have been a noise.
+- Measured live (Dec 2026): speech-to-text ~2.0 s, model's first words ~1.3 s,
+  tts-1 ~2.3 s however short the text. The audio itself arrives in ~0.1 s, so
+  playing it chunk by chunk gains nothing; a faster voice model would.
 - Voice searches the web only for clearly live questions (weather, news,
   scores, prices, "current"): `decideSearch({ fast: true })`.
 - Voice gets its own short system prompt (`VOICE_CORE_PROMPT` /
@@ -208,7 +221,7 @@ Goal: start speaking about a second after the user stops. Keep:
 - Timing: the browser console prints `[voice timing] …` per turn
   (`lib/voiceTiming.js`); the server logs `AIOrchestrator.voiceTiming`.
 Tested in `backend/test/voiceSpeed.test.js`, `frontend/test/voiceTiming.test.js`,
-`frontend/test/voiceListener.test.js`.
+`frontend/test/voiceListener.test.js`, `frontend/test/earlyTranscript.test.js`.
 
 ## Plugins
 
