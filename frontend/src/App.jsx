@@ -6,6 +6,7 @@ import ResponseProcess from "./components/ResponseProcess.jsx";
 import PlusMenu from "./components/PlusMenu.jsx";
 import { canListen, createVoiceListener, interruptsReply } from "./lib/voiceListener.js";
 import { startVoiceTurn, voiceMark } from "./lib/voiceTiming.js";
+import { createEarlyTranscript } from "./lib/earlyTranscript.js";
 import { speakText, stopSpeaking } from "./lib/tts.js";
 import { detectSpeechLanguage, typedLanguage } from "./lib/speechLanguage.js";
 import { autoModeFor } from "./lib/autoMode.js";
@@ -7017,12 +7018,18 @@ export default function App() {
   // Something the person said, as audio: write it down, then answer it. Said
   // over VetroAI, it's a new turn (VetroAI stops), unless it was VetroAI's
   // own voice coming back from the speaker.
-  const handleVoiceUtterance = async (wav) => {
+  const earlyTextRef = useRef(null);
+  const earlyText = () => (earlyTextRef.current ||= createEarlyTranscript((wav, signal) => transcribeRecording(API, wav, {
+    language: speechLangRef.current || undefined, hints: speechHints(), timeoutMs: 30000, fast: true,
+    // Without AbortSignal.any (older Safari) the time limit matters more.
+    signal: typeof AbortSignal.any === "function" ? signal : undefined,
+  })));
+  const handleVoiceUtterance = async (wav, early) => {
     setVoiceHearing(false);
     setVoiceTranscribing(true);
     let heard = "";
     try {
-      const result = await transcribeRecording(API, wav, { language: speechLangRef.current || undefined, hints: speechHints(), timeoutMs: 30000 });
+      const result = await earlyText().take(wav, early);
       heard = result.text;
       voiceMark("stt");
       if (heard) rememberLanguage(result.language);
@@ -7068,7 +7075,11 @@ export default function App() {
         cutInRef.current = [...msgsRef.current].reverse().find((m) => m?.role === "assistant")?.content || "";
         stopSpeak();
       },
-      onUtterance: (wav, info) => { if (!voiceMutedRef.current) { startVoiceTurn(info); handleVoiceUtterance(wav); } },
+      onUtterance: (wav, info) => { if (!voiceMutedRef.current) { startVoiceTurn(info); handleVoiceUtterance(wav, info?.early); } },
+      // They've paused: start writing it down while the rest of the pause is
+      // waited for (lib/earlyTranscript.js).
+      onEarlyPause: (wav) => { if (!voiceMutedRef.current && serverVoiceRef.current !== false) earlyText().start(wav); },
+      onEarlyDropped: () => earlyTextRef.current?.drop(),
       onError: (err) => voiceMicFailedRef.current?.(err),
       isAssistantSpeaking: () => isTTSActive(),
     });

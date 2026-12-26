@@ -147,29 +147,65 @@ async function synthesize({ text, voice, rate, speed, model: wantedModel, format
   return { buffer, contentType: FORMATS[fmt], provider: "airouter", model, voice: `${model}/${used}`, honorsRate };
 }
 
+// Short lines voice mode says again and again ("Oh nice!", "One sec, let me
+// check."). Making any clip takes about two seconds however short it is, and
+// these are the first sound of a reply, so their audio is kept: said again,
+// they play at once. Only in memory, and only complete clips.
+const KEEP_MAX_CHARS = 60;
+const KEEP_CLIPS = 200;
+const KEEP_MAX_BYTES = 100 * 1024;
+const kept = new Map();
+
+function clipKey({ text, voice, rate, speed }) {
+  const input = String(text ?? "").trim();
+  if (!input || input.length > KEEP_MAX_CHARS) return null;
+  const model = config.airouterTtsModel || "mistral/voxtral-mini-tts-3";
+  return JSON.stringify([model, FORMAT(), isVoxtral(model) ? "" : voiceFor(voice), isVoxtral(model) ? 1 : speedFor(rate, speed), input]);
+}
+
+function keepClip(key, clip) {
+  if (!key || clip.buffer.length < 200 || clip.buffer.length > KEEP_MAX_BYTES) return;
+  kept.delete(key);
+  kept.set(key, clip);
+  if (kept.size > KEEP_CLIPS) kept.delete(kept.keys().next().value);
+}
+
 /**
  * Write the audio to an Express response as it arrives: no temp file, no
  * buffering of the whole clip, so playback starts on the first chunk.
  */
 async function streamSpeech({ text, voice, rate, speed }, res) {
+  const key = available() ? clipKey({ text, voice, rate, speed }) : null;
+  const again = key && kept.get(key);
+  if (again) {
+    keepClip(key, again); // the most recently used are kept longest
+    res.status(200);
+    for (const [name, value] of Object.entries(again.headers)) res.setHeader(name, value);
+    res.end(again.buffer);
+    return;
+  }
   const { res: upstream, model, voice: used, honorsRate } = await requestSpeech({ text, voice, rate, speed });
   const fmt = isVoxtral(model) && FORMAT() === "aac" ? "opus" : FORMAT();
   const contentType = String(upstream.headers?.get?.("content-type") || "").startsWith("audio/")
     ? upstream.headers.get("content-type")
     : FORMATS[fmt];
 
+  const headers = {
+    "Content-Type": contentType,
+    "Cache-Control": "no-store",
+    "X-TTS-Provider": "airouter",
+    "X-TTS-Model": model,
+    "X-TTS-Voice": String(`${model}/${used}`).slice(0, 80),
+    "X-TTS-Honors-Rate": honorsRate ? "true" : "false",
+  };
   res.status(200);
-  res.setHeader("Content-Type", contentType);
-  res.setHeader("Cache-Control", "no-store");
-  res.setHeader("X-TTS-Provider", "airouter");
-  res.setHeader("X-TTS-Model", model);
-  res.setHeader("X-TTS-Voice", String(`${model}/${used}`).slice(0, 80));
-  res.setHeader("X-TTS-Honors-Rate", honorsRate ? "true" : "false");
+  for (const [name, value] of Object.entries(headers)) res.setHeader(name, value);
   res.flushHeaders?.();
 
   if (!upstream.body) {
     const buffer = Buffer.from(await upstream.arrayBuffer());
     if (!buffer.length) throw new SpeechError(502, "AI Router's voice returned no audio.");
+    keepClip(key, { buffer, headers });
     res.end(buffer);
     return;
   }
@@ -179,6 +215,11 @@ async function streamSpeech({ text, voice, rate, speed }, res) {
     logger.warn("tts.airouter.streamError", { error: err?.message });
     try { res.end(); } catch { /* the client went away */ }
   });
+  if (key) {
+    const chunks = [];
+    audio.on("data", (chunk) => chunks.push(chunk));
+    audio.on("end", () => keepClip(key, { buffer: Buffer.concat(chunks), headers }));
+  }
   audio.pipe(res);
 }
 

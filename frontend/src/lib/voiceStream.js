@@ -458,10 +458,12 @@ export function createStreamingSpeaker({ apiBase, voice, onStart, onDone, onStop
     for (let attempt = 0; ; attempt++) {
       let res = null;
       try {
+        // A plain form, not JSON: for JSON the browser first asks the server
+        // for permission (a CORS preflight), a whole extra trip per clip.
+        const spokenLang = lang || detectSpeechLanguage(text);
         res = await fetch(`${apiBase}/tts`, {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ text, voice, lang: lang || detectSpeechLanguage(text) || undefined, ...(askedRate ? { rate: askedRate } : {}) }),
+          body: new URLSearchParams({ text, ...(voice ? { voice } : {}), ...(spokenLang ? { lang: spokenLang } : {}), ...(askedRate ? { rate: askedRate } : {}) }),
           signal,
         });
       } catch (err) {

@@ -99,11 +99,13 @@ export async function serverDictationAvailable(apiBase, { fetchImpl = globalThis
  * Sends a recording to the server; resolves to { text, language }: what was
  * said ("" for nothing) and the language it was said in (an ISO code).
  */
-export async function transcribeRecording(apiBase, blob, { fetchImpl = globalThis.fetch, language, hints = [], timeoutMs = 90000, signal } = {}) {
+export async function transcribeRecording(apiBase, blob, { fetchImpl = globalThis.fetch, language, hints = [], timeoutMs = 90000, signal, fast = false } = {}) {
   const form = new FormData();
   form.append("audio", blob, recordingFileName(blob?.type));
   if (language) form.append("language", language);
   if (hints.length) form.append("hints", hints.join(","));
+  // Voice mode: the first good reading, not only the first choice's.
+  if (fast) form.append("fast", "1");
   const timeout = AbortSignal.timeout(timeoutMs);
   // AbortSignal.any is recent (Safari 17.4); without it, cancelling wins.
   const both = signal ? (typeof AbortSignal.any === "function" ? AbortSignal.any([timeout, signal]) : signal) : timeout;

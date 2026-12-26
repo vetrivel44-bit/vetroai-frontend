@@ -33,3 +33,35 @@ test("the language of a transcript comes from its script, or the person's langua
   assert.equal(dictation.languageOfText("hello", []), "en");
   assert.match(dictation.languageHint(["ta", "en"]), /Tamil and English/);
 });
+
+// Voice mode (fast): GPT Transcribe and Whisper are asked at once.
+const wait = (ms, value) => new Promise((resolve) => setTimeout(() => resolve(value), ms));
+const whisper = (text, language = "english", logprob = -0.1, noSpeech = 0.01) => async () => ({ text, language, duration: 1.2, segments: [{ avg_logprob: logprob, no_speech_prob: noSpeech, text }] });
+
+test("voice mode takes Whisper's reading of clear English without waiting for the slower one", async (t) => {
+  dictation.setGptRecogniser(async () => wait(300, { text: "from gpt" }));
+  dictation.setRecogniser(whisper("what's the weather like"));
+  t.after(() => dictation.setGptRecogniser(null));
+  const out = await dictation.transcribeDictation({ ...AUDIO, hints: "en,fr", fast: true });
+  assert.equal(out.text, "what's the weather like");
+  assert.equal(out.language, "en");
+  assert.equal((await dictation.transcribeDictation({ ...AUDIO, hints: "en,fr" })).text, "from gpt", "typing by voice is unchanged");
+});
+
+test("voice mode waits for GPT Transcribe whenever Whisper could be wrong", async (t) => {
+  t.after(() => dictation.setGptRecogniser(null));
+  dictation.setGptRecogniser(async () => wait(20, { text: "from gpt" }));
+  const cases = [
+    ["a Tamil speaker, even when it sounds like English", "en,ta", whisper("there is a meeting tomorrow")],
+    ["languages not known", "", whisper("hello there")],
+    ["another language", "en", whisper("hola que tal", "spanish")],
+    ["unsure", "en", whisper("hello there", "english", -0.7)],
+    ["a cough written as words", "en", whisper("Thank you.")],
+    ["mostly noise", "en", whisper("hello there", "english", -0.1, 0.5)],
+    ["Whisper is down", "en", async () => { throw new Error("busy"); }],
+  ];
+  for (const [why, hints, recogniser] of cases) {
+    dictation.setRecogniser(recogniser);
+    assert.equal((await dictation.transcribeDictation({ ...AUDIO, hints, fast: true })).text, "from gpt", why);
+  }
+});
