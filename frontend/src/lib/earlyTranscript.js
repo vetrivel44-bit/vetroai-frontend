@@ -23,9 +23,12 @@ export function createEarlyTranscript(transcribe) {
       const head = early ? current : null;
       if (head) current = null; else drop();
       if (head) {
-        try { return await head.result; } catch { /* ask again, below */ }
+        // Asked again below, once; a busy server isn't pressed.
+        try { return await head.result; } catch (err) { if (err?.status === 429) throw err; }
+        return transcribe(wav);
       }
-      return transcribe(wav);
+      // The connection dropped: once more, then the person is told.
+      return transcribe(wav).catch((err) => { if (err?.code !== "network") throw err; return transcribe(wav); });
     },
   };
 }

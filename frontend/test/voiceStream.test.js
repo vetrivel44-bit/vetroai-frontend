@@ -325,7 +325,8 @@ test("a clip is asked for as a plain form, so the browser needs no extra permiss
   globalThis.URL.createObjectURL = () => "blob:x";
   globalThis.Audio = class { play() { setTimeout(() => this.onended?.(), 0); return Promise.resolve(); } pause() {} };
   try {
-    await new Promise((resolve) => createStreamingSpeaker({ apiBase: "/api", voice: "nova", rate: "+6%", onDone: resolve, onStop: resolve }).finish("வணக்கம் & 100% welcome!"));
+    await new Promise((resolve) => createStreamingSpeaker({ apiBase: "/api", voice: "nova", rate: "+6%", onReady: () => sent.push("ready"), onDone: resolve, onStop: resolve }).finish("வணக்கம் & 100% welcome!"));
+    assert.equal(sent.shift(), "ready", "noted before the clip is asked for");
     assert.match(sent[0].headers.get("content-type"), /^application\/x-www-form-urlencoded/);
     const body = new URLSearchParams(await sent[0].text());
     assert.equal(body.get("text"), "வணக்கம் & 100% welcome!");
@@ -333,5 +334,20 @@ test("a clip is asked for as a plain form, so the browser needs no extra permiss
     assert.equal(body.get("voice"), "nova");
   } finally {
     globalThis.window = saved.window; globalThis.fetch = saved.fetch; globalThis.Audio = saved.Audio; globalThis.URL.createObjectURL = saved.create;
+  }
+});
+
+test("when no clip can be made it says so, and never claims to have started speaking", async () => {
+  const { createStreamingSpeaker } = await import("../src/lib/voiceStream.js");
+  const saved = { window: globalThis.window, fetch: globalThis.fetch };
+  globalThis.window = {};
+  globalThis.fetch = async () => ({ ok: false, status: 400 });
+  let startedSpeaking = false;
+  try {
+    const result = await new Promise((resolve) => createStreamingSpeaker({ apiBase: "/api", onStart: () => { startedSpeaking = true; }, onDone: resolve }).finish("Hello there. How are you?"));
+    assert.deepEqual(result, { spoken: false });
+    assert.equal(startedSpeaking, false);
+  } finally {
+    globalThis.window = saved.window; globalThis.fetch = saved.fetch;
   }
 });

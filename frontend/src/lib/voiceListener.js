@@ -14,29 +14,28 @@
 // most of that); voice mode turns VetroAI down when you start and decides
 // once it knows what you said.
 
+import { voiceConfig } from "./voiceConfig.js";
+
 const FRAME_MS_HINT = 43;          // 2048 samples at 48 kHz
-const PREROLL_MS = 450;            // kept from before speech is detected
-const ONSET_MS = 160;              // this much speech starts an utterance
-const ONSET_MS_WHILE_SPEAKING = 320;
+// The numbers live in voiceConfig.js.
+const {
+  prerollMs: PREROLL_MS, onsetMs: ONSET_MS, onsetWhileSpeakingMs: ONSET_MS_WHILE_SPEAKING, minSpeechMs: MIN_SPEECH_MS,
+  maxUtteranceMs: MAX_UTTERANCE_MS, calibrateMs: CALIBRATE_MS, maxEarlyTries: MAX_EARLY_TRIES, maxEarlyMs: MAX_EARLY_MS,
+} = voiceConfig;
 // A pause this long ends what you said (was 750 ms: every turn waited for
 // it before anything else could start)…
-export const END_SILENCE_MS = 600;
+export const END_SILENCE_MS = voiceConfig.endOfSpeechMs;
 // …or this long after only a word or two ("Um, so…"), was 1000 ms.
-export const END_SILENCE_SHORT_MS = 700;
+export const END_SILENCE_SHORT_MS = voiceConfig.endOfShortSpeechMs;
 // This much quiet and what was said so far is already sent to be written
 // down, while the rest of the pause is waited for. If they go on talking,
 // that early try is dropped.
-export const EARLY_PAUSE_MS = 250;
-const MAX_EARLY_TRIES = 2;         // per utterance: someone who pauses a lot
-const MAX_EARLY_MS = 20000;        // a longer recording isn't uploaded twice
-const MIN_SPEECH_MS = 280;         // shorter than this is a click or a cough
+export const EARLY_PAUSE_MS = voiceConfig.earlyPauseMs;
 // Talking this long, without stopping, over VetroAI: they're cutting in, so
 // it stops at once, as ChatGPT's voice does, instead of carrying on (turned
 // down) until they finish and what they said has been written down. Long
 // enough that a cough, a click or a blip of its own voice doesn't stop it.
-export const CUT_IN_MS = 600;
-const MAX_UTTERANCE_MS = 60000;
-const CALIBRATE_MS = 300;          // the room's noise is measured first
+export const CUT_IN_MS = voiceConfig.cutInMs;
 const TARGET_RATE = 16000;         // what Whisper works at
 
 /** Loudness of a block of samples in dBFS (-100 for silence). */
@@ -70,7 +69,9 @@ export function createVad({ onsetMs = ONSET_MS, onsetWhileSpeakingMs = ONSET_MS_
   let sustained = false;
   let lastPauseMs = 0; // the silence waited for before the last "end"
 
-  const threshold = (assistantSpeaking) => Math.max(noise + (assistantSpeaking ? 20 : 12), assistantSpeaking ? -44 : -52);
+  const threshold = (assistantSpeaking) => (assistantSpeaking
+    ? Math.max(noise + voiceConfig.speechOverNoiseWhileSpeakingDb, voiceConfig.speechFloorWhileSpeakingDb)
+    : Math.max(noise + voiceConfig.speechOverNoiseDb, voiceConfig.speechFloorDb));
 
   return {
     get speaking() { return speaking; },

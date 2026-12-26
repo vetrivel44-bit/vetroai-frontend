@@ -102,6 +102,9 @@ const UNSURE_LOGPROB = -0.75;
 // Below this it isn't sure enough to overrule the language someone types in.
 const FAIRLY_SURE_LOGPROB = -0.45;
 
+// A voice turn that failed sooner than this is worth asking again.
+const VOICE_RETRY_WITHIN_MS = 6000;
+
 const MAX_BYTES = 25 * 1024 * 1024; // Groq's per-file limit for audio
 
 // The containers browsers record in, and the file name Whisper reads the
@@ -149,7 +152,6 @@ function groqClient() {
 }
 
 /** Can recordings be typed out here? (A Groq or Sarvam key is set, or a test stands in.) */
-let quickAvailable = () => !!config.groqApiKey;
 let available = () => !!config.groqApiKey || sarvamAvailable() || gptAvailable();
 const dictationAvailable = () => available();
 
@@ -300,7 +302,7 @@ const SAMPLE = { ta: "அ", te: "అ", kn: "ಅ", ml: "അ", bn: "অ", as: "অ
 const sampleOf = (code) => SAMPLE[code] || "";
 
 /** GPT Transcribe's reading as { text, language, duration }, or null so the fallback reads it. */
-async function hearGpt({ buffer, filename, type, language, hints }) {
+async function hearGpt({ buffer, filename, type, language, hints }, failure = {}) {
   if (!gptAvailable()) return null;
   const startedAt = Date.now();
   try {
@@ -309,6 +311,7 @@ async function hearGpt({ buffer, filename, type, language, hints }) {
     logger.info("dictation.gpt", { ms: Date.now() - startedAt, chars: text.length });
     return { text, language: language || languageCode(reply?.language) || languageOfText(text, hints), duration: Number(reply?.duration) || null };
   } catch (err) {
+    failure.status = err?.status;
     logger.warn("dictation.gpt.failed", { error: err?.message, status: err?.status, ms: Date.now() - startedAt });
     return null;
   }
@@ -434,40 +437,15 @@ async function hear(input) {
 }
 
 /**
- * Voice mode's quick reading: Whisper on Groq, asked at the same moment as
- * GPT Transcribe. Used only when there's no doubt about it: clear English
- * from someone whose languages are all written in the Latin alphabet.
- * Anything else resolves to null and GPT Transcribe's reading is waited for,
- * because Whisper is weaker on Tamil, Hindi and mixed speech and can turn
- * them into an English translation.
- */
-async function hearQuickEnglish({ buffer, filename, type, language, hints }) {
-  if (language ? language !== "en" : !hints.length || hints.some((h) => !isLatin(h))) return null;
-  try {
-    const startedAt = Date.now();
-    const reply = await recognise({ buffer, filename, type, language });
-    const text = spokenText(reply);
-    const sureness = confidence(reply);
-    const noise = (reply?.segments || []).some((s) => Number(s.no_speech_prob) > 0.2);
-    const good = text && !PHANTOM.test(text) && !noise
-      && (language || languageCode(reply?.language)) === "en"
-      && sureness !== null && sureness >= FAIRLY_SURE_LOGPROB;
-    logger.info("dictation.quick", { ms: Date.now() - startedAt, sureness, used: Boolean(good) });
-    return good ? { text, language: "en", duration: Number(reply?.duration) || null } : null;
-  } catch {
-    return null; // GPT Transcribe is on it already
-  }
-}
-
-/**
  * Write down a voice recording, in whatever language it was spoken.
  * `language` forces one (rarely wanted); `hints` are the languages this
  * person uses, most likely first.
- * `fast` (voice mode) takes the first good reading of two asked at once.
+ * `voice` (voice mode) uses AI Router only (owner's rule): one more try there
+ * when it fails quickly, never Whisper or Sarvam.
  * Resolves to { text, language, duration }; language is an ISO code, text ""
  * when nothing was said.
  */
-async function transcribeDictation({ buffer, mimetype, language, hints, fast = false } = {}) {
+async function transcribeDictation({ buffer, mimetype, language, hints, voice = false } = {}) {
   if (!buffer?.length) throw new DictationError(400, "No audio was received.", "AUDIO_REQUIRED");
   if (buffer.length > MAX_BYTES) throw new DictationError(413, "That recording is too long to type out. Keep voice messages under about 10 minutes.", "AUDIO_TOO_LARGE");
   const type = baseType(mimetype) || "audio/webm";
@@ -478,13 +456,14 @@ async function transcribeDictation({ buffer, mimetype, language, hints, fast = f
 
   // GPT Transcribe first: one fast request for any language.
   const input = { buffer, filename, type, language: forced, hints: hinted };
-  const reading = hearGpt(input);
-  if (fast && gptAvailable() && quickAvailable()) {
-    const quick = hearQuickEnglish(input);
-    const first = await Promise.race([quick, reading.then(() => null)]);
-    if (first) return finish(first, "whisper-quick");
+  const startedAt = Date.now();
+  const failure = {};
+  let gpt = await hearGpt(input, failure);
+  if (voice && gptAvailable() && !gpt) {
+    if (failure.status !== 429 && Date.now() - startedAt < VOICE_RETRY_WITHIN_MS) gpt = await hearGpt(input, failure);
+    if (!gpt && failure.status === 429) throw new DictationError(429, "Voice typing is busy right now. Try again in a moment.", "ASR_BUSY");
+    if (!gpt) throw new DictationError(502, "Couldn't catch that. Please say it again.", "ASR_FAILED");
   }
-  const gpt = await reading;
   if (gpt) return finish(gpt, "gpt-transcribe");
 
   // Fallback: an Indian language picked, or the one they type in: Sarvam first.
@@ -550,7 +529,7 @@ module.exports = {
     recogniseGpt = fn || recogniseGpt;
     gptAvailable = fn ? () => true : gptConfigured;
   },
-  setRecogniser: (fn) => { recognise = fn; available = () => true; quickAvailable = () => true; },
+  setRecogniser: (fn) => { recognise = fn; available = () => true; },
   setSarvamRecogniser: (fn) => {
     const previous = { recognise: recogniseSarvam, available: sarvamAvailable };
     recogniseSarvam = fn || previous.recognise;

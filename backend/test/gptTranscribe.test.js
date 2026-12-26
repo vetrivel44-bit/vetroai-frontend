@@ -34,34 +34,24 @@ test("the language of a transcript comes from its script, or the person's langua
   assert.match(dictation.languageHint(["ta", "en"]), /Tamil and English/);
 });
 
-// Voice mode (fast): GPT Transcribe and Whisper are asked at once.
-const wait = (ms, value) => new Promise((resolve) => setTimeout(() => resolve(value), ms));
-const whisper = (text, language = "english", logprob = -0.1, noSpeech = 0.01) => async () => ({ text, language, duration: 1.2, segments: [{ avg_logprob: logprob, no_speech_prob: noSpeech, text }] });
+test("voice mode uses AI Router only: asked once more when it fails, never Whisper or Sarvam", async (t) => {
+  let calls = 0;
+  const failing = (times, status = 503) => async () => { if (++calls <= times) throw Object.assign(new Error("down"), { status }); return { text: "hello there" }; };
+  dictation.setRecogniser(async () => { throw new Error("Whisper must not be asked"); });
+  const restore = dictation.setSarvamRecogniser(async () => { throw new Error("Sarvam must not be asked"); });
+  t.after(() => { dictation.setGptRecogniser(null); restore(); });
 
-test("voice mode takes Whisper's reading of clear English without waiting for the slower one", async (t) => {
-  dictation.setGptRecogniser(async () => wait(300, { text: "from gpt" }));
-  dictation.setRecogniser(whisper("what's the weather like"));
-  t.after(() => dictation.setGptRecogniser(null));
-  const out = await dictation.transcribeDictation({ ...AUDIO, hints: "en,fr", fast: true });
-  assert.equal(out.text, "what's the weather like");
-  assert.equal(out.language, "en");
-  assert.equal((await dictation.transcribeDictation({ ...AUDIO, hints: "en,fr" })).text, "from gpt", "typing by voice is unchanged");
-});
+  dictation.setGptRecogniser(failing(1));
+  assert.equal((await dictation.transcribeDictation({ ...AUDIO, hints: "ta,en", voice: true })).text, "hello there");
+  assert.equal(calls, 2);
 
-test("voice mode waits for GPT Transcribe whenever Whisper could be wrong", async (t) => {
-  t.after(() => dictation.setGptRecogniser(null));
-  dictation.setGptRecogniser(async () => wait(20, { text: "from gpt" }));
-  const cases = [
-    ["a Tamil speaker, even when it sounds like English", "en,ta", whisper("there is a meeting tomorrow")],
-    ["languages not known", "", whisper("hello there")],
-    ["another language", "en", whisper("hola que tal", "spanish")],
-    ["unsure", "en", whisper("hello there", "english", -0.7)],
-    ["a cough written as words", "en", whisper("Thank you.")],
-    ["mostly noise", "en", whisper("hello there", "english", -0.1, 0.5)],
-    ["Whisper is down", "en", async () => { throw new Error("busy"); }],
-  ];
-  for (const [why, hints, recogniser] of cases) {
-    dictation.setRecogniser(recogniser);
-    assert.equal((await dictation.transcribeDictation({ ...AUDIO, hints, fast: true })).text, "from gpt", why);
-  }
+  calls = 0;
+  dictation.setGptRecogniser(failing(9));
+  await assert.rejects(dictation.transcribeDictation({ ...AUDIO, hints: "ta,en", voice: true }), { code: "ASR_FAILED", statusCode: 502 });
+  assert.equal(calls, 2);
+
+  calls = 0;
+  dictation.setGptRecogniser(failing(9, 429));
+  await assert.rejects(dictation.transcribeDictation({ ...AUDIO, voice: true }), { code: "ASR_BUSY", statusCode: 429 });
+  assert.equal(calls, 1, "a busy service isn't pressed");
 });

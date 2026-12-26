@@ -23,23 +23,24 @@
 // before giving up on it, and clips are played back to back with their
 // silence trimmed and a short, natural pause between them.
 import { detectSpeechLanguage } from "./speechLanguage.js";
+import { voiceConfig } from "./voiceConfig.js";
 
-const MAX_SPOKEN_CHARS = 1500; // a spoken reply should not read out an essay
+const MAX_SPOKEN_CHARS = voiceConfig.maxSpokenChars; // a spoken reply should not read out an essay
 // Clips fetched ahead of the one playing. Enough that the next one is always
 // ready; few enough that a long Read aloud doesn't ask for dozens at once.
-const MAX_AHEAD = 3;
+const MAX_AHEAD = voiceConfig.clipsAhead;
 // Times a clip is asked for again after the server was busy or failed.
-const MAX_RETRIES = 2;
+const MAX_RETRIES = voiceConfig.clipRetries;
 const MIN_CHUNK = 24; // very short sentences ride along with the next one
 // The first words are sent as soon as a clause this long is complete, rather
 // than waiting for the end of a long first sentence.
-const FIRST_CLAUSE = 48;
+const FIRST_CLAUSE = voiceConfig.firstPieceMinChars;
 // Characters per clip after the opening sentence: voice mode's replies are
 // short and stream in, Read aloud's are long and already there. The clip after
 // the opening one is kept shorter so it's ready before the opening one ends.
-export const VOICE_CHUNK_CHARS = 180;
+export const VOICE_CHUNK_CHARS = voiceConfig.maxPieceChars;
 export const READ_ALOUD_CHUNK_CHARS = 420;
-const SECOND_CHUNK_CHARS = 220;
+const SECOND_CHUNK_CHARS = voiceConfig.secondPieceChars;
 
 // Emoji and the invisible characters that build them (skin tones, joiners,
 // variation selectors, keycaps, flags). A speech engine reads "😂" out as
@@ -287,7 +288,7 @@ const sleep = (ms, signal) => new Promise((resolve) => {
 
 
 let active = null;
-const DUCKED_VOLUME = 0.18;
+const DUCKED_VOLUME = voiceConfig.duckedVolume;
 
 /** Stop whatever reply is being spoken (tap-to-interrupt, closing voice mode). */
 export function stopActiveSpeaker() {
@@ -395,7 +396,9 @@ export function seekPoint(samples, sampleRate, { start, end }, fraction) {
  * @param {{ apiBase: string, voice?: string, onStart?: () => void,
  *           onDone?: () => void, onStop?: () => void,
  *           onSentence?: (index: number, text: string) => void }} options
- *   onStart: the first audio is about to play. onDone: everything was spoken.
+ *   onReady: the reply's first piece is ready to be spoken (voice timing).
+ *   onStart: the first audio is about to play. onDone({ spoken }): it's over;
+ *   spoken is false when not one clip could be made.
  *   onStop: speech was cut short (error, abort, interrupt).
  *   onSentence: the sentence being heard changed (its index among every
  *   sentence spoken so far, and its text), for Read aloud's highlight.
@@ -407,7 +410,7 @@ export function seekPoint(samples, sampleRate, { start, end }, fraction) {
 // the picked voice's language is read by a native voice for that language.
 // rate: speaking speed for the voice ("+5%"), when not the voice's own.
 // speed: the listener's speed (READ_SPEEDS), changed later with setSpeed().
-export function createStreamingSpeaker({ apiBase, voice, onStart, onDone, onStop, onSentence, maxChars = MAX_SPOKEN_CHARS, chunkChars = VOICE_CHUNK_CHARS, lang, rate, speed: initialSpeed = 1 }) {
+export function createStreamingSpeaker({ apiBase, voice, onReady, onStart, onDone, onStop, onSentence, maxChars = MAX_SPOKEN_CHARS, chunkChars = VOICE_CHUNK_CHARS, lang, rate, speed: initialSpeed = 1 }) {
   active?.stop();
   let abort = new AbortController();
   // Every clip of the reply in order, played or not, so a skip back can
@@ -664,7 +667,7 @@ export function createStreamingSpeaker({ apiBase, voice, onStart, onDone, onStop
     stopTracking();
     window.isTTSLoading = false;
     if (active === speaker) active = null;
-    onDone?.();
+    onDone?.({ spoken: started || !items.length });
   };
 
   const pump = async () => {
@@ -685,7 +688,7 @@ export function createStreamingSpeaker({ apiBase, voice, onStart, onDone, onStop
     try {
       const clip = await item.audio;
       if (stopped || gen !== generation) return;
-      if (!started) { started = true; onStart?.(); startTracking(); }
+      if (!started && clip) { started = true; onStart?.(); startTracking(); }
       currentItem = item;
       if (item.first >= 0) emit(item.first + from);
       await play(item, clip, gen, from);
@@ -721,6 +724,7 @@ export function createStreamingSpeaker({ apiBase, voice, onStart, onDone, onStop
     const fresh = spoken.slice(spokenLength);
     spokenLength = spoken.length;
     const offset = chunkCount;
+    if (opening) onReady?.();
     for (const chunk of splitSentences(fresh, { first: opening, target: (i) => sizeFor(offset + i) })) enqueue(chunk);
   };
 

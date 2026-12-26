@@ -25,6 +25,18 @@ test("an early try that was dropped or failed is replaced by the whole recording
   assert.deepEqual(await early.take("whole", false), { text: "whole" }, "a recording that no longer stands is never used");
 });
 
+test("a dropped connection is tried once more; a busy server isn't", async () => {
+  let calls = 0;
+  const failing = (err) => createEarlyTranscript(async () => { calls++; throw Object.assign(new Error("x"), err); });
+  await assert.rejects(failing({ code: "network" }).take("wav", false));
+  assert.equal(calls, 2);
+  calls = 0;
+  const busy = failing({ code: "ASR_BUSY", status: 429 });
+  busy.start("wav");
+  await assert.rejects(busy.take("wav", true));
+  assert.equal(calls, 1);
+});
+
 // The listener with a pretend microphone: feed() plays loudness for a while.
 async function listenerWith(t, handlers) {
   const saved = { window: globalThis.window, nav: Object.getOwnPropertyDescriptor(globalThis, "navigator") };

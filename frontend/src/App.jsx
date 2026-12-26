@@ -7,6 +7,7 @@ import PlusMenu from "./components/PlusMenu.jsx";
 import { canListen, createVoiceListener, interruptsReply } from "./lib/voiceListener.js";
 import { startVoiceTurn, voiceMark } from "./lib/voiceTiming.js";
 import { createEarlyTranscript } from "./lib/earlyTranscript.js";
+import { voiceConfig } from "./lib/voiceConfig.js";
 import { speakText, stopSpeaking } from "./lib/tts.js";
 import { detectSpeechLanguage, typedLanguage } from "./lib/speechLanguage.js";
 import { autoModeFor } from "./lib/autoMode.js";
@@ -982,8 +983,7 @@ You're on a voice call with the user. They talk to you out loud and hear everyth
 - If you looked something up, just tell them what you found, naturally ("Looks like India won by six wickets"), without naming websites unless they ask.
 - If you didn't catch what they meant, say so briefly and ask, like a friend would.`;
 
-// A touch quicker than the voice's reading pace, as people talk.
-const VOICE_MODE_RATE = "+6%";
+const VOICE_MODE_RATE = voiceConfig.speakingRate;
 
 // Said while a voice reply waits on a web search.
 const LOOKUP_LINES = ["One sec, let me check.", "Let me look that up.", "Hang on, checking that now.", "Give me a second, I'll check."];
@@ -5655,6 +5655,8 @@ export default function App() {
   const serverVoiceRef = useRef(null);
   const [voiceHearing, setVoiceHearing] = useState(false);
   const [voiceTranscribing, setVoiceTranscribing] = useState(false);
+  // The reply is here but its first sound is still being made: "Thinking".
+  const [voicePreparing, setVoicePreparing] = useState(false);
   // The language picked for the microphone (dictation and voice mode), or ""
   // to let it be worked out. Picking one is the fix when Auto gets it wrong.
   const [speechLang, setSpeechLangState] = useState(() => savedSpeechLanguage());
@@ -6713,6 +6715,14 @@ export default function App() {
     stopSpeak();
   }, [stopMic]);
 
+  // Leaving the page: the microphone, the voice and its requests stop, also
+  // when the browser keeps the page to go back to.
+  useEffect(() => {
+    const leave = () => { if (voiceRef.current) { closeVoice(); abortRef.current?.abort(); } };
+    window.addEventListener("pagehide", leave);
+    return () => window.removeEventListener("pagehide", leave);
+  }, [closeVoice]);
+
   // ── Keyboard shortcuts ────────────────────────────────────────────────────────
   useEffect(() => {
     const h = e => {
@@ -6989,12 +6999,27 @@ export default function App() {
   // ── Voice mode's open microphone ─────────────────────────────────────────
   // The person started talking: if VetroAI is speaking, turn it down until
   // it's clear they're really talking to it.
+  // The person cut in: VetroAI goes quiet, stops writing, and the reply is
+  // kept as far as it got, marked as interrupted. A reply with nothing in it
+  // yet is left to arrive as text, in case it was only a noise; anything they
+  // really say replaces it.
+  const cutReplyShort = () => {
+    stopSpeak();
+    const last = msgsRef.current[msgsRef.current.length - 1];
+    if (last?.role !== "assistant" || !last.content) return;
+    if (loadRef.current) stopGeneration();
+    setMessages((prev) => {
+      const at = prev.length - 1;
+      if (prev[at]?.role !== "assistant" || !prev[at].content) return prev;
+      return [...prev.slice(0, at), { ...prev[at], interrupted: true }];
+    });
+  };
   // What VetroAI was saying when the person cut in (see onSpeechSustained).
   const cutInRef = useRef(null);
   const duckReply = (down) => {
     duckActiveSpeaker(down);
     const audio = window.currentAudio;
-    if (audio) { try { audio.volume = down ? 0.18 : 1; } catch (err) { swallowError(err); } }
+    if (audio) { try { audio.volume = down ? voiceConfig.duckedVolume : 1; } catch (err) { swallowError(err); } }
   };
   // Back to the browser's own speech recognition, when the server can't
   // write speech down.
@@ -7020,7 +7045,7 @@ export default function App() {
   // own voice coming back from the speaker.
   const earlyTextRef = useRef(null);
   const earlyText = () => (earlyTextRef.current ||= createEarlyTranscript((wav, signal) => transcribeRecording(API, wav, {
-    language: speechLangRef.current || undefined, hints: speechHints(), timeoutMs: 30000, fast: true,
+    language: speechLangRef.current || undefined, hints: speechHints(), timeoutMs: voiceConfig.transcribeTimeoutMs, voice: true,
     // Without AbortSignal.any (older Safari) the time limit matters more.
     signal: typeof AbortSignal.any === "function" ? signal : undefined,
   })));
@@ -7057,7 +7082,7 @@ export default function App() {
       // the TV, or its own voice from the speaker lets it carry on.
       const beingSaid = [...msgsRef.current].reverse().find((m) => m?.role === "assistant")?.content || "";
       if (!interruptsReply(words, speakableText(beingSaid))) { duckReply(false); return; }
-      stopSpeak();
+      cutReplyShort();
     }
     submitVoiceRef.current?.(words);
   };
@@ -7073,7 +7098,7 @@ export default function App() {
       onSpeechSustained: () => {
         if (voiceMutedRef.current || !isTTSActive()) return;
         cutInRef.current = [...msgsRef.current].reverse().find((m) => m?.role === "assistant")?.content || "";
-        stopSpeak();
+        cutReplyShort();
       },
       onUtterance: (wav, info) => { if (!voiceMutedRef.current) { startVoiceTurn(info); handleVoiceUtterance(wav, info?.early); } },
       // They've paused: start writing it down while the rest of the pause is
@@ -7139,7 +7164,7 @@ export default function App() {
       // The microphone is always open: a tap unmutes, cuts VetroAI off, or
       // sends what has been said so far without waiting for a pause.
       if (voiceMutedRef.current) { setMuted(false); startMic({ unmute: true }); return; }
-      if (isTTSActive()) { stopSpeak(); startMic(); return; }
+      if (isTTSActive()) { cutReplyShort(); startMic(); return; }
       if (listener.hearing) listener.flush();
       return;
     }
@@ -7148,7 +7173,7 @@ export default function App() {
     if (voiceMutedRef.current) setMuted(false);
     if (isTTSActive()) {
       // Tap to interrupt: stop the assistant mid-sentence and listen again.
-      stopSpeak();
+      cutReplyShort();
       startMic();
     } else if (micRunningRef.current) {
       // Tap to submit what has been said so far; onend picks it up.
@@ -8546,10 +8571,18 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
           apiBase: API,
           voice: ttsVoiceRef.current,
           rate: voiceTurn ? VOICE_MODE_RATE : undefined,
-          onStart: () => { if (voiceTurn) voiceMark("firstAudio"); stopMic({ keepWanted: true }); ui.setIsSpeaking(true); },
-          onDone: () => { ui.setIsSpeaking(false); if (voiceRef.current) startMic(); },
-          onStop: () => ui.setIsSpeaking(false),
+          onReady: () => { if (voiceTurn) voiceMark("firstSentence"); },
+          onStart: () => { if (voiceTurn) voiceMark("firstAudio"); setVoicePreparing(false); stopMic({ keepWanted: true }); ui.setIsSpeaking(true); },
+          onDone: ({ spoken } = {}) => {
+            setVoicePreparing(false);
+            ui.setIsSpeaking(false);
+            // The reply is still there as text, on this screen and in the chat.
+            if (voiceTurn && spoken === false) addToast("The voice isn't available right now. Here's the reply as text.", "error");
+            if (voiceRef.current) startMic();
+          },
+          onStop: () => { setVoicePreparing(false); ui.setIsSpeaking(false); },
         });
+        setVoicePreparing(voiceTurn);
       }
       // An empty reply or a dropped connection is usually momentary (a provider
       // closing early, the server waking up), so one quiet retry of the same
@@ -11035,6 +11068,9 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
                                ))}
                              </div>
                            )}
+                           {m.content && m.interrupted && (
+                             <div className="vai-live-source"><span>You interrupted this reply</span></div>
+                           )}
                            {m.content && (m.codeCheck?.status === "passed" || m.codeCheck?.status === "fixed") && (
                              <div className="vai-live-source vai-code-check" aria-label="How the code was tested">
                                <span title={m.codeCheck.bug ? `Fixed: ${m.codeCheck.bug}` : undefined}>
@@ -11165,7 +11201,8 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
             listening={isListening && !voiceTranscribing}
             hearing={voiceHearing}
             speaking={isSpeaking}
-            thinking={(isLoading || voiceTranscribing) && !isSpeaking}
+            thinking={(isLoading || voiceTranscribing || voicePreparing) && !isSpeaking}
+            canInterrupt={voicePreparing && !isLoading}
             muted={voiceMuted}
             voice={ttsVoice}
             onVoiceChange={setTtsVoice}
@@ -11173,7 +11210,7 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
             onMute={toggleVoiceMute}
             onClose={closeVoice}
             caption={[...messages].reverse().find((m) => m?.role === "assistant" && !m.isThinking)?.content || ""}
-            onTutor={(ask) => { stopSpeak(); submitVoiceRef.current?.(ask); }}
+            onTutor={(ask) => { if (isTTSActive()) cutReplyShort(); submitVoiceRef.current?.(ask); }}
           />
         </Suspense>
       )}
