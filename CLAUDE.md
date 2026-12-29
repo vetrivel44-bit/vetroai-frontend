@@ -71,6 +71,11 @@ minutes (`backend/src/utils/keepAwake.js`).
 - **Figures are checked** (`answerCheck.js`): on Auto, a percentage, amount,
   large number or date that isn't in the results, or a rise that doesn't add up, or someone said to hold a post whom no result names, is corrected
   once from the same results (`content_replace`). Nothing wrong: no wait.
+- **Days, remainders and letter rules are computed** (`exactFacts.js`): "N days
+  after a date", a division's remainder, initials that must run A to G, and how
+  wide something must be to be seen from the Moon. The answer is corrected
+  with those figures before it is kept. A writing rule is not also sent to
+  `letterFacts`.
 - **"The ai wedding" may be news:** an open question ("tell about X", "the X")
   is also searched as "X news" (`openTopic`, `newsOnTopic`). When the reports
   are about one event those words name, that event is the answer.

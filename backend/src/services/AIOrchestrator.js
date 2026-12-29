@@ -2,6 +2,7 @@
 const logger = require("../utils/logger");
 const { languageOfText, LANGUAGES } = require("./dictationService");
 const { letterFacts } = require("./letterFacts");
+const { promptNote: exactFactsNote, correctAnswer } = require("./exactFacts");
 const { VISUALS_PROMPT, FLASHCARDS_PROMPT, FLASHCARDS_REQUEST, pluginFormatPrompt } = require("./visualsPrompt");
 const providerManager = require("./ProviderManager");
 const airouterAdapter = require("../providers/airouterAdapter");
@@ -1377,6 +1378,11 @@ How to use them:
     // "What day was 15 August 1947?": the weekday is computed, not guessed.
     const calendarNote = weekdayNote(userQuery);
     if (calendarNote) promptExtras += calendarNote;
+    // Adding days, a remainder, initials A to G, or a width seen from the
+    // Moon: computed here (exactFacts.js). Counting them in one's head is
+    // where the weekday, the leftover metres and the sentence come out wrong.
+    const exactNote = exactFactsNote(userQuery);
+    if (exactNote) promptExtras += `\n\n${exactNote}`;
     // Solved with a program, not minutes of thinking (MATH_FAST_PROMPT).
     const codeRounds = params._codeRounds || 0;
     const mathFast = !voiceMode && !options?.drawing && !params._codeRanAlready && codeRounds === 0 && council.isMathsProblem(userQuery)
@@ -1915,6 +1921,18 @@ How to use them:
             // Couldn't check it: the answer stands as written.
             logger.warn("AIOrchestrator.answerCheckFailed", { reqId, error: err.message });
           }
+        }
+
+        // A date, a remainder or a letter-by-letter rule the model counted
+        // itself: put the computed value in (exactFacts.js). No model call.
+        try {
+          const exact = correctAnswer(userQuery, finalText);
+          if (exact && exact !== finalText) {
+            this.sendVetroEvent(res, "content_replace", { find: finalText, replace: exact });
+            finalText = exact;
+          }
+        } catch (err) {
+          logger.warn("AIOrchestrator.exactFactsFailed", { reqId, error: err.message });
         }
 
         // Append a real-image gallery if this query warranted one — fetched in parallel
