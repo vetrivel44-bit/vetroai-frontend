@@ -9,6 +9,7 @@ const { performAgenticSearch } = require("./agenticSearchService");
 const { browseWeb, browseQuery, BROWSE_RULES } = require("./browseService");
 const { searchWeb, searchImages } = require("../controllers/searchController");
 const { webSearchProfile, researchProfile, smartEffort } = require("./searchEffort");
+const { searchProcedure } = require("./searchProcedure");
 const { clockLine, describeClock, detectClockQuestion, timeZoneForPlace, weekdayNote } = require("./clockService");
 const { buildAstrologyContext } = require("./astrologyContext");
 const { LIVE_INFO_PATTERNS, needsLiveInfo, isAboutSelf, isSmallTalk, isFollowUpRequest, plainReading } = require("./liveInfoIntent");
@@ -1296,8 +1297,24 @@ How to use them:
           );
           browsed = true;
         } else {
-          // Deep and Max search wider and read more pages (searchEffort.js).
-          searchRes = await withTimeout(searchWeb(withLocalTerms(searchQuery), { clock: params.clock, effort: params.effort, queries: searchQueries.map(withLocalTerms), question: plainReading(userQuery) }), webSearchProfile(params.effort).timeoutMs + 2000, "Search timeout");
+          // Deep and Max search wider, read more pages, and check which
+          // sources hold up (searchEffort.js, searchProcedure.js).
+          const procedure = searchProcedure(params.effort);
+          const queryShown = String(searchQueries.length > 1 ? searchQueries.join(" · ") : searchQuery).slice(0, 200);
+          const reportStep = (step) => this.sendVetroEvent(res, "search", {
+            query: queryShown,
+            effort: params.effort || "balanced",
+            steps: procedure,
+            step: step || procedure[0]?.id,
+          });
+          reportStep(procedure[0]?.id);
+          searchRes = await withTimeout(searchWeb(withLocalTerms(searchQuery), {
+            clock: params.clock,
+            effort: params.effort,
+            queries: searchQueries.map(withLocalTerms),
+            question: plainReading(userQuery),
+            onStep: reportStep,
+          }), webSearchProfile(params.effort).timeoutMs + 2000, "Search timeout");
         }
         webContext = searchRes.context;
         compactContext = searchRes.compactContext || null;
@@ -2124,6 +2141,7 @@ How to use them:
         url: r.url || "",
         domain,
         published: r.published_date || r.publishedDate || r.published || null,
+        trust: r.trust || null,
       };
     }).filter((s) => s.url);
   }

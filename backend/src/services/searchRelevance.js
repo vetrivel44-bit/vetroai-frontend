@@ -8,6 +8,7 @@
 
 const { queryTerms } = require("./searchPassages");
 const { datesIn } = require("./answerCheck");
+const { judgeSource } = require("./sourceTrust");
 
 // Tavily scores each result 0-1. It publishes no fixed cut-off; below this a
 // result is kept only if its own words match the question.
@@ -81,7 +82,10 @@ function rankResults(results, query, timeRange, now = Date.now()) {
     const date = halfLife ? resultDate(r, now) : null;
     const ageDays = date ? Math.max(0, (now - date.at) / DAY_MS) : null;
     const fresh = halfLife && ageDays !== null ? RECENCY_WEIGHT * 0.5 ** (ageDays / halfLife) : 0;
-    return { r, index, rate: match + fresh };
+    // A small nudge, not a takeover: a clearly better page still wins, but a
+    // trusted outlet beats an equally relevant blog, and clickbait sinks.
+    const trust = judgeSource(r).boost;
+    return { r, index, rate: match + fresh + trust };
   });
   return rated.sort((a, b) => b.rate - a.rate || a.index - b.index).map((x) => x.r);
 }

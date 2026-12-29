@@ -37,6 +37,7 @@ const { withGroqModel } = require("../utils/groqModel");
 const airouterAdapter = require("../providers/airouterAdapter");
 const { describeClock } = require("./clockService");
 const { readPage: readWebPage, detectWall, keyTerms, indexPassages, pickPassages } = require("./pageReader");
+const { judgeSource, trustNote } = require("./sourceTrust");
 const { readYouTube } = require("./youtubeReader");
 const { withTimeout } = require("../utils/withTimeout");
 
@@ -303,7 +304,8 @@ function assess(source, terms) {
     score: score
       + 0.6 * Math.min(source.queries.size, 4)
       + 1 / (1 + source.bestRank)
-      + (source.text.length >= 400 ? 0.4 : 0),
+      + (source.text.length >= 400 ? 0.4 : 0)
+      + judgeSource({ url: source.url, title: source.title, snippet: source.snippet }).boost,
   };
 }
 
@@ -739,7 +741,7 @@ async function performAgenticSearch(query, options = {}) {
   return {
     context: buildContext({ query, today, plan, chosen, numberOf, claims, registry }),
     compactContext: buildContext({ query, today, plan, chosen, numberOf, claims, registry, compact: true }),
-    results: chosen.map(({ s }) => ({ title: s.title || domainOf(s.url), url: s.url, published: s.published, snippet: s.snippet })),
+    results: chosen.map(({ s }) => ({ title: s.title || domainOf(s.url), url: s.url, published: s.published, snippet: s.snippet, trust: judgeSource(s).tier })),
     rounds,
     queries: usedQueries,
     angles: plan.angles.map((a) => a.question),
@@ -795,6 +797,9 @@ function buildContext({ query, today, plan, chosen, numberOf, claims, registry, 
   } else {
     parts.push("**SOURCES**: none — the searches returned nothing usable. Say so, and do not present anything as a sourced finding.");
   }
+
+  const note = trustNote(chosen.map(({ s }) => s), chosen.map(({ s }) => numberOf.get(s)));
+  if (note) parts.push(note);
 
   if (claims.length) {
     parts.push(`**CLAIMS CROSS-CHECKED** — for each, judge from the sources whether the independent check confirms it, contradicts it, or doesn't address it, and say which in the report:\n${claims.map((c, i) => {

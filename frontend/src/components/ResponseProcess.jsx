@@ -1,5 +1,5 @@
 import React, { useEffect, useId, useRef, useState } from "react";
-import { Check, ChevronRight, CircleCheck, Settings, Users, X } from "lucide-react";
+import { Check, ChevronRight, CircleCheck, Search, Settings, Users, X } from "lucide-react";
 import { isGenericStatus, isQuickReply, summarizeReasoning } from "../utils/activityLabel";
 import { sourceDomain } from "../lib/sources";
 import SourceFavicon from "./SourceFavicon";
@@ -31,6 +31,23 @@ const took = (ms) => (Number(ms) > 0 ? `${(Number(ms) / 1000).toFixed(Number(ms)
 
 // What an agent of the team is doing (backend agentTeam.js).
 const AGENT_DOING = { waiting: "waiting for the others", searching: "searching the web…", working: "working…", calculating: "doing the sums…" };
+
+const EFFORT_LABEL = { quick: "Quick", balanced: "Balanced", deep: "Deep", max: "Max" };
+
+/** One line on how much of the result list is safe to lean on. */
+function trustSummary(results) {
+  if (!results.length) return "";
+  const trusted = results.filter((s) => s.trust === "trusted").length;
+  const weak = results.filter((s) => s.trust === "weak").length;
+  const other = results.length - trusted - weak;
+  if (trusted === results.length) return "All from trusted sources";
+  const parts = [];
+  if (trusted) parts.push(`${trusted} trusted`);
+  if (other) parts.push(`${other} other`);
+  if (weak) parts.push(`${weak} not verified`);
+  if (!trusted) parts.push("no established source");
+  return parts.join(" · ");
+}
 
 // The thinking itself, tidied for reading: "comparison_table" → "comparison table".
 const readable = (text) => String(text || "").replace(/\b([a-z]+)_([a-z_]+)\b/gi, (m) => m.replace(/_/g, " "));
@@ -88,6 +105,7 @@ const ResponseProcess = React.memo(function ResponseProcess({
   isThinking = false,
   durationMs = null,
   searchQuery = "",
+  searchPlan = null,
   sources = null,
   searching = false,
   live = false,
@@ -110,6 +128,17 @@ const ResponseProcess = React.memo(function ResponseProcess({
   const hasReasoning = Boolean(String(reasoning || "").trim());
   const searched = results.length > 0 || Boolean(searchQuery);
   const working = live;
+  const planSteps = Array.isArray(searchPlan?.steps) ? searchPlan.steps : [];
+  const activeStepId = working && answering ? "answer" : searchPlan?.step;
+  const activeStep = Math.max(0, planSteps.findIndex((step) => step.id === activeStepId));
+  const planLabel = planSteps[activeStep]?.label || "";
+  const searchLive = working && planSteps.length > 0 && !answering;
+  const procedureProgress = !planSteps.length ? 0 : !working ? 1 : Math.min(1, (activeStep + (answering ? 1 : 0.45)) / planSteps.length);
+  const effortLabel = EFFORT_LABEL[searchPlan?.effort] || "";
+  const trustLine = trustSummary(results);
+  useEffect(() => {
+    if (searching && planSteps.length) setOpen(true);
+  }, [searching, planSteps.length]);
   // Once the reply is being written, or the request has ended (finished,
   // stopped or failed) before the council's last update arrived, the council
   // is over: anyone still "thinking…" never answered.
@@ -154,6 +183,8 @@ const ResponseProcess = React.memo(function ResponseProcess({
       ? "Writing the answer"
     : teamWorking
       ? teamLine
+    : searchLive
+      ? planLabel || "Searching the web"
     : searching
       ? "Searching the web"
       : working && councilSitting
@@ -256,14 +287,52 @@ const ResponseProcess = React.memo(function ResponseProcess({
               </li>
             )}
             {(searched || searching) && (
-              <li className={`vrp-step${searching ? " is-now" : ""}`}>
-                <span className="vrp-icon" aria-hidden="true"><Settings size={19} strokeWidth={1.8} /></span>
+              <li className={`vrp-step${searching || searchLive ? " is-now" : ""}`}>
+                <span className="vrp-icon" aria-hidden="true"><Search size={18} strokeWidth={1.8} /></span>
                 <div className="vrp-step-body">
                   <div className="vrp-step-title">
                     <span className="vrp-query">{searchQuery || "Searched the web"}</span>
+                    {effortLabel && <span className="vrp-effort">{effortLabel}</span>}
                     {results.length > 0 && <span className="vrp-count">{results.length} result{results.length === 1 ? "" : "s"}</span>}
                   </div>
+                  {planSteps.length > 0 && (
+                    <>
+                      <div className="vrp-procedure-bar" aria-hidden="true"><span style={{ width: `${Math.round(procedureProgress * 100)}%` }} /></div>
+                      <ol className="vrp-procedure">
+                        {planSteps.map((step, index) => {
+                          const state = !working || index < activeStep ? "done" : index === activeStep ? "now" : "wait";
+                          return (
+                            <li key={step.id} className={`is-${state}`}>
+                              <span className="vrp-procedure-mark" aria-hidden="true">{state === "done" ? <Check size={11} strokeWidth={2.6} /> : state === "now" ? <span className="vrp-pulse" /> : null}</span>
+                              <span>{step.label}</span>
+                            </li>
+                          );
+                        })}
+                      </ol>
+                    </>
+                  )}
+                  {trustLine && <p className="vrp-trust-line">{trustLine}</p>}
                   {results.length > 0 && (
+                    searchLive ? (
+                      <ul className="vrp-results">
+                        {visible.map((s) => {
+                          const fresh = freshness(s.published);
+                          return (
+                            <li key={s.n}>
+                              <a className="vrp-result" href={s.url} target="_blank" rel="noopener noreferrer" title={s.title || s.url}>
+                                <SourceFavicon domain={s.domain} />
+                                <span className="vrp-result-title">{s.title && s.title !== "(untitled)" ? s.title : s.url}</span>
+                                <span className="vrp-result-site">
+                                  {s.domain}{fresh ? ` · ${fresh}` : ""}
+                                  {s.trust === "trusted" && <span className="vrp-trust is-trusted">Trusted</span>}
+                                  {s.trust === "weak" && <span className="vrp-trust is-weak">Not verified</span>}
+                                </span>
+                              </a>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    ) : (
                     <details className="vrp-step-details">
                       <summary>Show details</summary>
                       <ul className="vrp-results">
@@ -274,7 +343,11 @@ const ResponseProcess = React.memo(function ResponseProcess({
                               <a className="vrp-result" href={s.url} target="_blank" rel="noopener noreferrer" title={s.title || s.url}>
                                 <SourceFavicon domain={s.domain} />
                                 <span className="vrp-result-title">{s.title && s.title !== "(untitled)" ? s.title : s.url}</span>
-                                <span className="vrp-result-site">{s.domain}{fresh ? ` · ${fresh}` : ""}</span>
+                                <span className="vrp-result-site">
+                                  {s.domain}{fresh ? ` · ${fresh}` : ""}
+                                  {s.trust === "trusted" && <span className="vrp-trust is-trusted">Trusted</span>}
+                                  {s.trust === "weak" && <span className="vrp-trust is-weak">Not verified</span>}
+                                </span>
                               </a>
                             </li>
                           );
@@ -288,6 +361,7 @@ const ResponseProcess = React.memo(function ResponseProcess({
                         )}
                       </ul>
                     </details>
+                    )
                   )}
                 </div>
               </li>

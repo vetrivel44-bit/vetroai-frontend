@@ -203,3 +203,77 @@
   }
   .vrp-body-wrap { transition: none; }
 }
+
+.vrp-procedure-bar {
+  height: 3px;
+  margin: 10px 0 4px;
+  border-radius: 99px;
+  background: color-mix(in srgb, var(--vrp-accent) 18%, var(--border-med, rgba(127, 127, 127, .35)));
+  overflow: hidden;
+}
+.vrp-procedure-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--vrp-accent);
+  transition: width .35s ease;
+}
+.vrp-procedure {
+  list-style: none;
+  margin: 4px 0 2px;
+  padding: 8px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--vrp-accent) 8%, var(--bg, transparent));
+}
+.vrp-procedure li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 24px;
+  font-size: 13.5px;
+  line-height: 1.35;
+  color: var(--ink-3, #77736f);
+}
+.vrp-procedure li.is-wait { opacity: .55; }
+.vrp-procedure li.is-now { color: var(--ink, #1f1e1d); font-weight: 650; }
+.vrp-procedure li.is-done { color: var(--ink-2, var(--ink, #242424)); }
+.vrp-procedure-mark {
+  width: 16px; height: 16px; flex: none;
+  display: grid; place-items: center;
+  border-radius: 50%;
+  border: 1.5px solid var(--border-med, rgba(127, 127, 127, .4));
+  color: var(--vrp-accent);
+}
+.vrp-procedure li.is-done .vrp-procedure-mark { border-color: #1f8a4d; color: #1f8a4d; }
+.vrp-procedure li.is-now .vrp-procedure-mark { border-color: var(--vrp-accent); }
+.vrp-effort {
+  flex: none;
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--vrp-accent) 50%, transparent);
+  color: var(--vrp-accent);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+}
+.vrp-trust-line {
+  margin: 6px 0 2px;
+  color: var(--ink-3, #77736f);
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+.vrp-trust {
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: .03em;
+  text-transform: uppercase;
+}
+.vrp-trust.is-trusted { color: #0f7a45; background: rgba(15, 122, 69, .12); }
+.vrp-trust.is-weak { color: #a15c12; background: rgba(228, 106, 52, .14); }

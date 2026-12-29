@@ -88,6 +88,7 @@ import { READING_THE_USER, thisMessageNote } from "./lib/readingTheUser";
 import { TEACHING, teachingNeed, teachingNote } from "./lib/teaching";
 import { askSearchIntent } from "./lib/searchIntent";
 import { FOLLOW_UP_NOTE, GROUNDING_RULE, SEARCH_ANSWER_STYLE, leansOnContext, searchQueryFor } from "./lib/searchGrounding";
+import { searchPlanFor } from "./lib/searchProcedure";
 import { VETROAI_IDENTITY } from "./lib/aboutVetroAI";
 import StructuredResponseRenderer from "./components/structured/StructuredResponseRenderer";
 
@@ -8263,7 +8264,7 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
         const showQuery = (q) => putMessages((previous) => {
           if (!previous.length) return previous;
           const next = [...previous];
-          next[next.length - 1] = { ...next[next.length - 1], searchQuery: String(q || "").slice(0, 200) || null };
+          next[next.length - 1] = { ...next[next.length - 1], searchQuery: String(q || "").slice(0, 200) || null, searchPlan: searchPlanFor(turnEffort) };
           return next;
         });
         showQuery(sentQuery);
@@ -8525,10 +8526,18 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
                 const last = { ...next[next.length - 1] };
                 if (metaType === "research") last.research = metaData;
                 if (metaType === "sources") last.sources = metaData;
-                if (metaType === "search") last.searchQuery = String(metaData?.query || "").slice(0, 200) || null;
+                if (metaType === "search") {
+                  last.searchQuery = String(metaData?.query || "").slice(0, 200) || null;
+                  if (Array.isArray(metaData?.steps) && metaData.steps.length) {
+                    last.searchPlan = { effort: metaData.effort || last.searchPlan?.effort || "balanced", steps: metaData.steps, step: metaData.step || metaData.steps[0]?.id };
+                  }
+                }
                 // The model that really answered, which may be a fallback.
                 if (metaType === "model") last.answeredBy = metaData;
-                if (metaType === "decider") last.decider = { ...(last.decider || {}), ...metaData };
+                if (metaType === "decider") {
+                  last.decider = { ...(last.decider || {}), ...metaData };
+                  if (metaData?.effort && (last.searchPlan || last.searchQuery)) last.searchPlan = searchPlanFor(metaData.effort);
+                }
                 next[next.length - 1] = last;
                 return next;
               });
@@ -8778,10 +8787,18 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
                 }
                 const last = { ...u[u.length - 1] };
                 if (metaType === "sources") last.sources = metaData;
-                if (metaType === "search") last.searchQuery = String(metaData?.query || "").slice(0, 200) || null;
+                if (metaType === "search") {
+                  last.searchQuery = String(metaData?.query || "").slice(0, 200) || null;
+                  if (Array.isArray(metaData?.steps) && metaData.steps.length) {
+                    last.searchPlan = { effort: metaData.effort || last.searchPlan?.effort || "balanced", steps: metaData.steps, step: metaData.step || metaData.steps[0]?.id };
+                  }
+                }
                 // The model that really answered, which may be a fallback.
                 if (metaType === "model") last.answeredBy = metaData;
-                if (metaType === "decider") last.decider = { ...(last.decider || {}), ...metaData };
+                if (metaType === "decider") {
+                  last.decider = { ...(last.decider || {}), ...metaData };
+                  if (metaData?.effort && (last.searchPlan || last.searchQuery)) last.searchPlan = searchPlanFor(metaData.effort);
+                }
                 if (metaType === "realtime_notice") last.realtimeNotice = metaData;
                 if (metaType === "council") last.council = metaData;
                 if (metaType === "agents") last.agents = metaData;
@@ -11020,6 +11037,7 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
                                isThinking={Boolean(m.isThinking)}
                                durationMs={m.thinkingMs}
                                searchQuery={m.searchQuery}
+                               searchPlan={m.searchPlan}
                                sources={m.sources}
                                searching={!m.sources?.length && Boolean(m.searchQuery) && isLoading && i === messages.length - 1}
                                live={isLoading && i === messages.length - 1}

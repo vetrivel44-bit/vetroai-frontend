@@ -7,6 +7,8 @@ const logger = require("../utils/logger");
 const { config } = require("../config/env");
 const { describeClock } = require("../services/clockService");
 const { webSearchProfile } = require("../services/searchEffort");
+const { searchProcedure } = require("../services/searchProcedure");
+const { annotateTrust, trustNote } = require("../services/sourceTrust");
 const { relevantPassages } = require("../services/searchPassages");
 const { relevantResults, dropUnrelated, rankResults, resultDate, wordMatch } = require("../services/searchRelevance");
 const {
@@ -279,10 +281,14 @@ function takeTurns(lists, limit) {
  * gives a source its citation number, when several searches share one list
  * (agentTeam.js).
  */
-async function searchWeb(query, { clock, effort, queries = [], question = "", numberFor = (_r, i) => i + 1 } = {}) {
+async function searchWeb(query, { clock, effort, queries = [], question = "", numberFor = (_r, i) => i + 1, onStep } = {}) {
   if (!query) throw new Error("Query is required");
   const profile = webSearchProfile(effort);
+  const steps = searchProcedure(profile.effort);
+  const has = (id) => steps.some((step) => step.id === id);
+  const move = (id) => { if (has(id)) onStep?.(id); };
   const deadline = Date.now() + profile.timeoutMs;
+  move(has("plan") ? "plan" : "aim");
 
   // The user's date, not the server's (UTC) — see clockService.
   const todayStr = describeClock(clock || {}).date;
@@ -298,6 +304,7 @@ async function searchWeb(query, { clock, effort, queries = [], question = "", nu
   }
 
   // ── Try Tavily first ──────────────────────────────────────────────────────
+  move("search");
   const [plain, news] = await Promise.all([
     Promise.all(searches.map(async (q) => ({ q, res: await searchTavily(q, profile) }))),
     // Always a light search, whatever the effort: it only has to find the event.
@@ -323,6 +330,7 @@ async function searchWeb(query, { clock, effort, queries = [], question = "", nu
     // From the top pages, the passages that answer the question (not the
     // page's first few thousand characters, which are mostly its menu). Every
     // search gets two pages, within the same total size.
+    move("read");
     const pages = Math.max(profile.fullPages, found.length > 1 ? found.length * 2 : 0);
     const pageChars = Math.floor((profile.fullPages * profile.pageChars) / pages);
     picked.slice(0, pages).forEach(({ r, q }, i) => {
@@ -331,7 +339,10 @@ async function searchWeb(query, { clock, effort, queries = [], question = "", nu
     });
 
     // The page text stays here: only the passages above go on.
-    const results = picked.map(({ r: { rawContent, raw_content, ...r } }) => r);
+    const results = annotateTrust(picked.map(({ r: { rawContent, raw_content, ...r } }) => r));
+    const note = trustNote(results, number);
+    if (note) snippets.push(note);
+    move(has("verify") ? "verify" : has("weigh") ? "weigh" : "check");
     return { context: snippets.join("\n\n---\n\n"), results };
   }
 
@@ -344,17 +355,22 @@ async function searchWeb(query, { clock, effort, queries = [], question = "", nu
     return { context: snippets.join("\n\n"), results: [] };
   }
 
-  const number = results.map((r, i) => numberFor(r, i));
-  const orgText = results.map((r, i) =>
+  const trusted = annotateTrust(results);
+  const number = trusted.map((r, i) => numberFor(r, i));
+  const orgText = trusted.map((r, i) =>
     `[${number[i]}] **${r.title}**${datedLabel(r)}\n${r.description || "(no snippet)"}\n${r.url}`
   ).join("\n\n");
   snippets.push(`**Web Results for "${query}"**:\n\n${orgText}`);
+  const note = trustNote(trusted, number);
+  if (note) snippets.push(note);
 
   // The keyless engines give snippets only: at Deep and Max effort the top
   // pages are read too, so the answer rests on more than a line per result.
-  for (const page of await readTopPages(results, profile, query, deadline - Date.now() - 500, number)) snippets.push(page);
+  move("read");
+  for (const page of await readTopPages(trusted, profile, query, deadline - Date.now() - 500, number)) snippets.push(page);
+  move(has("verify") ? "verify" : has("weigh") ? "weigh" : "check");
 
-  return { context: snippets.join("\n\n---\n\n"), results };
+  return { context: snippets.join("\n\n---\n\n"), results: trusted };
 }
 
 async function readTopPages(results, profile, query = "", timeLeftMs = 6000, number = results.map((_r, i) => i + 1)) {
