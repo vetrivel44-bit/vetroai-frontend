@@ -386,6 +386,21 @@ function unsupportedFigures(answer, evidence, { sums = "" } = {}) {
   return [...new Set(notes)].slice(0, 8);
 }
 
+/** A wrong figure taken out, when a rewrite isn't available. "" if nothing could be removed cleanly. */
+function dropUnsupported(answer, notes) {
+  let text = String(answer || "");
+  let removed = 0;
+  for (const note of notes || []) {
+    const quoted = note.match(/^"([^"]{1,80})" is not in the results$/)
+      || note.match(/^the date "([^"]{1,40})" is not in the results$/);
+    const token = quoted?.[1];
+    if (!token || text.split(token).length !== 2) continue;
+    text = text.replace(token, "not stated in the sources");
+    removed += 1;
+  }
+  return removed ? text : "";
+}
+
 const LONG_ANSWER = 2500;
 /** `answer` with the edits in a model's reply made; "" when none of them fits. */
 function withEdits(answer, reply) {
@@ -437,12 +452,18 @@ ${notes.map((n) => `- ${n}`).join("\n")}
 Check every figure, date and name in the answer against the results. For what is true now, use the result with the newest date: an older page's "current" value is out of date. Correct what is wrong; take out a detail the results don't support (a name as much as a number), unless you are certain of it as a settled fact or it is worked out correctly from the results. Change only what is wrong: every other sentence, tip and list stays as it is written, with the same language and layout, and the [n] citations, each only on what that result says.
 ${inPlace ? `Reply with JSON only: {"edits":[{"find":"","replace":""}]}
 "find" is a passage copied exactly from the answer, one line or less, that appears in it only once; "replace" is that passage corrected. When a figure changes, change it in every place it appears or is used, and any conclusion that rested on it.` : "Reply with the corrected answer only: no notes about the corrections."}`) || "").replace(/<think>[\s\S]*?<\/think>/g, "").trim();
-  } catch (err) { return { notes, text: null, error: err.message }; }
+  } catch (err) {
+    const dropped = dropUnsupported(answer, notes);
+    return { notes, text: dropped && problems(dropped).length < notes.length ? dropped : null, error: err.message };
+  }
   const reply = inPlace ? withEdits(answer, said) : said;
   // A correction that threw half the answer away isn't one.
-  if (reply.length < answer.length * 0.6) return { notes, text: null };
-  const left = problems(reply);
-  return { notes, text: left.length < notes.length ? reply : null };
+  const kept = reply.length >= answer.length * 0.6 ? reply : "";
+  const left = kept ? problems(kept) : notes;
+  if (kept && left.length < notes.length) return { notes, text: kept };
+  const dropped = dropUnsupported(answer, notes);
+  if (dropped && problems(dropped).length < notes.length) return { notes, text: dropped };
+  return { notes, text: null };
 }
 
-module.exports = { HOLDER_ROLE, unsupportedFigures, wrongSums, wrongTotals, unknownNames, unknownHolders, monthsAsDays, setupAsMonthly, foodLeftOut, sumProblems, correctFigures, datesIn };
+module.exports = { HOLDER_ROLE, unsupportedFigures, wrongSums, wrongTotals, unknownNames, unknownHolders, monthsAsDays, setupAsMonthly, foodLeftOut, sumProblems, correctFigures, datesIn, dropUnsupported };

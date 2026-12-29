@@ -190,7 +190,7 @@ async function searchKeyless(question) {
     : [["duckduckgo", searchDDG], ["bing", searchBingRss], ["google-news", searchGoogleNewsRss]];
   for (const [name, run] of order) {
     const results = dropUnrelated(await run(query, freshness), query);
-    if (results.length) return { provider: name, results: freshness.recent ? rankResults(results, query, freshness.timeRange) : results };
+    if (results.length) return { provider: name, results: rankResults(results, query, freshness.recent ? freshness.timeRange : null) };
   }
   return { provider: null, results: [] };
 }

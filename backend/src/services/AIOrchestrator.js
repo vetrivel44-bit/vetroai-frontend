@@ -1879,13 +1879,12 @@ How to use them:
           }
         }
 
-        // An answer from search results on Auto: a figure or date that isn't
-        // in the results, or a rise that doesn't add up, is corrected from
-        // the same results (answerCheck.js). Nothing wrong found: no wait.
-        if (autoOnRouter && currentProviderName === "airouter" && webContext && !needsVision && !voiceMode && !drawing
+        // Every searched answer is checked, whichever model wrote it. A figure,
+        // date or name the pages don't support is corrected, or taken out.
+        if (webContext && providerManager.isConfigured("airouter") && !needsVision && !voiceMode && !drawing
           && !params.signal?.aborted && !isDocumentRequest(params.systemPrompt)) {
           const checkStarted = Date.now();
-          const model = autoModels[0];
+          const model = autoModels[0] || airouterAdapter.modelFor("AI Router");
           const brief = /gpt-oss/i.test(model) ? [{ role: "system", content: "Reasoning: low" }] : [];
           // What the user said counts as known; earlier replies may be wrong.
           const said = messages.filter((m) => m?.role === "user" && typeof m.content === "string").map((m) => m.content.slice(0, 2000)).join("\n");
@@ -1903,7 +1902,7 @@ How to use them:
               // take the model longer than there is.
               ...(teamBrief || researched ? { shown: `${teamBrief}\n${webContext.slice(0, 14000)}\n${said}` } : {}),
               ask: (prompt) => {
-                this.sendVetroEvent(res, "status", "Checking the figures…");
+                this.sendVetroEvent(res, "status", "Checking the answer against the sources…");
                 return airouterAdapter.complete([...brief, { role: "user", content: prompt }], { temperature: 0.1, maxTokens: 16000, timeoutMs: ANSWER_CHECK_MS, model });
               },
             });

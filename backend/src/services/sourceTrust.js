@@ -41,9 +41,9 @@ function judgeSource(result) {
   const title = `${result?.title || ""} ${result?.snippet || result?.content || result?.description || ""}`;
   if (!host) return { host: "", tier: "unverified", boost: 0 };
   if (TRUSTED_HOSTS.has(host) || [...TRUSTED_HOSTS].some((known) => host === known || host.endsWith(`.${known}`)) || TRUSTED_TAIL.test(host)) {
-    return { host, tier: "trusted", boost: 0.16 };
+    return { host, tier: "trusted", boost: 0.28 };
   }
-  if (WEAK_HOSTS.has(host) || [...WEAK_HOSTS].some((known) => host === known || host.endsWith(`.${known}`)) || WEAK_HOST.test(host) || CLICKBAIT.test(title)) return { host, tier: "weak", boost: -0.22 };
+  if (WEAK_HOSTS.has(host) || [...WEAK_HOSTS].some((known) => host === known || host.endsWith(`.${known}`)) || WEAK_HOST.test(host) || CLICKBAIT.test(title)) return { host, tier: "weak", boost: -0.4 };
   return { host, tier: "unverified", boost: 0 };
 }
 
