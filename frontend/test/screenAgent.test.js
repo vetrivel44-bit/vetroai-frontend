@@ -1,7 +1,16 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { GRID, THUMB, gridToPixels, changedPixels, UNCHANGED_AT_MOST, grayscale, isStuck, doneVerdict, finalMessage } from "../src/lib/screenAgent.js";
+import { GRID, THUMB, gridToPixels, changedPixels, UNCHANGED_AT_MOST, grayscale, isStuck, doneVerdict, finalMessage, directBrowseUrl } from "../src/lib/screenAgent.js";
+
+test("a web search opens on the results page instead of a click in the search box", () => {
+  assert.equal(directBrowseUrl("search for cats in chrome"), "https://www.google.com/search?q=cats");
+  assert.equal(directBrowseUrl("open chrome and search for weather in chennai"), "https://www.google.com/search?q=weather%20in%20chennai");
+  assert.equal(directBrowseUrl("go to amazon.in and find earbuds under 2000"), "https://www.amazon.in/s?k=earbuds%20under%202000");
+  assert.equal(directBrowseUrl("play arijit singh songs on youtube"), "");
+  assert.equal(directBrowseUrl("type hello world in notepad"), "");
+  assert.equal(directBrowseUrl("research electric scooters and make a spreadsheet"), "");
+});
 
 test("grid points become pixels of the image the model saw", () => {
   assert.deepEqual(gridToPixels({ action: "click", x: 500, y: 500 }, 1281, 721), { action: "click", x: 640, y: 360 });

@@ -34,7 +34,7 @@ import { settleResearch } from "../../lib/research";
 import { mergeBrowseEvent } from "../../lib/browseLog";
 import {
   CONFIRM_PROMPT, FINISH_INSTRUCTIONS, GRID_INSTRUCTIONS, OPEN_INSTRUCTIONS, EXPECT_INSTRUCTIONS, USER_MOVED_NOTE, checkLastAction, MAX_ACTION_ERRORS, STEP_RETRY_DELAYS_MS, THUMB, UNCHANGED_AT_MOST, actionErrorText, changedPixels, describeAgentAction,
-  doneVerdict, finalMessage, grayscale, screenMovedOn, waitForHandsOff, gridToPixels, isControlStopped, isStuck, normalizeKeyAction, performDesktopAction, prepareTypeAction, TYPE_INSTRUCTIONS, retryableStatus, stepLabel,
+  directBrowseUrl, doneVerdict, finalMessage, grayscale, screenMovedOn, waitForHandsOff, gridToPixels, isControlStopped, isStuck, normalizeKeyAction, performDesktopAction, prepareTypeAction, TYPE_INSTRUCTIONS, retryableStatus, stepLabel,
 } from "../../lib/screenAgent";
 import { DESKTOP_CONTROL_REQUEST, LIVE_BROWSE_REQUEST, decideScreenTask, wantsScreenControl } from "../../lib/screenIntent";
 import { humanStep, isFollowUp, lastGoal, threadFor, youTubeShortcut } from "../../lib/computerRouting";
@@ -938,10 +938,19 @@ export default function ComputerUI({ onClose, onUpgrade }) {
     // VetroAI's own window (with its live copy of the screen inside it).
     if (desktop.stepAside) await desktop.stepAside().catch(() => {});
 
-    // `log` is what the model reads back (grid positions and all); `said`
-    // is the same run as a person would put it, for the screen.
     const log = [];
     const said = [];
+    // A web search opens on the results page first. Clicking the search box
+    // and typing was the step that missed.
+    const searchUrl = directBrowseUrl(goal);
+    if (searchUrl && desktop.openApp) {
+      setWorking("Opening the search");
+      try {
+        await performDesktopAction(desktop, { action: "open", url: searchUrl });
+        log.push(`Opened the search directly: ${searchUrl}`);
+        said.push("Opened the search results");
+      } catch { /* the model can still open it */ }
+    }
     const live = () => ({ outcome: "running", summary: "", steps: [...said], goal });
     const renderLog = () => {
       const tail = said.length > 25 ? said.slice(said.length - 25) : said;
@@ -1002,6 +1011,7 @@ export default function ComputerUI({ onClose, onUpgrade }) {
           recentLog.length
             ? `${skippedCount ? `(${skippedCount} earlier step${skippedCount > 1 ? "s" : ""} omitted)\n` : ""}Most recent actions:\n${recentLog.map((line, i) => `${skippedCount + i + 1}. ${line}`).join("\n")}`
             : "No actions taken yet — this is the first step.",
+          searchUrl ? `The search is already open at ${searchUrl}. Do not click a search box and do not search again. Read what is on screen and finish the rest of the goal.` : "",
           // The last action is held to what the model said it would do.
           ...(confirming ? [CONFIRM_PROMPT] : [checkLastAction(history[history.length - 1])].filter(Boolean)),
           "Reply with exactly one JSON action for the next step, per your instructions."
@@ -1394,7 +1404,8 @@ export default function ComputerUI({ onClose, onUpgrade }) {
     // folders, live booking and shopping pages, YouTube. The patterns catch
     // the usual wording; the server's judge reads the rest, however it was
     // put on the phone ("pull up spotify", "chrome la weather paaru").
-    const wantsScreen = YOUTUBE_REQUEST.test(prompt) || (await decideScreenTask(API, prompt)).screen;
+    const researchJob = isResearchFileRequest(prompt);
+    const wantsScreen = !researchJob && (YOUTUBE_REQUEST.test(prompt) || (await decideScreenTask(API, prompt)).screen);
     // With control off, the computer asks "Allow this time / Block", as it does
     // for location, and the phone shows that it is waiting on that answer.
     let control = hasDesktop && wantsScreen ? await window.vetroDesktop.getStatus().catch(() => null) : null;
@@ -1427,7 +1438,8 @@ export default function ComputerUI({ onClose, onUpgrade }) {
     await updateDispatch(uid, d.id, { status: "running", taskId: task.id, progress: "Starting…" }).catch(() => {});
     try {
       // runComputerAgent steps VetroAI aside, so the agent sees the apps.
-      if (control?.enabled && !YOUTUBE_REQUEST.test(prompt)) await runComputerAgent(prompt, { task, preApproved: true });
+      if (researchJob) await startResearchTask(prompt, { task, preApproved: true });
+      else if (control?.enabled && !YOUTUBE_REQUEST.test(prompt)) await runComputerAgent(prompt, { task, preApproved: true });
       else await execute(prompt, "", { task, files: [], preApproved: true });
     } finally {
       if (grantedForTask) window.vetroDesktop.disableControl().catch(() => {});
@@ -1733,10 +1745,10 @@ export default function ComputerUI({ onClose, onUpgrade }) {
   // ── Research → finished files ─────────────────────────────────────────────
   // A full DeepSearch (its log streamed live), then the report turned into
   // the files that were asked for: a deck, a spreadsheet, Word and PDF.
-  const startResearchTask = async (prompt) => {
-    if (running) return;
-    if (!(await allowRun())) return;
-    let task = activeTask;
+  const startResearchTask = async (prompt, opts = {}) => {
+    if (running && !opts.task) return;
+    if (!opts.preApproved && !(await allowRun())) return;
+    let task = opts.task || activeTask;
     if (!task) {
       task = makeTask(prompt.slice(0, 54));
       setTasks(prev => [task, ...prev]);
@@ -1913,7 +1925,7 @@ export default function ComputerUI({ onClose, onUpgrade }) {
           <button onClick={newTask} className="p-2 rounded-lg hover:bg-stone-200" title="New task"><Plus size={18} /></button>
         </div>
         <div className="px-3 pb-2">
-          <button onClick={newTask} className="w-full flex items-center gap-2 rounded-xl bg-stone-900 text-white px-3 py-2.5 text-sm font-medium">
+          <button onClick={newTask} className="cw-new-task">
             <Plus size={16} /> New task
           </button>
         </div>
@@ -2002,23 +2014,8 @@ export default function ComputerUI({ onClose, onUpgrade }) {
         ) : !activeTask || activeTask.messages.length === 0 ? (
           <section className="cowork-home-scroll">
             <div className="cowork-home">
-              <p className="cw-kicker"><Monitor size={14} /> Computer</p>
-              <h1 className="cowork-title">Give it the outcome.<br />It does the work.</h1>
-              <p className="cowork-subtitle">It plans the job, does the research or the build, checks the result, and hands you something you can use. You see every step.</p>
-              <ol className="cw-phases">
-                <li><b>1</b> Plan</li>
-                <li><b>2</b> Do the work</li>
-                <li><b>3</b> Check it</li>
-                <li><b>4</b> Hand it back</li>
-              </ol>
-              <div className="cowork-workspace-bar">
-                <button type="button" onClick={openWorkspace} disabled={workspaceBusy} className="cowork-workspace-button">
-                  {workspaceBusy ? <Loader2 size={16} className="animate-spin" /> : <FolderOpen size={16} />}
-                  {workspace ? workspace.name : "Open a local folder"}
-                </button>
-                <span>Only the folder you pick. The browser asks before anything is read or changed.</span>
-              </div>
-              {workspace && <FolderActions folderName={workspace.name} onAction={runFolderAction} disabled={running} />}
+              <h1 className="cowork-title">What should we work on?</h1>
+              <Composer query={query} setQuery={setQuery} files={files} setFiles={setFiles} submit={submit} running={running || starting} textareaRef={textareaRef} fileRef={fileRef} onFiles={onFiles} dictating={dictating} toggleDictation={toggleDictation} hasDesktop={hasDesktop} screenControl={screenControl} setScreenControl={setScreenControl} narrate={narrate} setNarrate={setNarrate} />
               <div className="cowork-starter-grid">
                 {starterTasks.map(({ icon: Icon, title, blurb, prompt }) => (
                   <button key={title} onClick={e => submit(e, prompt)} className="cowork-starter-card">
@@ -2030,11 +2027,18 @@ export default function ComputerUI({ onClose, onUpgrade }) {
                   </button>
                 ))}
               </div>
-              <Composer query={query} setQuery={setQuery} files={files} setFiles={setFiles} submit={submit} running={running || starting} textareaRef={textareaRef} fileRef={fileRef} onFiles={onFiles} dictating={dictating} toggleDictation={toggleDictation} hasDesktop={hasDesktop} screenControl={screenControl} setScreenControl={setScreenControl} narrate={narrate} setNarrate={setNarrate} />
+              <div className="cowork-workspace-bar">
+                <button type="button" onClick={openWorkspace} disabled={workspaceBusy} className="cowork-workspace-button">
+                  {workspaceBusy ? <Loader2 size={16} className="animate-spin" /> : <FolderOpen size={16} />}
+                  {workspace ? workspace.name : "Open a folder"}
+                </button>
+                <span>Only that folder. The browser asks before anything is read or changed.</span>
+              </div>
+              {workspace && <FolderActions folderName={workspace.name} onAction={runFolderAction} disabled={running} />}
               <p className="cowork-footnote">
                 {hasDesktop
-                  ? "This device can use the mouse and keyboard. Turn on screen control in the box when the job is on your desktop."
-                  : <>This tab can research, build pages and work with files. <a href={COMPANION_DOWNLOAD_URL} target="_blank" rel="noopener noreferrer">Get the desktop app</a> when the job needs your mouse, keyboard or other apps.</>}
+                  ? "This device can use the mouse and keyboard. Turn on screen control when the job is on your desktop."
+                  : <>This tab can research, build pages and read files. <a href={COMPANION_DOWNLOAD_URL} target="_blank" rel="noopener noreferrer">Get the desktop app</a> for mouse and keyboard.</>}
               </p>
             </div>
           </section>

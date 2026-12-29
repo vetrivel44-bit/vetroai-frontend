@@ -1,11 +1,11 @@
 .cowork-shell {
-  --cw-bg: #101114;
-  --cw-panel: #16181d;
-  --cw-surface: #1c1f26;
-  --cw-text: #f4f1ea;
-  --cw-muted: #a39c92;
-  --cw-line: rgba(255, 255, 255, 0.08);
-  --cw-accent: #e7a15a;
+  --cw-bg: var(--bg, #F7F7F9);
+  --cw-panel: var(--bg-sidebar, #FBFBFC);
+  --cw-surface: var(--bg-elevated, #FFFFFF);
+  --cw-text: var(--ink, #1A1A22);
+  --cw-muted: var(--ink-3, #6C6C77);
+  --cw-line: var(--border, #E7E7EC);
+  --cw-accent: var(--accent, #5B5FE3);
   position: relative;
   display: flex;
   width: 100%;
@@ -33,6 +33,21 @@
   background: var(--cw-panel);
   transition: width .22s ease, flex-basis .22s ease, min-width .22s ease;
 }
+.cw-new-task {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--cw-accent);
+  color: #fff;
+  padding: 10px 12px;
+  font-size: 14px;
+  font-weight: 600;
+}
+[data-theme="dark"] .cw-new-task { color: #111419; }
 .cowork-tasks-sidebar.is-closed {
   flex-basis: 0 !important;
   width: 0 !important;
@@ -55,93 +70,38 @@
   gap: 10px;
   padding: 0 18px;
   border-bottom: 1px solid var(--cw-line);
-  background: rgba(16, 17, 20, 0.92);
+  background: var(--glass-bg, var(--cw-bg));
   backdrop-filter: blur(14px);
   z-index: 3;
-}
-.cw-kicker {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  margin: 0 0 14px;
-  color: var(--cw-accent);
-  font-size: 12px;
-  font-weight: 700;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-}
-.cw-phases {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin: 0 0 22px;
-  padding: 0;
-  list-style: none;
-}
-.cw-phases li {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 10px 6px 6px;
-  border: 1px solid var(--cw-line);
-  border-radius: 999px;
-  color: var(--cw-muted);
-  background: rgba(255, 255, 255, 0.03);
-  font-size: 12px;
-  font-weight: 600;
-}
-.cw-phases b {
-  display: grid;
-  place-items: center;
-  width: 18px;
-  height: 18px;
-  border-radius: 50%;
-  color: #1a140e;
-  background: var(--cw-accent);
-  font-size: 10px;
 }
 .cw-starter-icon {
   display: grid;
   place-items: center;
   flex: none;
-  width: 32px;
-  height: 32px;
-  border-radius: 10px;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
   color: var(--cw-accent);
-  background: rgba(231, 161, 90, 0.12);
+  background: var(--accent-soft, rgba(91, 95, 227, 0.08));
 }
-.cw-starter-copy { display: flex; flex-direction: column; gap: 3px; min-width: 0; text-align: left; }
-.cw-starter-title { font-size: 14px; font-weight: 650; color: var(--cw-text); }
-.cw-starter-blurb { color: var(--cw-muted); font-size: 12.5px; line-height: 1.45; }
-.cowork-shell .text-stone-900,
-.cowork-shell .text-stone-800 { color: var(--cw-text) !important; }
-.cowork-shell .text-stone-600,
-.cowork-shell .text-stone-500,
-.cowork-shell .text-stone-400 { color: var(--cw-muted) !important; }
-.cowork-shell .bg-white { background: var(--cw-surface) !important; color: var(--cw-text); }
-.cowork-shell .bg-stone-900 { background: #efeae2 !important; color: #17140f !important; }
-.cowork-shell .border-stone-200,
-.cowork-shell .border-stone-100,
-.cowork-shell .border-t.border-stone-200 { border-color: var(--cw-line) !important; }
-.cowork-shell .hover\:bg-stone-100:hover,
-.cowork-shell .hover\:bg-stone-200:hover,
-.cowork-shell .hover\:bg-stone-200\/70:hover,
-.cowork-shell .hover\:bg-stone-50:hover { background: rgba(255, 255, 255, 0.06) !important; }
+.cw-starter-copy { display: flex; flex-direction: column; gap: 2px; min-width: 0; text-align: left; }
+.cw-starter-title { font-size: 13.5px; font-weight: 650; color: var(--cw-text); }
+.cw-starter-blurb { color: var(--cw-muted); font-size: 12px; line-height: 1.4; }
 .cowork-home-scroll, .cowork-thread-scroll {
   flex: 1 1 auto;
   min-height: 0;
   overflow: auto;
 }
 .cowork-home-scroll {
-  padding: 56px 28px 40px;
+  padding: 28px 28px 20px;
 }
 .cowork-home {
-  width: min(100%, 880px);
-  min-height: 100%;
+  width: min(100%, 760px);
   margin: 0 auto;
   display: flex;
   flex-direction: column;
-  justify-content: center;
+  justify-content: flex-start;
+  padding-top: 6vh;
 }
 .cowork-hero-icon {
   width: 52px;
@@ -155,12 +115,13 @@
   box-shadow: 0 12px 30px rgba(35,31,26,.18);
 }
 .cowork-title {
-  margin: 0 0 12px;
+  margin: 0 0 18px;
   font-family: Inter, ui-sans-serif, system-ui, sans-serif;
-  font-size: clamp(34px, 4.4vw, 48px);
-  font-weight: 650;
-  letter-spacing: -0.045em;
-  line-height: 1.05;
+  font-size: clamp(28px, 3vw, 36px);
+  font-weight: 600;
+  letter-spacing: -0.04em;
+  line-height: 1.15;
+  text-align: center;
   color: var(--cw-text);
 }
 .cowork-subtitle {
@@ -172,9 +133,9 @@
 }
 .cowork-starter-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
-  margin-bottom: 24px;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin: 14px 0 0;
 }
 .cowork-starter-card {
   min-height: 0;
@@ -186,14 +147,14 @@
   color: var(--cw-text);
   border: 1px solid var(--cw-line) !important;
   border-radius: 16px !important;
-  background: rgba(255, 255, 255, 0.03) !important;
+  background: var(--cw-surface) !important;
   box-shadow: none;
-  transition: transform .18s ease, border-color .18s ease, background .18s ease;
+  transition: border-color .18s ease, background .18s ease;
 }
 .cowork-starter-card:hover {
-  transform: translateY(-2px);
-  border-color: rgba(231, 161, 90, 0.45) !important;
-  background: rgba(231, 161, 90, 0.06) !important;
+  transform: none;
+  border-color: var(--border-med, var(--cw-line)) !important;
+  background: var(--bg-hover, var(--cw-panel)) !important;
 }
 .cowork-starter-card svg { color: var(--cw-accent) !important; margin-bottom: 12px; }
 .cowork-starter-card > div:nth-of-type(1) {
@@ -212,13 +173,12 @@
   padding: 13px 14px 11px !important;
   border: 1px solid var(--cw-line) !important;
   border-radius: 18px !important;
-  background: #14161c !important;
-  box-shadow: none !important;
-  transition: border-color .18s ease, box-shadow .18s ease;
+  background: var(--cw-surface) !important;
+  box-shadow: 0 8px 24px rgba(20, 20, 30, 0.04) !important;
 }
 .cowork-composer:focus-within {
-  border-color: #a99e90 !important;
-  box-shadow: 0 16px 44px rgba(48,42,35,.12) !important;
+  border-color: var(--cw-accent) !important;
+  box-shadow: 0 0 0 3px var(--accent-soft, rgba(91, 95, 227, 0.12)) !important;
 }
 .cowork-composer textarea {
   min-height: 58px;
@@ -226,20 +186,21 @@
   font-size: 15px !important;
   line-height: 1.55;
 }
-.cowork-composer textarea::placeholder { color: #aaa49a !important; }
+.cowork-composer textarea::placeholder { color: var(--ink-4, #8E8E99) !important; }
 .cowork-footnote {
-  margin: 13px 0 0;
-  color: #8a847a;
+  margin: 12px 0 0;
+  color: var(--cw-muted);
   text-align: center;
-  font-size: 11px;
+  font-size: 12px;
 }
+.cowork-footnote a { color: var(--cw-accent); font-weight: 600; }
 .cowork-workspace-bar {
   display: flex;
   align-items: center;
   gap: 12px;
-  margin: -12px 0 20px;
+  margin: 14px 0 0;
   color: var(--cw-muted);
-  font-size: 11px;
+  font-size: 12px;
 }
 .cowork-workspace-button {
   display: inline-flex;
@@ -293,7 +254,7 @@
 .cowork-bottom-composer {
   flex: 0 0 auto;
   padding: 18px 28px 24px;
-  background: linear-gradient(to top, var(--cw-bg) 72%, rgba(16, 17, 20, 0));
+  background: linear-gradient(to top, var(--cw-bg) 72%, transparent);
 }
 .cowork-bottom-composer > div { width: min(100%, 1080px); margin: 0 auto; }
 .cowork-shell .prose { color: var(--cw-text) !important; }

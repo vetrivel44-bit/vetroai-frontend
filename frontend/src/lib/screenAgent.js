@@ -44,6 +44,33 @@ export const EXPECT_INSTRUCTIONS = `Add "expect" to every action except "done": 
 /** How typing works, for the step prompt. */
 export const TYPE_INSTRUCTIONS = `Typing: "type" adds text where the cursor is, after any text already there. Add "clear": true to replace what the field holds instead; use it whenever a field might already have text in it, and always when typing something again. In a browser, CTRL+L selects the whole address bar, so typing after it replaces the address. In Calculator and other number fields, type * to multiply and / to divide, never × or ÷ or the letter x.`;
 
+// A local app, not a website. Searching inside one of these is still a click job.
+const LOCAL_APP = /\b(notepad|word|excel|powerpoint|spotify|calculator|vlc|whatsapp|telegram|settings|paint|finder|explorer)\b/i;
+
+/**
+ * A web search the desktop can open in one step, instead of clicking a search
+ * box and typing (that miss is what made "search for …" fail). Empty when the
+ * task is not a search, or it belongs in a local app, or YouTube (that path
+ * opens the video itself).
+ */
+export function directBrowseUrl(goal) {
+  const text = String(goal || "").replace(/\s+/g, " ").trim();
+  if (!text || text.length > 500 || /\b(youtube|\byt\b)\b/i.test(text)) return "";
+  if (LOCAL_APP.test(text) && !/\b(chrome|google|browser|amazon)\b/i.test(text)) return "";
+  if (/\bclick\b/i.test(text) && !/\b(search|google|amazon)\b/i.test(text)) return "";
+  const found = text.match(/\b(?:search(?:\s+for)?|google|look up|find)\s+(.+)$/i);
+  if (!found) return "";
+  const q = found[1]
+    .replace(/\s+(?:in|on|using|with)\s+(?:the\s+|my\s+)?(?:google\s+)?(?:chrome|browser|google|a new tab|new tab|amazon(?:\.in)?)\b.*$/i, "")
+    .replace(/^(?:for|about)\s+/i, "")
+    .replace(/[?.!]+$/, "")
+    .trim();
+  if (q.length < 2) return "";
+  const query = encodeURIComponent(q.slice(0, 180));
+  if (/\bamazon\b/i.test(text)) return `https://www.amazon.in/s?k=${query}`;
+  return `https://www.google.com/search?q=${query}`;
+}
+
 // A sum to work out, like "245 × 18 =" or "12.5 x 4": digits and operators only.
 const SUM = /^[\d\s.,()+\-*/×÷xX=%^]+$/;
 
