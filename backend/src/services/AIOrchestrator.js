@@ -916,7 +916,8 @@ How to use them:
     const onAuto = !preferredProvider || ["auto", "undefined"].includes(String(preferredProvider).toLowerCase());
     const autoModels = onAuto && params.voiceMode !== true && mode !== "computer_use" && providerManager.isConfigured("airouter")
       ? (config.airouterAutoModels || []).filter(Boolean) : [];
-    const autoOnRouter = autoModels.length > 0;
+    const autoOnRouterAtStart = autoModels.length > 0;
+    let autoOnRouter = autoOnRouterAtStart;
     let autoIndex = 0;
     if (autoOnRouter) options = { ...(options || {}), airouterModel: autoModels[0] };
     const voiceMode = params.voiceMode === true;
@@ -1006,7 +1007,7 @@ How to use them:
     // backoff) before showing anything, so the tail is capped here and
     // `nextFallback` spends the final attempt on Mistral — bounded latency
     // without giving up the "always answers" property.
-    const maxAttempts = voiceMode ? (providerManager.isConfigured("airouter") ? 1 : 0)
+    let maxAttempts = voiceMode ? (providerManager.isConfigured("airouter") ? 1 : 0)
       : autoOnRouter ? (needsVision ? 2 : autoModels.length)
       : pickedAlone ? PICKED_ALONE_TRIES
       : needsVision
@@ -1994,6 +1995,14 @@ How to use them:
             ? `${label} didn't answer after ${attempts} tries. Please send your message again in a moment.`
             : this.describeFinalFailure(lastFailure, attemptedProviders));
           break;
+        }
+
+        const billedOut = ["auth", "quota", "unconfigured"].includes(failure.kind);
+        if (billedOut && currentProviderName === "airouter" && autoOnRouter) {
+          autoOnRouter = false;
+          const others = providerManager.getAvailableProviders().filter((name) => name !== "airouter").length;
+          const room = attempts + Math.min(2, others);
+          if (maxAttempts < room) maxAttempts = room;
         }
 
         if (attempts < maxAttempts) {
