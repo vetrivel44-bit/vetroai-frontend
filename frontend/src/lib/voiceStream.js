@@ -341,6 +341,147 @@ export function duckActiveSpeaker(down) {
   active?.duck(down);
 }
 
+/**
+ * True incremental speech: text is sent to Sarvam while the reply is
+ * streaming, and audio chunks are appended directly to the browser player.
+ * It has no full-sentence or full-clip wait. Browsers without MediaSource
+ * keep the existing streamed HTTP speaker.
+ */
+export function createRealtimeSpeaker({ apiBase, voice, lang, rate, onReady, beforeStart, onStart, onDone, onStop }) {
+  if (typeof MediaSource === "undefined") {
+    return createStreamingSpeaker({ apiBase, voice, lang, rate, onReady, beforeStart, onStart, onDone, onStop });
+  }
+
+  let ws = null;
+  let mediaSource = null;
+  let audio = null;
+  let url = null;
+  let sourceBuffer = null;
+  let queue = [];
+  let sent = "";
+  let stopped = false;
+  let done = false;
+  let hasAudio = false;
+  let finishing = false;
+  let paused = false;
+
+  const finish = (spoken = hasAudio) => {
+    if (done) return;
+    done = true;
+    try { ws?.close(); } catch { /* already closed */ }
+    if (spoken) {
+      try { if (sourceBuffer && !sourceBuffer.updating) mediaSource?.endOfStream(); } catch { /* already ended */ }
+    }
+    if (url) setTimeout(() => URL.revokeObjectURL(url), 1000);
+    onDone?.({ spoken });
+  };
+  const stop = () => {
+    if (stopped) return;
+    stopped = true;
+    try { ws?.close(); } catch { /* already closed */ }
+    try { audio?.pause(); } catch { /* already stopped */ }
+    if (url) URL.revokeObjectURL(url);
+    onStop?.();
+  };
+  const appendQueue = () => {
+    if (!sourceBuffer || sourceBuffer.updating || !queue.length) return;
+    try {
+      sourceBuffer.appendBuffer(queue.shift());
+    } catch {
+      queue = [];
+      stop();
+    }
+  };
+
+  const endpoint = `${String(apiBase).replace(/^http/, "ws").replace(/\/+$/, "")}/realtime-tts`;
+  ws = new WebSocket(endpoint);
+  ws.addEventListener("open", () => {
+    ws.send(JSON.stringify({ type: "config", languageCode: lang || "en", text: "", pace: rate ? 1.06 : 1 }));
+  });
+  ws.addEventListener("message", async (event) => {
+    if (stopped) return;
+    let message;
+    try { message = JSON.parse(String(event.data)); } catch { return; }
+    if (message.type === "ready") return;
+    if (message.type === "error") {
+      stop();
+      return;
+    }
+    if (message.type === "audio") {
+      const encoded = String(message.data?.audio || "");
+      if (!encoded) return;
+      const binary = atob(encoded);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+      if (!hasAudio) {
+        hasAudio = true;
+        try { await beforeStart?.(); } catch { /* start anyway */ }
+        mediaSource = new MediaSource();
+        url = URL.createObjectURL(mediaSource);
+        audio = new Audio(url);
+        audio.preload = "auto";
+        audio.volume = 1;
+        window.currentAudio = audio;
+        onReady?.();
+        mediaSource.addEventListener("sourceopen", () => {
+          try {
+            sourceBuffer = mediaSource.addSourceBuffer("audio/mpeg");
+            sourceBuffer.addEventListener("updateend", appendQueue);
+            appendQueue();
+          } catch {
+            stop();
+          }
+        }, { once: true });
+        onStart?.();
+        audio.play().catch(() => {});
+      }
+      queue.push(bytes);
+      appendQueue();
+      return;
+    }
+    if (message.type === "final") finish(true);
+  });
+  ws.addEventListener("error", stop);
+  ws.addEventListener("close", () => {
+    if (!done && !stopped) finish(hasAudio);
+  });
+
+  const sendDelta = (raw) => {
+    if (stopped || done || !ws || ws.readyState !== WebSocket.OPEN) return;
+    const text = String(raw || "");
+    const delta = text.startsWith(sent) ? text.slice(sent.length) : text;
+    sent = text;
+    if (delta) ws.send(JSON.stringify({ type: "text", text: delta }));
+  };
+
+  const speaker = {
+    push(raw) { sendDelta(raw); },
+    say(line) { if (!sent) sendDelta(String(line || "")); },
+    finish(raw) {
+      if (stopped || finishing) return;
+      finishing = true;
+      sendDelta(raw);
+      if (ws?.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ type: "flush" }));
+      }
+    },
+    pause() {
+      paused = true;
+      audio?.pause();
+    },
+    resume() {
+      paused = false;
+      audio?.play().catch(() => {});
+    },
+    stop,
+    restart() {},
+    skip() {},
+    duck(down) { if (audio) audio.volume = down ? 0.35 : 1; },
+    get paused() { return paused; },
+  };
+  return speaker;
+}
+
 // ── Read-aloud controls ─────────────────────────────────────────────────────
 // Read aloud can be paused, moved a sentence back or forward, and sped up or
 // slowed down. The speed is asked of the voice itself (its own speed setting), so a

@@ -35,7 +35,7 @@ async function bootstrap() {
   const schedules = require("./services/scheduleService");
   setInterval(() => schedules.runDue().catch((err) => logger.warn("schedule.tickFailed", { message: err.message })), 5 * 60 * 1000).unref();
 
-  app.listen(config.port, "0.0.0.0", () => {
+  const server = app.listen(config.port, "0.0.0.0", () => {
     logger.info("server.started", {
       port: config.port,
       env: config.nodeEnv,
@@ -44,6 +44,7 @@ async function bootstrap() {
       mongodb: dbConnected ? "connected" : "offline mode",
     });
   });
+  require("./services/sarvamRealtimeTtsService").attachRealtimeTts(server);
 }
 
 bootstrap().catch((err) => {

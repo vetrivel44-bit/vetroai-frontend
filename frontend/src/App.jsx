@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect, useCallback, useMemo, useId, useContext, Suspense } from "react";
-import { READ_ALOUD_CHUNK_CHARS, freeReadAloudVoice, READ_SPEEDS, createStreamingSpeaker, duckActiveSpeaker, fetchShortClip, playShortClip, speakableText, stopActiveSpeaker, unlockSpeechAudio } from "./lib/voiceStream.js";
+import { READ_ALOUD_CHUNK_CHARS, freeReadAloudVoice, READ_SPEEDS, createRealtimeSpeaker, createStreamingSpeaker, duckActiveSpeaker, fetchShortClip, playShortClip, speakableText, stopActiveSpeaker, unlockSpeechAudio } from "./lib/voiceStream.js";
 import { createReadHighlighter } from "./lib/readAloudHighlight.js";
 import ReadAloudBar from "./components/ReadAloudBar.jsx";
 import ResponseProcess from "./components/ResponseProcess.jsx";
@@ -6624,7 +6624,7 @@ export default function App() {
     // Always Google's free voice here: a long reply read in a Premium
     // (Sarvam) voice is paid per character and soon adds up.
     const replyLang = detectSpeechLanguage(content) || undefined;
-    speaker = createStreamingSpeaker({
+    speaker = createRealtimeSpeaker({
       apiBase: API, voice: freeReadAloudVoice(replyLang), maxChars: 20000, chunkChars: READ_ALOUD_CHUNK_CHARS,
       lang: replyLang, speed: readSpeed,
       onSentence: (index, sentence) => highlighter.show(index, sentence),
@@ -8637,7 +8637,7 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
       // Voice mode: speak the reply sentence by sentence while it streams,
       // instead of waiting for all of it.
       if (voiceRef.current || autoSpeakRef.current) {
-        replySpeaker = createStreamingSpeaker({
+        replySpeaker = createRealtimeSpeaker({
           apiBase: API,
           voice: ttsVoiceRef.current,
           rate: voiceTurn ? VOICE_MODE_RATE : undefined,
