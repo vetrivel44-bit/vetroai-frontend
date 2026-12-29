@@ -2787,6 +2787,14 @@ const SMOOTH_SCROLLBAR_CSS = `
   *::-webkit-scrollbar-thumb:hover { background: rgba(0,0,0,0.38); }
 </style>`;
 
+function sealDesignHtml(html) {
+  let out = String(html || "").trim();
+  if (!out) return out;
+  if (!/<\/body>/i.test(out)) out += "\n</body>";
+  if (!/<\/html>/i.test(out)) out += "\n</html>";
+  return out;
+}
+
 function injectSmoothScrollbar(html) {
   if (!html) return html;
   if (/<\/head>/i.test(html)) return html.replace(/<\/head>/i, `${SMOOTH_SCROLLBAR_CSS}</head>`);
@@ -2797,19 +2805,19 @@ function parseDesignResponse(text) {
   // Closed fence, with or without a language tag: ```html ... ``` or ``` ... ```
   let m = text.match(/```(?:html)?\s*\n?([\s\S]*?)```/i);
   if (m && /<(!doctype|html|head|body|div|style)\b/i.test(m[1])) {
-    return { caption: text.slice(0, m.index).trim(), html: injectSmoothScrollbar(m[1].trim()) };
+    return { caption: text.slice(0, m.index).trim(), html: injectSmoothScrollbar(sealDesignHtml(m[1].trim())) };
   }
 
   // Unclosed fence — streaming mid-response, or the model never emitted a closing ```
   m = text.match(/```(?:html)?\s*\n?([\s\S]*)/i);
   if (m && /<(!doctype|html|head|body)\b/i.test(m[1])) {
-    return { caption: text.slice(0, m.index).trim(), html: injectSmoothScrollbar(m[1].trim()) };
+    return { caption: text.slice(0, m.index).trim(), html: injectSmoothScrollbar(sealDesignHtml(m[1].trim())) };
   }
 
   // No fences at all — model returned raw HTML directly
   const rawStart = text.search(/<(!doctype html|html)\b/i);
   if (rawStart !== -1) {
-    return { caption: text.slice(0, rawStart).trim(), html: injectSmoothScrollbar(text.slice(rawStart).trim()) };
+    return { caption: text.slice(0, rawStart).trim(), html: injectSmoothScrollbar(sealDesignHtml(text.slice(rawStart).trim())) };
   }
 
   return { caption: text.trim(), html: "" };
@@ -2902,14 +2910,18 @@ function DesignCanvas({ onClose }) {
   const streamedChars = streaming ? (messages[messages.length - 1].content || "").length : 0;
 
   const shownDesign = useMemo(() => {
-    if (pinnedDesign) return pinnedDesign;
-    if (!streaming) return lastDesign;
-    const done = [...messages].slice(0, -1).reverse().find(m => m.role === "assistant" && m.content && !m.content.startsWith("⚠️"));
-    if (!done) return { caption: "", html: "" };
-    const parsed = parseDesignResponse(done.content);
-    return { ...parsed, html: resolveSiteImages(parsed.html, API) };
-  }, [streaming, lastDesign, messages, pinnedDesign]);
+    if (pinnedDesign && !streaming) return pinnedDesign;
+    return lastDesign;
+  }, [streaming, lastDesign, pinnedDesign]);
 
+  const [frameHtml, setFrameHtml] = useState("");
+  useEffect(() => {
+    const html = shownDesign.html || "";
+    if (!html) { setFrameHtml(""); return undefined; }
+    if (!streaming) { setFrameHtml(html); return undefined; }
+    const timer = setTimeout(() => setFrameHtml(html), 600);
+    return () => clearTimeout(timer);
+  }, [shownDesign.html, streaming]);
   const siteTitle = useMemo(() => {
     const t = (shownDesign.html.match(/<title[^>]*>([^<]*)<\/title>/i) || [])[1] || "";
     return t.trim() || "untitled-design";
@@ -2942,7 +2954,12 @@ function DesignCanvas({ onClose }) {
     try {
       const fd = new FormData();
       fd.append("input", text);
-      fd.append("messages", JSON.stringify(hist.slice(0, -1).slice(-10)));
+      const history = hist.slice(0, -1).slice(-10);
+      const last = history.length - 1;
+      if (last >= 0 && history[last].role === "user") {
+        history[last] = { ...history[last], content: `${history[last].content}\n\nReply with one short sentence, then one complete \`\`\`html document that ends with </html>. Nothing else.` };
+      }
+      fd.append("messages", JSON.stringify(history));
       fd.append("mode", "design");
       fd.append("temperature", "0.7");
       fd.append("maxTokens", "16000");
@@ -3065,8 +3082,7 @@ function DesignCanvas({ onClose }) {
         <header className="ds-top">
           <div className="ds-brand">
             <span className="ds-brand-mark"><Palette size={16} /></span>
-            <span className="ds-brand-name">Design Studio</span>
-            <span className="ds-beta">Beta</span>
+            <span className="ds-brand-name">Design</span>
             {allVersions.length > 1 && (
               <button className="ds-version-badge" onClick={() => setShowHistory(h => !h)} title="Version history">
                 v{allVersions.length}
@@ -3165,18 +3181,26 @@ function DesignCanvas({ onClose }) {
               </div>
             )}
 
-            {!hasDesign && !streaming ? (
-              /* ── Empty state ── */
+            {!hasDesign && !streaming && messages.length > 0 ? (
               <div className="ds-empty">
                 <div className="ds-empty-orb" aria-hidden="true"><Sparkles size={28} /></div>
-                <h2>What should we design?</h2>
-                <p>Describe a website, app, or screen. You'll get a complete, polished, production-ready design — exported as self-contained HTML.</p>
+                <h2>That didn’t come back as a page</h2>
+                <p>Ask again with what the page is for, who it’s for, and the sections you want. You’ll get one finished page you can preview, edit, and export.</p>
+                <button type="button" className="ds-export" onClick={() => send([...messages].reverse().find((m) => m.role === "user")?.content || "")}>Try again</button>
+              </div>
+            ) : !hasDesign && !streaming ? (
+              <div className="ds-empty">
+                <div className="ds-empty-orb" aria-hidden="true"><Sparkles size={28} /></div>
+                <h2>Design a real page</h2>
+                <p>A website, app screen, or dashboard. You get a finished page — preview it, change one part, then export the HTML.</p>
                 <div className="ds-starters">
-                  {STARTERS.map(({ icon: Icon, title, prompt }) => (
+                  {STARTERS.slice(0, 6).map(({ icon: Icon, title, prompt }) => (
                     <button key={title} className="ds-starter" onClick={() => send(prompt)}>
-                      <span className="ds-starter-icon"><Icon size={17} /></span>
-                      <span className="ds-starter-title">{title}</span>
-                      <span className="ds-starter-sub">{prompt.slice(0, 70)}…</span>
+                      <span className="ds-starter-icon"><Icon size={18} /></span>
+                      <span className="ds-starter-copy">
+                        <span className="ds-starter-title">{title}</span>
+                        <span className="ds-starter-sub">{prompt.split(":")[0]}</span>
+                      </span>
                     </button>
                   ))}
                 </div>
@@ -3202,18 +3226,25 @@ function DesignCanvas({ onClose }) {
                     </div>
                   )}
                   <div className="ds-screen">
-                    {hasDesign && <iframe key={shownDesign.html.slice(0, 80)} title="design-preview" srcDoc={shownDesign.html} sandbox="allow-scripts allow-same-origin allow-popups" className="design-frame" />}
-                    {streaming && (
-                      <div className={`ds-building${hasDesign ? " over" : ""}`}>
+                    {frameHtml && <iframe key={frameHtml.length} title="design-preview" srcDoc={frameHtml} sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox" className="design-frame" />}
+                    {streaming && !frameHtml && (
+                      <div className="ds-building">
                         <div className="ds-skeleton" aria-hidden="true">
                           <div className="sk-nav" /><div className="sk-hero" /><div className="sk-row"><div /><div /><div /></div>
                         </div>
                         <div className="ds-build-card">
                           <div className="ds-build-spark"><Sparkles size={18} /></div>
-                          <strong>{hasDesign ? "Updating your design…" : "Crafting your design…"}</strong>
-                          <span className="ds-build-step" key={buildStep}>{BUILD_STEPS[buildStep]}…</span>
+                          <strong>Designing the page</strong>
+                          <span className="ds-build-step" key={buildStep}>{BUILD_STEPS[buildStep]}</span>
                           <div className="ds-progress"><i style={{ width: `${buildPct}%` }} /></div>
                         </div>
+                      </div>
+                    )}
+                    {streaming && frameHtml && (
+                      <div className="ds-build-bar" role="status">
+                        <Sparkles size={14} />
+                        <span>{BUILD_STEPS[buildStep]}</span>
+                        <span className="ds-progress"><i style={{ width: `${buildPct}%` }} /></span>
                       </div>
                     )}
                   </div>
@@ -10564,9 +10595,8 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
           <button onClick={() => { setSidebarMobileOpen(false); setShowDoodle(true); }} className="claude-sb-item flex items-center gap-3 w-full px-3 py-2 text-[13.5px] rounded-lg transition-colors">
             <Paintbrush size={17} /> Doodle to picture
           </button>
-          <button onClick={() => { setActiveNav('design'); setShowDesign(true); }} className={`claude-sb-item sb-product-desktop flex items-center justify-between gap-3 w-full px-3 py-2 text-[13.5px] rounded-lg transition-colors ${activeNav === 'design' ? 'active' : ''}`}>
-            <span className="flex items-center gap-3"><Palette size={17} /> Design</span>
-            <FlaskConical size={13} style={{ color: "var(--ink-4)" }} />
+          <button onClick={() => { setActiveNav('design'); setShowDesign(true); }} className={`claude-sb-item sb-product-desktop flex items-center gap-3 w-full px-3 py-2 text-[13.5px] rounded-lg transition-colors ${activeNav === 'design' ? 'active' : ''}`}>
+            <Palette size={17} /> Design
           </button>
           {/* Chess Arena is its own page (chess.html): it is served cross-origin
               isolated so Stockfish can use several threads, and that isolation

@@ -197,9 +197,21 @@
   background: linear-gradient(180deg, #fff 20%, #b9b4ff 80%); -webkit-background-clip: text; background-clip: text; color: transparent;
 }
 .ds-empty > p { color: var(--ds-mute); font-size: 0.95rem; line-height: 1.65; margin: 0 auto 32px; max-width: 500px; }
-.ds-starters { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+.ds-build-bar {
+  position: absolute; left: 12px; right: 12px; bottom: 12px; z-index: 3;
+  display: flex; align-items: center; gap: 8px;
+  height: 36px; padding: 0 12px; border-radius: 10px;
+  background: rgba(16, 19, 28, 0.88); color: #eef0f6;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  font-size: 0.78rem; font-weight: 600;
+  backdrop-filter: blur(10px);
+}
+.ds-build-bar .ds-progress { width: 84px; height: 3px; margin: 0 0 0 auto; }
+.ds-empty .ds-export { margin-top: 8px; }
+.ds-starters { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; text-align: left; }
+.ds-starter-copy { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .ds-starter {
-  display: flex; flex-direction: column; align-items: flex-start; gap: 4px; text-align: left; padding: 15px;
+  display: flex; flex-direction: row; align-items: center; gap: 12px; text-align: left; padding: 14px;
   border-radius: 14px; border: 1px solid var(--ds-line); background: rgba(255, 255, 255, 0.025); color: var(--ds-text); cursor: pointer;
   transition: transform .2s cubic-bezier(.2,.8,.2,1), border-color .2s, background .2s, box-shadow .2s;
 }
