@@ -1,7 +1,18 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { GRID, THUMB, gridToPixels, changedPixels, UNCHANGED_AT_MOST, grayscale, isStuck, doneVerdict, finalMessage, directBrowseUrl, parseAgentAction } from "../src/lib/screenAgent.js";
+import { GRID, THUMB, gridToPixels, changedPixels, UNCHANGED_AT_MOST, grayscale, isStuck, doneVerdict, finalMessage, directBrowseUrl, parseAgentAction, scriptedDesktopPlan } from "../src/lib/screenAgent.js";
+
+test("opening an app and writing text does not need a vision model", () => {
+  const plan = scriptedDesktopPlan("Open Notepad and write my shopping list: milk, eggs, bread");
+  assert.deepEqual(plan, [
+    { action: "open", app: "Notepad" },
+    { action: "type", text: "milk\neggs\nbread", clear: true },
+    { action: "done", success: true, summary: "Opened Notepad and wrote it." },
+  ]);
+  assert.equal(scriptedDesktopPlan("Open Chrome and search for cats"), null);
+  assert.deepEqual(scriptedDesktopPlan("Open Calculator").map(s => s.action), ["open", "done"]);
+});
 
 test("a click is read when the model wraps it or quotes the coordinates", () => {
   const wrapped = parseAgentAction('Sure.\n```json\n{"action":"click","x":"412","y":"87","reasoning":"the button"}\n```');

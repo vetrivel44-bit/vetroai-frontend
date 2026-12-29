@@ -2180,18 +2180,18 @@ How to use them:
         userMessage: (p) => `${p} rejected the backend's API key. The key is missing, expired, or not valid for this model.`,
       };
     }
-    if (/\b(402)\b|quota|insufficient[ _-]?(funds|balance|credit|quota)|billing|payment required|exceeded your current/i.test(text)) {
-      return {
-        kind: "quota",
-        retryable: false,
-        userMessage: (p) => `${p} has no quota left on the backend account. Top up the plan or switch to another model.`,
-      };
-    }
-    if (/rate limit|\b429\b|too many requests/i.test(text)) {
+    if (/rate limit|\b429\b|too many requests|requests per day|\btokens per day|\bRPD\b|\bTPD\b/i.test(text)) {
       return {
         kind: "rate_limit",
         retryable: true,
         userMessage: (p) => `${p} is rate limited right now. Try again in about 30 seconds, or pick another model.`,
+      };
+    }
+    if (/\b(402)\b|insufficient[ _-]?(funds|balance|credit|quota)|billing|payment required|exceeded your current/i.test(text)) {
+      return {
+        kind: "quota",
+        retryable: false,
+        userMessage: (p) => `${p} has no quota left on the backend account. Top up the plan or switch to another model.`,
       };
     }
     if (/\b(400|404)\b|model[ _-]?not[ _-]?found|unknown model|does not exist|decommissioned|deprecated/i.test(text)) {

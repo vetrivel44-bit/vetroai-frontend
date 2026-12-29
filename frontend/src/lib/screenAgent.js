@@ -108,6 +108,43 @@ export function directBrowseUrl(goal) {
   return `https://www.google.com/search?q=${query}`;
 }
 
+/**
+ * A job the desktop can finish without a vision model: open an app, or open
+ * an app and type what was asked. A screen step costs a model call, and the
+ * vision model's daily cap is what stopped "open Notepad and write …".
+ * Null when the job needs looking at the screen (search, click, a website).
+ */
+export function scriptedDesktopPlan(goal) {
+  const text = String(goal || "").replace(/\s+/g, " ").trim();
+  if (!text || text.length > 600) return null;
+  if (/\b(search|google|click|scroll|website|https?:|youtube|amazon)\b/i.test(text)) return null;
+
+  const write = text.match(/^(?:please\s+)?(?:open|launch|start)\s+(?:the\s+|my\s+)?(.+?)\s+and\s+(?:write|type|put|enter|add)\s+(.+)$/i);
+  if (write) {
+    const app = write[1].replace(/\s+(?:app|application)$/i, "").trim();
+    let body = write[2].replace(/[?.!]+$/, "").trim()
+      .replace(/^(?:in\s+)?(?:my\s+|a\s+|the\s+)?(?:shopping\s+list|list|note|message|text)\s*:\s*/i, "");
+    if (!app || app.length > 40 || body.length < 1 || body.length > 2000) return null;
+    if (body.includes(",") && !body.includes("\n") && body.length < 500) {
+      body = body.split(/\s*,\s*/).filter(Boolean).join("\n");
+    }
+    return [
+      { action: "open", app },
+      { action: "type", text: body, clear: true },
+      { action: "done", success: true, summary: `Opened ${app} and wrote it.` },
+    ];
+  }
+
+  const onlyOpen = text.match(/^(?:please\s+)?(?:open|launch|start)\s+(?:the\s+|my\s+)?([a-z0-9][\w .+-]{1,40})$/i);
+  if (!onlyOpen) return null;
+  const app = onlyOpen[1].replace(/\s+(?:app|application)$/i, "").trim();
+  if (!app) return null;
+  return [
+    { action: "open", app },
+    { action: "done", success: true, summary: `Opened ${app}.` },
+  ];
+}
+
 // A sum to work out, like "245 × 18 =" or "12.5 x 4": digits and operators only.
 const SUM = /^[\d\s.,()+\-*/×÷xX=%^]+$/;
 

@@ -34,7 +34,7 @@ import { settleResearch } from "../../lib/research";
 import { mergeBrowseEvent } from "../../lib/browseLog";
 import {
   CONFIRM_PROMPT, FINISH_INSTRUCTIONS, GRID_INSTRUCTIONS, OPEN_INSTRUCTIONS, EXPECT_INSTRUCTIONS, USER_MOVED_NOTE, checkLastAction, MAX_ACTION_ERRORS, STEP_RETRY_DELAYS_MS, THUMB, UNCHANGED_AT_MOST, actionErrorText, changedPixels, describeAgentAction,
-  directBrowseUrl, doneVerdict, finalMessage, grayscale, screenMovedOn, waitForHandsOff, gridToPixels, isControlStopped, isStuck, normalizeKeyAction, parseAgentAction, performDesktopAction, prepareTypeAction, TYPE_INSTRUCTIONS, retryableStatus, stepLabel,
+  directBrowseUrl, scriptedDesktopPlan, doneVerdict, finalMessage, grayscale, screenMovedOn, waitForHandsOff, gridToPixels, isControlStopped, isStuck, normalizeKeyAction, parseAgentAction, performDesktopAction, prepareTypeAction, TYPE_INSTRUCTIONS, retryableStatus, stepLabel,
 } from "../../lib/screenAgent";
 import { DESKTOP_CONTROL_REQUEST, LIVE_BROWSE_REQUEST, decideScreenTask, wantsScreenControl } from "../../lib/screenIntent";
 import { humanStep, isFollowUp, lastGoal, threadFor, youTubeShortcut } from "../../lib/computerRouting";
@@ -958,6 +958,32 @@ export default function ComputerUI({ onClose, onUpgrade }) {
     let replans = 0;
 
     try {
+      // "Open Notepad and write …" is open, then type. No screenshot, no model
+      // call — that call is what died once the vision model used its daily cap.
+      const script = !searchUrl && desktop.openApp ? scriptedDesktopPlan(goal) : null;
+      if (script) {
+        try {
+          for (const action of script) {
+            if (controller.signal.aborted) throw new DOMException("Stopped", "AbortError");
+            if (action.action === "done") {
+              outcome = { kind: "done", summary: action.summary || "" };
+              said.push("Done");
+              break;
+            }
+            setWorking(action.action === "open" ? `Opening ${action.app}` : "Typing");
+            await performDesktopAction(desktop, action);
+            said.push(action.action === "open" ? `Opened ${action.app}` : "Wrote the text");
+            patchTask(taskId, t => ({
+              ...t,
+              messages: t.messages.map(m => m.id === assistantId ? { ...m, content: renderLog(), screenRun: live() } : m),
+            }));
+            await new Promise(resolve => setTimeout(resolve, action.action === "open" ? 900 : 200));
+          }
+        } catch (error) {
+          if (error?.name === "AbortError" || isControlStopped(error)) throw error;
+          said.push("The direct steps didn't finish, so it looked at the screen");
+        }
+      }
       // One step past the limit only to check a "done" given on the last step.
       for (let step = 0; (step < MAX_AGENT_STEPS || confirming) && !outcome; step++) {
         if (controller.signal.aborted) throw new DOMException("Stopped", "AbortError");
