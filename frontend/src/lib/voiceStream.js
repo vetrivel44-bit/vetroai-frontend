@@ -289,15 +289,14 @@ export function duckActiveSpeaker(down) {
 
 // ── Read-aloud controls ─────────────────────────────────────────────────────
 // Read aloud can be paused, moved a sentence back or forward, and sped up or
-// slowed down. The speed is asked of the voice itself (tts-1's speed), so a
+// slowed down. The speed is asked of the voice itself, so a
 // faster voice keeps its pitch; only the clip already playing when the speed
 // changes is sped up in the browser.
 
 /**
- * The voice Read aloud uses: nova, OpenAI's tts-1 voice through AI Router. It
- * reads English and the Indian languages in their own script, at one price,
- * so a long reply and a Tamil one sound equally natural. The reply's language
- * is no longer needed: tts-1 works it out from the text itself.
+ * The voice Read aloud uses: Sarvam Bulbul v4-flash streaming when configured,
+ * with AI Router as fallback. It reads English and supported Indian languages
+ * in their own script and uses language-specific expressive personas.
  */
 export function freeReadAloudVoice() {
   return "nova";

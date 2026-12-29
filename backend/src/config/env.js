@@ -51,6 +51,13 @@ module.exports = {
     // The same key reads aloud (Bulbul, the Premium voices) and types out
     // Indian-language dictation (Saaras).
     sarvamSttModel:      getEnv("SARVAM_STT_MODEL",      "saaras:v3"),
+    // Voice Mode and Read aloud use Sarvam's HTTP-streaming Bulbul endpoint.
+    // v4-flash is the expressive, low-latency model; the persona is selected
+    // per language unless SARVAM_TTS_VOICE overrides it.
+    sarvamTtsModel:      getEnv("SARVAM_TTS_MODEL",      "bulbul:v4-flash"),
+    sarvamTtsVoice:      getEnv("SARVAM_TTS_VOICE",      ""),
+    sarvamTtsFormat:     getEnv("SARVAM_TTS_FORMAT",     "mp3"),
+    sarvamTtsStartTimeoutMs: Number(getEnv("SARVAM_TTS_START_TIMEOUT_MS", "15000")),
     // Mistral — universal last-resort fallback (see ProviderManager fallbacks),
     // on its own servers. Mistral Small reads text and images, so one model
     // covers both; about $0.10–0.15 in / $0.30–0.60 out per million tokens.

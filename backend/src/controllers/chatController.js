@@ -34,6 +34,7 @@ const { decideSearch } = require("../services/searchIntentService");
 const { decideMode } = require("../services/deciderService");
 const { decideScreen } = require("../services/screenIntentService");
 const airouterTts = require("../services/airouterTtsService");
+const sarvamTts = require("../services/sarvamTtsService");
 const medicalService = require("../services/medicalService");
 const followUpService = require("../services/followUpService");
 const flashcardService = require("../services/flashcardService");
@@ -636,8 +637,9 @@ async function medicalAnswer(req, res) {
   return successResponse(res, "Medical answer generated", result);
 }
 
-// Voice Mode's speech: openai/tts-1 through AI Router (airouterTtsService.js).
-// The MP3 is streamed straight back as it arrives, so the first words play
+// Voice Mode's speech: Sarvam Bulbul v4-flash when its key is configured,
+// otherwise AI Router's streamed TTS. The audio is forwarded as it arrives,
+// so the first words play
 // without waiting for the whole clip. The text is sent exactly as written -
 // full UTF-8, no stripping or transliterating - so Indian languages are read
 // in their own script.
@@ -647,9 +649,14 @@ async function textToSpeech(req, res) {
   const voice = String(req.body?.voice || config.airouterTtsVoice || "nova").slice(0, 48);
   // Speaking speed relative to the voice's own ("+6%"); anything else is ignored.
   const rate = /^[+-]\d{1,2}%$/.test(String(req.body?.rate || "")) ? String(req.body.rate) : undefined;
+  const languageCode = String(req.body?.lang || "").toLowerCase();
 
   try {
-    await airouterTts.streamSpeech({ text, voice, rate }, res);
+    if (sarvamTts.available() && sarvamTts.supportsLanguage(languageCode)) {
+      await sarvamTts.streamSpeech({ text, voice, rate, languageCode }, res);
+    } else {
+      await airouterTts.streamSpeech({ text, voice, rate }, res);
+    }
   } catch (err) {
     // Failure after the audio started can only end the reply, not change it.
     if (res.headersSent) { try { res.end(); } catch { /* the client went away */ } return; }

@@ -933,10 +933,9 @@ const BEDROCK_PROVIDER = "AWS Bedrock";
 const PROVIDERS = ["Auto", "GPT-5.6 Sol", "GPT-5.6 Terra", "GPT-5.6 Luna", "GPT-5.3 Codex", CLAUDE_FABLE_PROVIDER, VETROAI_PROVIDER, AIROUTER_PROVIDER, LING_PROVIDER, GROK_420_PROVIDER, HAIKU_55_PROVIDER, "VetroAI Fast", "Gemini", SARVAM_105B_PROVIDER, SARVAM_105B_CHAT_PROVIDER, BEDROCK_PROVIDER];
 const CODE_GENERATION_RE = /\b(write|create|generate|build|implement|develop|debug|fix|refactor|optimi[sz]e|explain)\b[\s\S]{0,100}\b(code|function|class|method|script|program|algorithm|api|component|website|app|sql|query|regex|python|javascript|typescript|java|c\+\+|react|node|html|css)\b|\b(code|function|class|script|program|algorithm)\b[\s\S]{0,80}\b(in|using|for)\b/i;
 const shouldUseCodex = (query, mode) => mode === "debugger" || CODE_GENERATION_RE.test(query || "");
-// The voice for voice mode and Read aloud: OpenAI's tts-1 voices, spoken by AI
-// Router (backend airouterTtsService.js). nova is the default. An id saved by
-// an older build (Edge, Google's free voice, a Sarvam Premium voice) maps to
-// the closest tts-1 voice — on the server too — so an old pick keeps speaking.
+// The voice for voice mode and Read aloud is selected by the backend. Sarvam
+// Bulbul v4-flash uses expressive language personas; AI Router remains the
+// fallback. Legacy saved ids continue to work.
 const TTS_VOICES = ["nova", "shimmer", "alloy", "echo", "fable", "onyx"];
 const VOICE_DEFAULT = "nova";
 function initialVoice() {

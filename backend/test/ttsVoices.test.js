@@ -4,6 +4,7 @@ const { Readable } = require("stream");
 
 const { config } = require("../src/config/env");
 const tts = require("../src/services/airouterTtsService");
+const sarvamTts = require("../src/services/sarvamTtsService");
 
 // The real fetch, kept before any test replaces global.fetch: the route tests
 // still need it to talk to their own local server.
@@ -35,9 +36,63 @@ function fakeRouter(t, { body = Buffer.from("ID3audio"), status = 200, headers =
 
 function withKey(t, key = "test-key") {
   const saved = config.airouterApiKey;
+  const savedSarvam = config.sarvamApiKey;
   config.airouterApiKey = key;
-  t.after(() => { config.airouterApiKey = saved; });
+  config.sarvamApiKey = "";
+  t.after(() => { config.airouterApiKey = saved; config.sarvamApiKey = savedSarvam; });
 }
+
+function withSarvamKey(t, key = "test-sarvam-key") {
+  const saved = config.sarvamApiKey;
+  config.sarvamApiKey = key;
+  t.after(() => { config.sarvamApiKey = saved; });
+}
+
+test("Sarvam TTS uses its fast streaming model and an expressive language persona", () => {
+  assert.equal(sarvamTts.supportsLanguage("ta"), true);
+  assert.equal(sarvamTts.supportsLanguage("ar"), false);
+  assert.equal(sarvamTts.languageFor("ta"), "ta-IN");
+  assert.equal(sarvamTts.expressiveSettings("Great! This is amazing.", "en").speaker, "simran_en_conversation");
+  assert.ok(sarvamTts.expressiveSettings("Great! This is amazing.", "en").temperature > 0.7);
+  assert.equal(sarvamTts.paceFor("+6%"), 1.06);
+});
+
+test("/api/tts prefers Sarvam HTTP streaming for supported languages", async (t) => {
+  withSarvamKey(t);
+  const audio = Buffer.concat([Buffer.from("ID3"), Buffer.alloc(900, 7)]);
+  const sent = [];
+  const real = global.fetch;
+  global.fetch = async (url, init = {}) => {
+    sent.push({ url, headers: init.headers, body: JSON.parse(init.body || "{}") });
+    return {
+      ok: true,
+      status: 200,
+      headers: { get: (name) => name.toLowerCase() === "content-type" ? "audio/mpeg" : null },
+      body: Readable.toWeb(Readable.from([audio.subarray(0, 4), audio.subarray(4)])),
+    };
+  };
+  t.after(() => { global.fetch = real; });
+  const app = require("../src/app");
+  const server = app.listen(0, "127.0.0.1");
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  await new Promise((resolve) => server.once("listening", resolve));
+  const res = await clientFetch(`http://127.0.0.1:${server.address().port}/api/tts`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ text: "That is wonderful news!", lang: "en" }),
+  });
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get("x-tts-provider"), "sarvam");
+  assert.equal(res.headers.get("x-tts-model"), "bulbul:v4-flash");
+  assert.equal(res.headers.get("x-tts-honors-rate"), "true");
+  assert.deepEqual(Buffer.from(await res.arrayBuffer()), audio);
+  assert.equal(sent[0].url, "https://api.sarvam.ai/text-to-speech/stream");
+  assert.equal(sent[0].headers["api-subscription-key"], "test-sarvam-key");
+  assert.equal(sent[0].body.model, "bulbul:v4-flash");
+  assert.equal(sent[0].body.language_code, "en-IN");
+  assert.equal(sent[0].body.enable_preprocessing, true);
+  assert.ok(sent[0].body.pace > 1);
+});
 
 const apiBase = () => String(config.airouterBaseUrl || "https://api.airouter.in/v1").replace(/\/+$/, "");
 
