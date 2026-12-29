@@ -122,6 +122,15 @@ function attachRealtimeTts(server) {
     let closed = false;
     let configured = false;
     let sentText = "";
+    let upstreamReady = false;
+    const pending = [];
+    const upstreamSend = (payload) => {
+      if (upstreamReady && upstream?.readyState === WebSocket.OPEN) {
+        upstream.send(JSON.stringify(payload));
+      } else {
+        pending.push(payload);
+      }
+    };
 
     const send = (payload) => {
       if (client.readyState === WebSocket.OPEN) client.send(JSON.stringify(payload));
@@ -143,7 +152,11 @@ function attachRealtimeTts(server) {
     upstream = new WebSocket(`${SARVAM_WS}?model=${model}&send_completion_event=true`, {
       headers: { "Api-Subscription-Key": String(config.sarvamApiKey).trim() },
     });
-    upstream.on("open", () => send({ type: "ready" }));
+    upstream.on("open", () => {
+      upstreamReady = true;
+      while (pending.length) upstream.send(JSON.stringify(pending.shift()));
+      send({ type: "ready" });
+    });
     upstream.on("message", (raw) => {
       if (closed) return;
       let message;
@@ -168,7 +181,7 @@ function attachRealtimeTts(server) {
         const speaker = config.sarvamTtsVoice || PERSONAS[String(lang).split(/[-_]/)[0]] || PERSONAS.en;
         const settings = conversationalSettings(message.text || "");
         configured = true;
-        upstream.send(JSON.stringify({
+        upstreamSend({
           type: "config",
           data: {
             language_code: languageFor(lang),
@@ -184,7 +197,7 @@ function attachRealtimeTts(server) {
             max_chunk_length: 150,
             enable_preprocessing: true,
           },
-        }));
+        });
         return;
       }
 
@@ -197,11 +210,11 @@ function attachRealtimeTts(server) {
           send({ type: "error", data: { message: "Realtime voice config is missing.", code: 400 } });
           return;
         }
-        upstream.send(JSON.stringify({ type: "text", data: { text: delta } }));
+        upstreamSend({ type: "text", data: { text: delta } });
         return;
       }
 
-      if (message.type === "flush") upstream?.send(JSON.stringify({ type: "flush" }));
+      if (message.type === "flush") upstreamSend({ type: "flush" });
       if (message.type === "end") close();
     });
 

@@ -12,6 +12,15 @@ function attachRealtimeStt(server) {
   wss.on("connection", (client) => {
     let upstream = null;
     let closed = false;
+    let upstreamReady = false;
+    const pending = [];
+    const upstreamSend = (payload) => {
+      if (upstreamReady && upstream?.readyState === WebSocket.OPEN) {
+        upstream.send(JSON.stringify(payload));
+      } else {
+        pending.push(payload);
+      }
+    };
     const send = (payload) => {
       if (client.readyState === WebSocket.OPEN) client.send(JSON.stringify(payload));
     };
@@ -42,7 +51,11 @@ function attachRealtimeStt(server) {
     upstream = new WebSocket(`${SARVAM_WS}?${params}`, {
       headers: { "Api-Subscription-Key": String(config.sarvamApiKey).trim() },
     });
-    upstream.on("open", () => send({ type: "ready" }));
+    upstream.on("open", () => {
+      upstreamReady = true;
+      while (pending.length) upstream.send(JSON.stringify(pending.shift()));
+      send({ type: "ready" });
+    });
     upstream.on("message", (raw) => {
       if (closed) return;
       let message;
@@ -64,13 +77,13 @@ function attachRealtimeStt(server) {
     client.on("message", (raw) => {
       if (closed) return;
       if (Buffer.isBuffer(raw)) {
-        if (upstream.readyState === WebSocket.OPEN) upstream.send(JSON.stringify({ event: "audio_input", audio: raw.toString("base64") }));
+        upstreamSend({ event: "audio_input", audio: raw.toString("base64") });
         return;
       }
       let message;
       try { message = JSON.parse(String(raw)); } catch { return; }
-      if (message.type === "end" && upstream.readyState === WebSocket.OPEN) upstream.send(JSON.stringify({ event: "end" }));
-      if (message.type === "flush" && upstream.readyState === WebSocket.OPEN) upstream.send(JSON.stringify({ event: "flush" }));
+      if (message.type === "end") upstreamSend({ event: "end" });
+      if (message.type === "flush") upstreamSend({ event: "flush" });
     });
     client.on("close", () => close());
   });
