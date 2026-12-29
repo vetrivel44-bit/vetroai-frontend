@@ -6,6 +6,8 @@
 // "livertev"). The exact letters are worked out here and given to the model
 // as facts to use.
 
+const { isWritingRule } = require("./exactFacts");
+
 const LETTER_TASK = /\b(?:revers(?:e|ed|ing)|backwards?|back\s*-?\s*(?:front|to front)|ulta|spell(?:ed|s)?|(?:letters?|characters?|vowels?|consonants?)\s+(?:in|of|does|are|has)|how many (?:letters?|characters?|vowels?|consonants?)|anagrams?|palindromes?|how many\s+["“]?[a-z]["”]?(?:['’]?s)?\s+(?:are\s+)?(?:in|does)|count (?:the )?(?:letters?|characters?|[a-z]['’]?s)\b|first letter|last letter)\b/i;
 
 // Words that are the instruction, not the thing to work on.
@@ -41,7 +43,7 @@ function describe(word) {
  */
 function letterFacts(query, previous = "") {
   const q = String(query || "");
-  if (!LETTER_TASK.test(q)) return "";
+  if (!LETTER_TASK.test(q) || isWritingRule(q)) return "";
   let targets = quoted(q);
   if (!targets.length) targets = subjectWords(q);
   if (!targets.length) {
