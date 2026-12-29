@@ -161,12 +161,15 @@ export default function StudyPanel({ plans = [], results = [], cards = [], onSav
   return (
     <div className="fc-screen sp-screen" role="dialog" aria-label="Study" tabIndex={-1} ref={panelRef}>
       <header className="fc-bar">
-        <span className="sp-bar-spacer" />
-        <div className="fc-bar-title">Study</div>
+        <div className="sp-brand">
+          <strong>Study</strong>
+          <span>Desk</span>
+        </div>
         <button type="button" className="fc-icon-btn" onClick={onClose} aria-label="Close study"><X size={19} /></button>
       </header>
 
       <div className="fc-body sp-body">
+        <div className="sp-desk">
         <section className={`sp-hero${suggestion?.urgent ? " is-urgent" : ""}`}>
           <div className="sp-kicker">{suggestion?.urgent ? "Do this first" : suggestion ? "Next session" : "Study desk"}</div>
           <h2>{suggestion ? suggestion.title : "Nothing is queued"}</h2>
@@ -195,7 +198,7 @@ export default function StudyPanel({ plans = [], results = [], cards = [], onSav
             <Play size={15} /> {suggestion ? `Start ${chosen.label.toLowerCase()}` : "Add a plan below"}
           </button>
         </section>
-
+        <div className="sp-side">
         <section className="sp-card sp-focus">
           <div className="sp-ring" style={{ "--p": progress }} aria-hidden="true">
             <span>{clock(left)}</span>
@@ -246,6 +249,8 @@ export default function StudyPanel({ plans = [], results = [], cards = [], onSav
             </div>
           </div>
         </section>
+        </div>
+        </div>
 
         <section className="sp-section">
           <h2 className="sp-h">Today</h2>
@@ -259,17 +264,14 @@ export default function StudyPanel({ plans = [], results = [], cards = [], onSav
         {mastery.length > 0 && (
           <section className="sp-section">
             <h2 className="sp-h">Mastery</h2>
-            <ul className="sp-master">
+            <ul className="sp-rail">
               {mastery.map((topic) => (
-                <li key={topic.topic} className={`is-${topic.level}`}>
-                  <div className="sp-master-text">
-                    <span>{topic.topic}</span>
-                    <span className="sp-bar"><span style={{ width: `${topic.percent}%` }} /></span>
-                  </div>
-                  <span className="sp-level">{topic.label}</span>
-                  <span className="sp-weak-pct">{topic.percent}%</span>
-                  <button type="button" className="sp-start" onClick={() => begin(topic.topic, [topic.topic], topic.percent < 70 ? "traps" : chosen.id)}>
-                    {topic.percent < 70 ? "Traps" : chosen.label}
+                <li key={topic.topic} className={`sp-scorecard is-${topic.level}`}>
+                  <b>{topic.percent}<small>%</small></b>
+                  <span>{topic.topic}</span>
+                  <em>{topic.label}</em>
+                  <button type="button" onClick={() => begin(topic.topic, [topic.topic], topic.percent < 70 ? "traps" : chosen.id)}>
+                    {topic.percent < 70 ? "Drill traps" : chosen.label}
                   </button>
                 </li>
               ))}
