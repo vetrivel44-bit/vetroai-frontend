@@ -1,8 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  addDays, addQuizResult, buildPlan, dayKey, daysBetween, parseTopics, planProgress, quizResult,
-  recentDays, setTaskDone, streak, studyDays, taskPrompt, tasksForToday, topicOfQuiz, weakTopics,
+  addDays, addQuizResult, buildPlan, dayKey, daysBetween, masteryLevel, nextSession, parseTopics, planProgress, quizResult,
+  recentDays, sessionPrompt, setTaskDone, streak, studyDays, taskPrompt, tasksForToday, topicMastery, topicOfQuiz, weakTopics,
 } from "../src/lib/studyPlan.js";
 
 // Local noon, so the day doesn't depend on the test machine's time zone.
@@ -111,4 +111,41 @@ test("streak counts days in a row, and survives until today ends", () => {
   assert.equal(strip.length, 7);
   assert.equal(strip.at(-1).day, "2026-12-11");
   assert.equal(strip.filter((d) => d.studied).length, 4);
+});
+
+test("a session is recall, an exam answer, traps, a sheet or a mock — not one generic lesson", () => {
+  const recall = sessionPrompt({ subject: "Biology", topics: ["Cells"], mode: "recall" });
+  const exam = sessionPrompt({ subject: "Biology", topics: ["Cells"], mode: "exam" });
+  assert.match(recall, /from memory|Do not explain first/);
+  assert.match(exam, /mark scheme/);
+  assert.match(sessionPrompt({ subject: "Biology", topics: ["Cells"], mode: "traps" }), /lose marks/);
+  assert.match(sessionPrompt({ subject: "Biology", topics: ["Cells"], mode: "sheet" }), /One-page/);
+  assert.match(sessionPrompt({ subject: "Biology", topics: ["Cells"], mode: "mock" }), /score out of 8/);
+  assert.notEqual(recall, exam);
+});
+
+test("an exam within three days is a cram mock, otherwise the missed task comes first", () => {
+  const soon = buildPlan({ subject: "Biology", examDate: "2026-12-13", topics: "Cells\nGenetics" }, NOW);
+  const cram = nextSession({ plans: [soon], results: [], now: NOW });
+  assert.equal(cram.urgent, true);
+  assert.equal(cram.mode, "mock");
+  assert.match(cram.title, /cram/);
+
+  const later = buildPlan({ subject: "Biology", examDate: "2026-12-21", topics: "Cells\nGenetics\nEcology" }, NOW);
+  const missed = nextSession({ plans: [later], results: [], now: at(2026, 12, 13) });
+  assert.equal(missed.urgent, true);
+  assert.match(missed.reason, /Missed/);
+  assert.equal(missed.topics[0], "Cells");
+});
+
+test("mastery puts the weak topic first and names the level", () => {
+  let results = [];
+  const add = (title, score, total, t) => { results = addQuizResult(results, quizResult({ title, score, total }, t)); };
+  add("Cells quiz", 1, 5, at(2026, 12, 2));
+  add("Genetics quiz", 5, 5, at(2026, 12, 3));
+  const board = topicMastery(results);
+  assert.deepEqual(board.map((t) => t.topic), ["Cells", "Genetics"]);
+  assert.equal(board[0].level, "shaky");
+  assert.equal(masteryLevel(90).id, "solid");
+  assert.equal(board[1].label, "Solid");
 });

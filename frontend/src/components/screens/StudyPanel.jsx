@@ -1,14 +1,16 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { BookOpen, CalendarDays, Check, ChevronDown, Flame, Layers, Play, Plus, Target, Trash2, X } from "lucide-react";
+import { BookOpen, CalendarDays, Check, ChevronDown, Flame, Layers, Pause, Play, Plus, Target, Timer, Trash2, X } from "lucide-react";
 import { dueCards } from "../../lib/flashcards";
 import {
-  addDays, buildPlan, dayKey, daysBetween, parseTopics, planProgress, recentDays, setTaskDone, streak, studyDays,
-  taskPrompt, tasksForToday, weakTopics,
+  SESSION_MODES, addDays, buildPlan, dayKey, daysBetween, nextSession, parseTopics, planProgress,
+  recentDays, sessionPrompt, setTaskDone, streak, studyDays, tasksForToday, topicMastery,
 } from "../../lib/studyPlan";
 import "./Flashcards.css";
 import "./StudyPanel.css";
 
 const KIND_LABEL = { learn: "Learn", review: "Review", mock: "Mock test" };
+const WORK_S = 25 * 60;
+const BREAK_S = 5 * 60;
 
 const prettyDay = (key, today) => {
   const diff = daysBetween(today, key);
@@ -27,10 +29,16 @@ const untilExam = (examDate, today) => {
   return `${n} days to go`;
 };
 
+const clock = (seconds) => {
+  const s = Math.max(0, seconds);
+  return `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
+};
+
 /**
- * Study (lib/studyPlan.js): today's plan tasks, the streak, weak topics from
- * quiz scores, and exam plans. A task's "Start" opens the chat with a ready
- * prompt (onStart); its tick marks it done.
+ * Study desk. Today's plan, a streak and weak topics were already here; they
+ * only opened a generic "teach me" chat. The desk picks one session, runs it
+ * as recall, an exam answer, a trap drill, a sheet or a mock, and keeps a
+ * 25-minute focus clock on the same screen.
  */
 export default function StudyPanel({ plans = [], results = [], cards = [], onSavePlans, onStart, onOpenFlashcards, onClose }) {
   const [now, setNow] = useState(() => Date.now());
@@ -38,7 +46,13 @@ export default function StudyPanel({ plans = [], results = [], cards = [], onSav
   const [openPlan, setOpenPlan] = useState(null);
   const [form, setForm] = useState({ subject: "", examDate: "", topics: "" });
   const [error, setError] = useState("");
+  const [mode, setMode] = useState("recall");
+  const [phase, setPhase] = useState("work");
+  const [left, setLeft] = useState(WORK_S);
+  const [running, setRunning] = useState(false);
+  const [rounds, setRounds] = useState(0);
   const panelRef = useRef(null);
+  const modeLock = useRef(false);
 
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 60000);
@@ -50,17 +64,40 @@ export default function StudyPanel({ plans = [], results = [], cards = [], onSav
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
+  useEffect(() => {
+    if (!running) return undefined;
+    const timer = setInterval(() => setLeft((s) => (s <= 1 ? 0 : s - 1)), 1000);
+    return () => clearInterval(timer);
+  }, [running]);
+  useEffect(() => {
+    if (!running || left > 0) return;
+    if (phase === "work") {
+      setRounds((n) => n + 1);
+      setPhase("break");
+      setLeft(BREAK_S);
+    } else {
+      setPhase("work");
+      setLeft(WORK_S);
+      setRunning(false);
+    }
+  }, [left, running, phase]);
 
   const today = dayKey(now);
   const days = useMemo(() => studyDays({ results, cards, plans }), [results, cards, plans]);
   const currentStreak = streak(days, now);
   const strip = recentDays(days, 14, now);
   const todo = tasksForToday(plans, now);
-  const weak = weakTopics(results);
+  const mastery = useMemo(() => topicMastery(results), [results]);
   const due = dueCards(cards, now).length;
   const studiedToday = days.has(today);
   const recent = [...results].sort((a, b) => b.at - a.at).slice(0, 5);
   const sortedPlans = [...plans].sort((a, b) => a.examDate.localeCompare(b.examDate));
+  const suggestion = useMemo(() => nextSession({ plans, results, now }), [plans, results, now]);
+  const chosen = SESSION_MODES.find((m) => m.id === mode) || SESSION_MODES[0];
+
+  useEffect(() => {
+    if (!modeLock.current && suggestion?.mode) setMode(suggestion.mode);
+  }, [suggestion?.mode, suggestion?.title]);
 
   const savePlan = (plan) => onSavePlans(plans.map((p) => (p.id === plan.id ? plan : p)));
   const toggleTask = (plan, task) => savePlan(setTaskDone(plan, task.id, !task.done));
@@ -80,6 +117,17 @@ export default function StudyPanel({ plans = [], results = [], cards = [], onSav
       setError(err.message);
     }
   };
+  const begin = (subject, topics, sessionMode = mode) => {
+    onStart(sessionPrompt({ subject, topics, mode: sessionMode }));
+  };
+  const markSuggested = () => {
+    if (!suggestion?.planId) return;
+    const plan = plans.find((p) => p.id === suggestion.planId);
+    if (!plan) return;
+    savePlan(setTaskDone(plan, suggestion.taskId, true));
+  };
+  const total = phase === "work" ? WORK_S : BREAK_S;
+  const progress = Math.min(1, Math.max(0, (total - left) / total));
 
   const taskRow = (plan, task, overdue = false, showPlan = false) => (
     <li key={`${plan.id}:${task.id}`} className={`sp-task${task.done ? " is-done" : ""}`}>
@@ -103,8 +151,8 @@ export default function StudyPanel({ plans = [], results = [], cards = [], onSav
         </span>
       </div>
       {!task.done && (
-        <button type="button" className="sp-start" onClick={() => onStart(taskPrompt(plan, task))}>
-          <Play size={13} /> Start
+        <button type="button" className="sp-start" onClick={() => begin(plan.subject, task.topics)}>
+          <Play size={13} /> {chosen.label}
         </button>
       )}
     </li>
@@ -119,7 +167,61 @@ export default function StudyPanel({ plans = [], results = [], cards = [], onSav
       </header>
 
       <div className="fc-body sp-body">
-        {/* Streak and the last two weeks */}
+        <section className={`sp-hero${suggestion?.urgent ? " is-urgent" : ""}`}>
+          <div className="sp-kicker">{suggestion?.urgent ? "Do this first" : suggestion ? "Next session" : "Study desk"}</div>
+          <h2>{suggestion ? suggestion.title : "Nothing is queued"}</h2>
+          <p>{suggestion ? suggestion.reason : "Add an exam and its topics. Until then, run a 25-minute focus or open the cards that are due."}</p>
+          <div className="sp-modes" role="radiogroup" aria-label="How to study">
+            {SESSION_MODES.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                role="radio"
+                aria-checked={item.id === chosen.id}
+                className={`sp-mode${item.id === chosen.id ? " is-on" : ""}`}
+                onClick={() => { modeLock.current = true; setMode(item.id); }}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+          <p className="sp-mode-hint">{chosen.hint}</p>
+          <button
+            type="button"
+            className="sp-go"
+            disabled={!suggestion}
+            onClick={() => suggestion && begin(suggestion.subject, suggestion.topics, chosen.id)}
+          >
+            <Play size={15} /> {suggestion ? `Start ${chosen.label.toLowerCase()}` : "Add a plan below"}
+          </button>
+        </section>
+
+        <section className="sp-card sp-focus">
+          <div className="sp-ring" style={{ "--p": progress }} aria-hidden="true">
+            <span>{clock(left)}</span>
+          </div>
+          <div className="sp-focus-copy">
+            <div className="sp-kicker sp-kicker-ink"><Timer size={13} /> {phase === "work" ? "Focus" : "Break"}</div>
+            <strong>{phase === "work" ? "25 minutes on one topic" : "5 minutes off"}</strong>
+            <p>{rounds ? `${rounds} focus block${rounds === 1 ? "" : "s"} done this visit.` : "One block. No second topic until it ends."}</p>
+            <div className="sp-focus-actions">
+              <button type="button" className="sp-start" onClick={() => setRunning((v) => !v)}>
+                {running ? <Pause size={13} /> : <Play size={13} />} {running ? "Pause" : "Start"}
+              </button>
+              <button
+                type="button"
+                className="sp-link"
+                onClick={() => { setRunning(false); setPhase("work"); setLeft(WORK_S); }}
+              >
+                Reset
+              </button>
+              {rounds > 0 && suggestion?.taskId && (
+                <button type="button" className="sp-link" onClick={markSuggested}>Mark session done</button>
+              )}
+            </div>
+          </div>
+        </section>
+
         <section className="sp-card sp-streak">
           <div className="sp-streak-top">
             <div className={`sp-flame${currentStreak ? " is-on" : ""}`} aria-hidden="true"><Flame size={22} /></div>
@@ -145,30 +247,29 @@ export default function StudyPanel({ plans = [], results = [], cards = [], onSav
           </div>
         </section>
 
-        {/* Today */}
         <section className="sp-section">
           <h2 className="sp-h">Today</h2>
           {todo.length ? (
             <ul className="sp-tasks">{todo.map(({ plan, task, overdue }) => taskRow(plan, task, overdue, plans.length > 1))}</ul>
           ) : (
-            <p className="sp-empty">{plans.length ? "Nothing planned for today. Review your flashcards or practise a weak topic." : "Make a plan for your next exam and your daily tasks show up here."}</p>
+            <p className="sp-empty">{plans.length ? "Nothing planned for today. Use the session above, or review the cards that are due." : "Make a plan for your next exam and the day-by-day work shows up here."}</p>
           )}
         </section>
 
-        {/* Weak topics */}
-        {weak.length > 0 && (
+        {mastery.length > 0 && (
           <section className="sp-section">
-            <h2 className="sp-h">Needs practice</h2>
-            <ul className="sp-weak">
-              {weak.map((w) => (
-                <li key={w.topic}>
-                  <div className="sp-weak-text">
-                    <span>{w.topic}</span>
-                    <span className="sp-bar"><span style={{ width: `${w.percent}%` }} /></span>
+            <h2 className="sp-h">Mastery</h2>
+            <ul className="sp-master">
+              {mastery.map((topic) => (
+                <li key={topic.topic} className={`is-${topic.level}`}>
+                  <div className="sp-master-text">
+                    <span>{topic.topic}</span>
+                    <span className="sp-bar"><span style={{ width: `${topic.percent}%` }} /></span>
                   </div>
-                  <span className="sp-weak-pct">{w.percent}%</span>
-                  <button type="button" className="sp-start" onClick={() => onStart(`Quiz me on ${w.topic}. 5 questions, focused on what students usually get wrong, with a short explanation for each answer.`)}>
-                    Practice
+                  <span className="sp-level">{topic.label}</span>
+                  <span className="sp-weak-pct">{topic.percent}%</span>
+                  <button type="button" className="sp-start" onClick={() => begin(topic.topic, [topic.topic], topic.percent < 70 ? "traps" : chosen.id)}>
+                    {topic.percent < 70 ? "Traps" : chosen.label}
                   </button>
                 </li>
               ))}
@@ -176,7 +277,6 @@ export default function StudyPanel({ plans = [], results = [], cards = [], onSav
           </section>
         )}
 
-        {/* Plans */}
         <section className="sp-section">
           <div className="sp-h-row">
             <h2 className="sp-h">Exam plans</h2>
@@ -230,7 +330,6 @@ export default function StudyPanel({ plans = [], results = [], cards = [], onSav
           })}
         </section>
 
-        {/* Recent quizzes */}
         {recent.length > 0 && (
           <section className="sp-section">
             <h2 className="sp-h">Recent quizzes</h2>

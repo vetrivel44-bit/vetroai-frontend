@@ -245,3 +245,125 @@ export function recentDays(days, n = 14, now = Date.now()) {
     return { day, studied: set.has(day) };
   });
 }
+
+// How a study session is actually run. The old "Start" button only asked the
+// chat to teach the topic, which is why a plan felt like a to-do list.
+export const SESSION_MODES = [
+  { id: "recall", label: "Recall", hint: "Answer from memory before any notes." },
+  { id: "exam", label: "Exam", hint: "Marked the way the paper marks it." },
+  { id: "traps", label: "Traps", hint: "The mistakes that lose the marks." },
+  { id: "sheet", label: "Sheet", hint: "One page, only what is worth marks." },
+  { id: "mock", label: "Mock", hint: "Timed questions, then only what to redo." },
+];
+
+/** The chat message for one way of studying a topic. */
+export function sessionPrompt({ subject = "this subject", topics = [], mode = "recall" } = {}) {
+  const name = String(subject || "this subject").trim() || "this subject";
+  const list = (Array.isArray(topics) ? topics : [topics]).map((t) => String(t || "").trim()).filter(Boolean);
+  const what = list.join(", ") || name;
+  const prompts = {
+    recall: `Active recall for ${name}: ${what}. Do not explain first. Ask me 6 questions, one at a time, and wait for my answer. After each, say only right, partial or wrong, then the missing point in one sentence. Give the full notes only after all 6.`,
+    exam: `Exam practice for ${name}: ${what}. Ask one question the way the paper asks it. After I answer, mark it on a mark scheme: the points that score, what I missed, and a model answer at full-mark length. Then the next. 4 questions.`,
+    traps: `Trap drill for ${name}: ${what}. Give the 5 mistakes that lose marks. For each: the trap, the answer people write, the right one, and a 10-second way to remember the difference. Then ask one question that uses the trap.`,
+    sheet: `One-page revision sheet for ${name} covering ${what}. Only what is worth marks: definitions, the rules or formulas, the exceptions, and five lines called "if you remember nothing else". No filler.`,
+    mock: `Timed mock for ${name} covering ${what}. 8 questions, say how many minutes it should take, and mix easy and hard. When I finish or say I am done, mark every question, give the score out of 8, and list only the topics to redo.`,
+  };
+  return prompts[mode] || prompts.recall;
+}
+
+const MASTERY = [
+  { id: "shaky", below: 50, label: "Shaky" },
+  { id: "learning", below: 70, label: "Learning" },
+  { id: "steady", below: 85, label: "Steady" },
+  { id: "solid", below: 101, label: "Solid" },
+];
+
+/** "Shaky" … "Solid" from a percent. */
+export function masteryLevel(percent) {
+  return MASTERY.find((level) => percent < level.below) || MASTERY[MASTERY.length - 1];
+}
+
+/**
+ * Every quizzed topic, weakest first. The last 3 tries count, same as weak topics,
+ * so a topic you have fixed is not stuck at the bottom.
+ * [{ topic, percent, attempts, level, label }]
+ */
+export function topicMastery(results, limit = 8) {
+  const byTopic = new Map();
+  for (const r of results || []) {
+    if (!r?.total) continue;
+    const key = String(r.topic || topicOfQuiz(r.title)).toLowerCase();
+    const entry = byTopic.get(key) || { topic: r.topic || topicOfQuiz(r.title), runs: [] };
+    entry.runs.push(r);
+    byTopic.set(key, entry);
+  }
+  const out = [];
+  for (const { topic, runs } of byTopic.values()) {
+    const recent = runs.sort((a, b) => (a.at || 0) - (b.at || 0)).slice(-3);
+    const score = recent.reduce((sum, r) => sum + r.score, 0);
+    const total = recent.reduce((sum, r) => sum + r.total, 0);
+    const percent = Math.round((score / total) * 100);
+    const level = masteryLevel(percent);
+    out.push({ topic, percent, attempts: runs.length, level: level.id, label: level.label });
+  }
+  return out.sort((a, b) => a.percent - b.percent || b.attempts - a.attempts).slice(0, limit);
+}
+
+/**
+ * The one session worth doing now. An exam within 3 days becomes a cram mock.
+ * Otherwise an overdue task, then today's task, then the weakest topic.
+ * Null when there is nothing to go on.
+ */
+export function nextSession({ plans = [], results = [], now = Date.now() } = {}) {
+  const today = dayKey(now);
+  const active = (plans || []).filter((plan) => plan && daysBetween(today, plan.examDate) >= 0);
+  const soonest = [...active].sort((a, b) => a.examDate.localeCompare(b.examDate))[0];
+  const examIn = soonest ? daysBetween(today, soonest.examDate) : null;
+  const weak = weakTopics(results, 3);
+
+  if (soonest && examIn !== null && examIn <= 3) {
+    const topics = [...new Set([...weak.map((w) => w.topic), ...soonest.topics])].slice(0, 8);
+    const when = examIn === 0 ? "The exam is today." : examIn === 1 ? "The exam is tomorrow." : `${examIn} days left.`;
+    return {
+      urgent: true,
+      mode: "mock",
+      subject: soonest.subject,
+      title: `${soonest.subject} cram`,
+      reason: `${when} A short mock of the weak spots, then only what you miss.`,
+      topics,
+      prompt: sessionPrompt({ subject: soonest.subject, topics, mode: "mock" }),
+    };
+  }
+
+  const todo = tasksForToday(active, now);
+  const item = todo.find((row) => row.overdue) || todo[0];
+  if (item) {
+    const mode = item.task.kind === "mock" ? "mock" : item.task.kind === "review" ? "exam" : "recall";
+    return {
+      urgent: Boolean(item.overdue),
+      mode,
+      subject: item.plan.subject,
+      title: item.task.topics.join(", "),
+      reason: item.overdue
+        ? `Missed on ${item.task.date}. Recall it before starting anything new.`
+        : `Today's ${item.task.kind} for ${item.plan.subject}.`,
+      topics: item.task.topics,
+      prompt: sessionPrompt({ subject: item.plan.subject, topics: item.task.topics, mode }),
+      planId: item.plan.id,
+      taskId: item.task.id,
+    };
+  }
+
+  if (weak[0]) {
+    return {
+      urgent: true,
+      mode: "traps",
+      subject: weak[0].topic,
+      title: weak[0].topic,
+      reason: `${weak[0].percent}% over the last tries. Drill the traps, not the notes you already know.`,
+      topics: [weak[0].topic],
+      prompt: sessionPrompt({ subject: weak[0].topic, topics: [weak[0].topic], mode: "traps" }),
+    };
+  }
+  return null;
+}
