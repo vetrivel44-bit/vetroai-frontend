@@ -34,7 +34,7 @@ test("the language of a transcript comes from its script, or the person's langua
   assert.match(dictation.languageHint(["ta", "en"]), /Tamil and English/);
 });
 
-test("voice mode uses AI Router only: asked once more when it fails, never Whisper or Sarvam", async (t) => {
+test("voice mode uses AI Router in parallel: the faster transcription wins, never Whisper or Sarvam", async (t) => {
   let calls = 0;
   const failing = (times, status = 503) => async () => { if (++calls <= times) throw Object.assign(new Error("down"), { status }); return { text: "hello there" }; };
   dictation.setRecogniser(async () => { throw new Error("Whisper must not be asked"); });
@@ -49,10 +49,10 @@ test("voice mode uses AI Router only: asked once more when it fails, never Whisp
   calls = 0;
   dictation.setGptRecogniser(failing(9));
   await assert.rejects(dictation.transcribeDictation({ ...AUDIO, hints: "ta,en", voice: true }), { code: "ASR_FAILED", statusCode: 502 });
-  assert.equal(calls, 2);
+  assert.equal(calls, 2, "both AI Router transcribers are tried together");
 
   calls = 0;
   dictation.setGptRecogniser(failing(9, 429));
   await assert.rejects(dictation.transcribeDictation({ ...AUDIO, voice: true }), { code: "ASR_BUSY", statusCode: 429 });
-  assert.equal(calls, 1, "a busy service isn't pressed");
+  assert.equal(calls, 2, "a busy service is tried once per AI Router transcriber");
 });

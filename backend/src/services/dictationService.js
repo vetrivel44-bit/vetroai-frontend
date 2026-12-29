@@ -102,9 +102,6 @@ const UNSURE_LOGPROB = -0.75;
 // Below this it isn't sure enough to overrule the language someone types in.
 const FAIRLY_SURE_LOGPROB = -0.45;
 
-// A voice turn that failed sooner than this is worth asking again.
-const VOICE_RETRY_WITHIN_MS = 6000;
-
 const MAX_BYTES = 25 * 1024 * 1024; // Groq's per-file limit for audio
 
 // The containers browsers record in, and the file name Whisper reads the
@@ -241,7 +238,10 @@ const gptConfigured = () => !!config.airouterApiKey && !!gptModel();
 let gptAvailable = gptConfigured;
 // A short voice message answers in a second or two; a long recording gets
 // longer. Short enough that the fallback still finishes inside the app's wait.
-const gptTimeoutMs = (bytes) => Math.min(60000, 15000 + Math.round((bytes || 0) / 100000) * 1000);
+const gptTimeoutMs = (bytes, model = "") => {
+  const base = /grok/i.test(model) ? 8000 : 15000;
+  return Math.min(60000, base + Math.round((bytes || 0) / 100000) * 1000);
+};
 
 /** "The speaker may use Tamil and English." from the person's languages. */
 function languageHint(codes) {
@@ -267,7 +267,7 @@ let recogniseGpt = async ({ buffer, filename, type, language, hints = [], model 
     method: "POST",
     headers: { Authorization: `Bearer ${key}`, "x-api-key": key },
     body: form,
-    signal: AbortSignal.timeout(gptTimeoutMs(buffer.length)),
+    signal: AbortSignal.timeout(gptTimeoutMs(buffer.length, model)),
   });
   if (!res.ok) {
     const err = new Error(`GPT Transcribe returned ${res.status}: ${(await res.text().catch(() => "")).slice(0, 200)}`);
@@ -457,13 +457,39 @@ async function transcribeDictation({ buffer, mimetype, language, hints, voice = 
 
   // GPT Transcribe first: one fast request for any language.
   const input = { buffer, filename, type, language: forced, hints: hinted };
-  const startedAt = Date.now();
   const failure = {};
-  let gpt = await hearGpt(voice && config.voiceSttModel ? { ...input, model: config.voiceSttModel } : input, failure);
-  if (voice && gptAvailable() && !gpt) {
-    if (failure.status !== 429 && Date.now() - startedAt < VOICE_RETRY_WITHIN_MS) gpt = await hearGpt(input, failure);
+  let gpt = null;
+  if (voice && gptAvailable()) {
+    // Start Grok and GPT Transcribe together. AI Router's Grok STT has been
+    // intermittently slow; waiting for its timeout makes voice mode look
+    // broken even when GPT is ready. The first successful result wins.
+    const candidates = [];
+    const primaryModel = config.voiceSttModel || "";
+    if (primaryModel) candidates.push({ ...input, model: primaryModel });
+    candidates.push(input);
+    const unique = [...new Map(candidates.map((item) => [item.model || gptModel(), item])).values()];
+    const attempts = unique.map((item) => {
+      const itemFailure = {};
+      const attempt = { promise: null };
+      attempt.promise = hearGpt(item, itemFailure).then((result) => ({
+        result,
+        failure: itemFailure,
+        model: item.model || gptModel(),
+        attempt,
+      }));
+      return attempt;
+    });
+    let remaining = attempts;
+    while (remaining.length) {
+      const settled = await Promise.race(remaining.map((attempt) => attempt.promise));
+      remaining = remaining.filter((attempt) => attempt !== settled.attempt);
+      failure.status = settled.failure.status || failure.status;
+      if (settled.result) { gpt = settled.result; failure.status = settled.failure.status; break; }
+    }
     if (!gpt && failure.status === 429) throw new DictationError(429, "Voice typing is busy right now. Try again in a moment.", "ASR_BUSY");
     if (!gpt) throw new DictationError(502, "Couldn't catch that. Please say it again.", "ASR_FAILED");
+  } else {
+    gpt = await hearGpt(input, failure);
   }
   if (gpt) return finish(gpt, "gpt-transcribe");
 
