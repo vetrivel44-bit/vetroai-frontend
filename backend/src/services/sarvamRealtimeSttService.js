@@ -7,7 +7,11 @@ const logger = require("../utils/logger");
 const SARVAM_WS = "wss://api.sarvam.ai/speech-to-text-realtime/ws";
 
 function attachRealtimeStt(server) {
-  const wss = new WebSocket.Server({ server, path: "/api/realtime-stt", maxPayload: 1024 * 1024 });
+  const wss = new WebSocket.Server({ noServer: true, maxPayload: 1024 * 1024 });
+  server.on("upgrade", (request, socket, head) => {
+    if (new URL(request.url, "http://localhost").pathname !== "/api/realtime-stt") return;
+    wss.handleUpgrade(request, socket, head, (client) => wss.emit("connection", client, request));
+  });
 
   wss.on("connection", (client) => {
     let upstream = null;

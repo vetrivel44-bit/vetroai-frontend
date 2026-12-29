@@ -115,7 +115,11 @@ function conversationalSettings(text = "") {
 }
 
 function attachRealtimeTts(server) {
-  const wss = new WebSocket.Server({ server, path: "/api/realtime-tts", maxPayload: 1024 * 1024 });
+  const wss = new WebSocket.Server({ noServer: true, maxPayload: 1024 * 1024 });
+  server.on("upgrade", (request, socket, head) => {
+    if (new URL(request.url, "http://localhost").pathname !== "/api/realtime-tts") return;
+    wss.handleUpgrade(request, socket, head, (client) => wss.emit("connection", client, request));
+  });
 
   wss.on("connection", (client) => {
     let upstream = null;
