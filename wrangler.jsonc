@@ -6,7 +6,7 @@
     "enabled": true
   },
   "build": {
-    "command": "npm --prefix frontend clean-install --progress=false && npm --prefix frontend run build"
+    "command": "npm --prefix frontend ci --progress=false && npm --prefix frontend run build"
   },
   "assets": {
     "directory": "frontend/dist",
