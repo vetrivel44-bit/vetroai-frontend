@@ -22,6 +22,12 @@ const server = app.listen(PORT, "0.0.0.0", () => {
   startKeepAwake();
 });
 
+// Production listens in this file rather than backend/src/server.js, so attach
+// the realtime WebSocket upgrades here too. The HTTP app alone returns 404 for
+// /api/realtime-tts and /api/realtime-stt.
+require("./backend/src/services/sarvamRealtimeTtsService").attachRealtimeTts(server);
+require("./backend/src/services/sarvamRealtimeSttService").attachRealtimeStt(server);
+
 // Keep the Node server's connection timings friendly to Render's proxy and to
 // long streaming responses. A chat turn holds one SSE connection open for as
 // long as the model takes, and Node's 5s default keep-alive closes it from
