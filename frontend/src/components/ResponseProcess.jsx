@@ -1,7 +1,7 @@
 import React, { useEffect, useId, useRef, useState } from "react";
 import { Check, ChevronRight, CircleCheck, Search, Settings, Users, X } from "lucide-react";
 import ThinkSpin from "./ThinkSpin";
-import { isGenericStatus, isQuickReply, summarizeReasoning } from "../utils/activityLabel";
+import { isGenericStatus, isQuickReply } from "../utils/activityLabel";
 import { sourceDomain } from "../lib/sources";
 import SourceFavicon from "./SourceFavicon";
 import "./ResponseProcess.css";
@@ -9,18 +9,8 @@ import "./ResponseProcess.css";
 // How long a step's label stays up before the next replaces it. A fast model
 // searched, thought and started answering in about a second, so the line at
 // the top flicked past faster than anyone could read it.
-const MIN_LABEL_MS = 1200;
 // Results listed under the search step before "N more".
 const SHOWN_RESULTS = 5;
-
-// The model's own notes can say "I think a small comparison_table with…":
-// thinking aloud in its own jargon, not a line to show anyone. A summary is
-// shown only when it reads like a plain description of the work.
-const ROUGH = /[_{}<>`#|\\[\]=]|\b(?:json|markdown|block|blocks|token|tokens|prompt|system|tool|the user|user's|citation|cite|format(?:ting)?|chartjs|mermaid|comparison table|i think|i should|i'll|i need|i will|i must|maybe|hmm|okay|wait)\b|^(?:i|we|so|ok)\b/i;
-const cleanSummary = (text) => {
-  const line = String(text || "").trim();
-  return line && line.length >= 8 && !ROUGH.test(line) ? line : "";
-};
 
 // The app's status line for the request ("Reading report.pdf…") as a step:
 // no trailing dots. Searching and researching have steps of their own.
@@ -53,18 +43,12 @@ function trustSummary(results) {
 // The thinking itself, tidied for reading: "comparison_table" → "comparison table".
 const readable = (text) => String(text || "").replace(/\b([a-z]+)_([a-z_]+)\b/gi, (m) => m.replace(/_/g, " "));
 
-/** `label`, changed no faster than once every `minMs`, so every step can be read. */
-function useSteadyLabel(label, minMs = MIN_LABEL_MS) {
-  const [shown, setShown] = useState(label);
-  const since = useRef(0);
-  useEffect(() => { since.current = Date.now(); }, []);
-  useEffect(() => {
-    if (label === shown) return undefined;
-    const wait = Math.max(0, minMs - (Date.now() - since.current));
-    const timer = setTimeout(() => { setShown(label); since.current = Date.now(); }, wait);
-    return () => clearTimeout(timer);
-  }, [label, shown, minMs]);
-  return shown;
+/** The headline for this phase. A later phase can replace it. A new sentence in the same phase cannot, so the line does not flicker. */
+function useHeldPhase(line, rank, live) {
+  const held = useRef({ line: "", rank: 0 });
+  if (!live) held.current = { line: "", rank: 0 };
+  else if (line && (rank > held.current.rank || !held.current.line)) held.current = { line, rank };
+  return live ? held.current.line || line : line;
 }
 
 // How recently a result was published, in the fewest honest words.
@@ -137,9 +121,6 @@ const ResponseProcess = React.memo(function ResponseProcess({
   const procedureProgress = !planSteps.length ? 0 : !working ? 1 : Math.min(1, (activeStep + (answering ? 1 : 0.45)) / planSteps.length);
   const effortLabel = EFFORT_LABEL[searchPlan?.effort] || "";
   const trustLine = trustSummary(results);
-  useEffect(() => {
-    if (searching && planSteps.length) setOpen(true);
-  }, [searching, planSteps.length]);
   // Once the reply is being written, or the request has ended (finished,
   // stopped or failed) before the council's last update arrived, the council
   // is over: anyone still "thinking…" never answered.
@@ -177,24 +158,25 @@ const ResponseProcess = React.memo(function ResponseProcess({
     : "";
   if (current && !OWN_STEP.test(current) && !history.includes(current)) setHistory([...history, current]);
 
-  // What it's doing right now, for the line at the top.
-  const now = isThinking
-    ? cleanSummary(summarizeReasoning(reasoning)) || activity || "Thinking it through"
-    : working && answering
-      ? "Writing the answer"
-    : teamWorking
-      ? teamLine
-    : searchLive
-      ? planLabel || "Searching the web"
-    : searching
-      ? "Searching the web"
-      : working && councilSitting
-        ? "Thinking deeply"
-      : working && results.length
-        ? `Reading ${results.length} result${results.length === 1 ? "" : "s"}`
-        : working
-          ? current || activity || "Thinking it through"
-          : "";
+  // One sentence for the whole phase. Notes and server status stay in the details.
+  const subject = String(searchQuery || "").replace(/\s+/g, " ").trim();
+  const shortSubject = subject.length > 48 ? subject.slice(0, 48).replace(/\s+\S*$/, "") : subject;
+  const searchLine = activity && /\b(search|research|find|look|check)/i.test(activity)
+    ? activity
+    : shortSubject
+      ? `Searching for ${shortSubject}`
+      : "Searching the web";
+  let phaseLine = activity || "Thinking it through";
+  let phaseRank = 1;
+  if (working && (searchLive || searching)) { phaseLine = searchLine; phaseRank = 2; }
+  else if (working && results.length && !answering) {
+    phaseLine = `Reading ${results.length} result${results.length === 1 ? "" : "s"}`;
+    phaseRank = 3;
+  }
+  if (working && teamWorking) { phaseLine = teamLine; phaseRank = 3; }
+  if (working && councilSitting && phaseRank < 2) { phaseLine = activity || "Thinking deeply"; phaseRank = 1; }
+  if (working && answering) { phaseLine = "Writing the answer"; phaseRank = 4; }
+  const held = useHeldPhase(phaseLine, phaseRank, working);
   useEffect(() => {
     if (working || !startedAt || elapsed !== null) return undefined;
     const timer = setTimeout(() => setElapsed(Date.now() - startedAt), 0);
@@ -206,9 +188,8 @@ const ResponseProcess = React.memo(function ResponseProcess({
     hasTeam ? `${teamDone} agent${teamDone === 1 ? "" : "s"} worked on this${seconds ? ` for ${seconds}s` : ""}` : hasReasoning || hasCouncil || seconds ? (seconds ? `Thought for ${seconds}s` : "Thought it through") : "",
     searched ? "Searched the web" : "",
   ].filter(Boolean).join(" · ") || "Worked on it";
-  const label = useSteadyLabel(working ? now : doneLabel);
-  // The line is still on a step after the work is done until it catches up.
-  const settling = !working && label !== doneLabel;
+  const label = working ? held : doneLabel;
+  const settling = false;
 
   useEffect(() => {
     if (!open || !isThinking) return;

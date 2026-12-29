@@ -3914,13 +3914,13 @@ function WorkspacePopup({ currentProvider, currentEffort, onSelectProvider, onSe
   );
 }
 
-// The status line shown before the reply starts. A specific status from the
-// stream ("Reading 4 sources…") is shown as is; generic ones ("preparing",
-// "Consulting groq...") give way to a description of what this request is
-// doing (utils/activityLabel.js), so the line never just says "Thinking…".
-const getStatusLabel = (status, mode, activity) => {
-  if (isGenericStatus(status)) return activity || describeRequest({ mode });
-  return String(status).replace(/\.\.\.$/, "…");
+// The status line shown before the reply starts. The request's own sentence
+// ("Analyzing the user's shared AI response") stays up. Server chatter
+// ("Understanding your request", "Consulting groq...") never replaces it.
+const getStatusLabel = (_status, mode, activity) => {
+  const line = String(activity || "").replace(/(?:\.{3}|…)+$/, "").trim();
+  if (line && !isGenericStatus(line) && !/^understanding your request$/i.test(line)) return line;
+  return describeRequest({ mode });
 };
 
 // ─── NEWS PANEL ──────────────────────────────────────────────────────────────
