@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { judgeSource, trustNote } = require("../src/services/sourceTrust");
+const { judgeSource, trustNote, onlyTrusted } = require("../src/services/sourceTrust");
 const { rankResults } = require("../src/services/searchRelevance");
 const { searchProcedure } = require("../src/services/searchProcedure");
 
@@ -39,4 +39,23 @@ test("the model is told which sources are safe to treat as fact", () => {
   ]);
   assert.match(note, /bbc\.com — trusted/);
   assert.match(note, /not a fact/);
+});
+
+test("a news wrapper is judged by the publisher, not by the wrapper", () => {
+  assert.equal(judgeSource({ url: "https://news.google.com/rss/articles/abc", sourceUrl: "https://www.reuters.com/world/x" }).tier, "trusted");
+  assert.equal(judgeSource({ url: "https://news.google.com/rss/articles/abc", source: "The Hindu" }).tier, "trusted");
+  assert.equal(judgeSource({ url: "https://news.google.com/rss/articles/abc" }).tier, "unverified");
+});
+
+test("primary references are trusted, and only those pages are kept", () => {
+  assert.equal(judgeSource({ url: "https://developer.mozilla.org/en-US/docs/Web" }).tier, "trusted");
+  assert.equal(judgeSource({ url: "https://arxiv.org/abs/1234" }).tier, "trusted");
+  assert.equal(judgeSource({ url: "https://www.iitb.ac.in/page" }).tier, "trusted");
+  const kept = onlyTrusted([
+    { url: "https://www.bbc.com/a" },
+    { url: "https://example.com/a" },
+    { url: "https://twitter.com/a" },
+    { url: "https://www.iitb.ac.in/a" },
+  ]);
+  assert.deepEqual(kept.map((r) => new URL(r.url).hostname.replace(/^www\./, "")), ["bbc.com", "iitb.ac.in"]);
 });

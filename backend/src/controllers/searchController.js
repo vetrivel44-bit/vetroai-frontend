@@ -8,7 +8,7 @@ const { config } = require("../config/env");
 const { describeClock } = require("../services/clockService");
 const { webSearchProfile } = require("../services/searchEffort");
 const { searchProcedure } = require("../services/searchProcedure");
-const { annotateTrust, trustNote } = require("../services/sourceTrust");
+const { annotateTrust, trustNote, onlyTrusted, TRUSTED_DOMAINS } = require("../services/sourceTrust");
 const { relevantPassages } = require("../services/searchPassages");
 const { relevantResults, dropUnrelated, rankResults, resultDate, wordMatch } = require("../services/searchRelevance");
 const {
@@ -42,14 +42,24 @@ async function searchInWindows(search, query, baseOptions, timeoutMs) {
   const q = clipQuery(query);
   const freshness = detectFreshness(q);
   const deadline = Date.now() + timeoutMs;
+  const keep = baseOptions.maxResults || 8;
+  // Open search first, widen the dates if it is thin, then one search limited
+  // to trusted domains. Anything that is not an official site or an established
+  // outlet is dropped before it can be used.
+  const windows = [freshness.timeRange || null];
+  if (freshness.timeRange && WIDER[freshness.timeRange]) windows.push(WIDER[freshness.timeRange]);
+  windows.push("trusted-domains");
 
-  let timeRange = freshness.timeRange;
   let last = null;
   let found = [];
-  for (let tried = 0; tried < 2; tried++) {
-    const options = { ...baseOptions };
-    if (timeRange) {
-      options.timeRange = timeRange;
+  for (const window of windows) {
+    if (window === "trusted-domains") {
+      if (found.length >= 2) break;
+    } else if (found.length >= 3) break;
+    const options = { ...baseOptions, maxResults: Math.min(15, Math.max(keep, 10)) };
+    if (window === "trusted-domains") options.includeDomains = TRUSTED_DOMAINS;
+    else if (window) {
+      options.timeRange = window;
       if (freshness.topic === "news") options.topic = "news";
     }
     const remaining = deadline - Date.now();
@@ -61,16 +71,14 @@ async function searchInWindows(search, query, baseOptions, timeoutMs) {
     ]).catch((err) => { if (!last) throw err; return null; }).finally(() => clearTimeout(timer));
     if (attempt) {
       const seen = new Set(found.map((r) => r.url));
-      const added = relevantResults(attempt.results, q).filter((r) => !seen.has(r.url));
+      const added = onlyTrusted(relevantResults(attempt.results, q)).filter((r) => r?.url && !seen.has(r.url));
       // The search engine's summary goes with the results it was written from.
       if (!last || (added.length && !found.length)) last = attempt;
       found = [...found, ...added];
     }
-    if (!timeRange || found.length >= 3) break;
-    timeRange = WIDER[timeRange];
   }
   if (!last) return null;
-  const results = rankResults(found, q, freshness.timeRange).slice(0, baseOptions.maxResults || found.length);
+  const results = rankResults(found, q, freshness.timeRange).slice(0, keep);
   return { ...last, answer: results.length ? last.answer : "", results };
 }
 
@@ -144,12 +152,15 @@ function parseRssItems(xml, limit = 8) {
     const title = tag("title");
     if (!/^https?:\/\//i.test(url) || !title) continue;
     const date = Date.parse(tag("pubDate"));
+    const sourceTag = block.match(/<source\b([^>]*)>([\s\S]*?)<\/source>/i);
+    const sourceUrl = (sourceTag?.[1].match(/\burl=["']([^"']+)/i) || [])[1] || "";
     items.push({
       title,
       description: tag("description").slice(0, 400),
       url,
       published: Number.isNaN(date) ? null : new Date(date).toISOString(),
-      source: tag("source") || null,
+      source: sourceTag ? decodeXml(sourceTag[2]) || null : null,
+      sourceUrl,
     });
     if (items.length >= limit) break;
   }
@@ -189,7 +200,7 @@ async function searchKeyless(question) {
     ? [["google-news", searchGoogleNewsRss], ["duckduckgo", searchDDG], ["bing", searchBingRss]]
     : [["duckduckgo", searchDDG], ["bing", searchBingRss], ["google-news", searchGoogleNewsRss]];
   for (const [name, run] of order) {
-    const results = dropUnrelated(await run(query, freshness), query);
+    const results = onlyTrusted(dropUnrelated(await run(query, freshness), query));
     if (results.length) return { provider: name, results: rankResults(results, query, freshness.recent ? freshness.timeRange : null) };
   }
   return { provider: null, results: [] };
@@ -325,6 +336,7 @@ async function searchWeb(query, { clock, effort, queries = [], question = "", nu
     const orgText = picked.map(({ r }, i) =>
       `[${number[i]}] **${r.title}**${datedLabel(r)}\n${r.snippet || r.content?.slice(0, 300) || "(no snippet)"}\n${r.url}`
     ).join("\n\n");
+    snippets.push("**Trusted sources only**: every page below is an official site or an established outlet. Blogs, social posts and unknown sites were dropped. Use only these pages.");
     snippets.push(`**Web Results**:\n\n${orgText}`);
 
     // From the top pages, the passages that answer the question (not the
@@ -351,7 +363,7 @@ async function searchWeb(query, { clock, effort, queries = [], question = "", nu
   const { results } = await searchKeyless(searches[0]);
 
   if (results.length === 0) {
-    snippets.push(`No live web results were found for this question. There are no sources: write no [1]-style citation numbers.`);
+    snippets.push(`No page from a trusted source was found. Trusted means an official site (.gov, .edu, .nic.in, .ac.in) or an established outlet. Blogs, social posts and unknown sites are not used. There are no sources: do not state a number, date, price or name, and write no [1]-style citation numbers. Say it was not found on a trusted source.`);
     return { context: snippets.join("\n\n"), results: [] };
   }
 
@@ -360,6 +372,7 @@ async function searchWeb(query, { clock, effort, queries = [], question = "", nu
   const orgText = trusted.map((r, i) =>
     `[${number[i]}] **${r.title}**${datedLabel(r)}\n${r.description || "(no snippet)"}\n${r.url}`
   ).join("\n\n");
+  snippets.push("**Trusted sources only**: every page below is an official site or an established outlet. Blogs, social posts and unknown sites were dropped. Use only these pages.");
   snippets.push(`**Web Results for "${query}"**:\n\n${orgText}`);
   const note = trustNote(trusted, number);
   if (note) snippets.push(note);
