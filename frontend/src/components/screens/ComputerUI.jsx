@@ -123,7 +123,7 @@ const FOLDER_SUMMARY_REQUEST = /\b(summari[sz]e|summary|summaries|spreadsheet|ta
 const SUMMARY_MAX_DOCS = 25;
 const SUMMARY_DOC_CHARS = 2500;
 // A long reply the model stopped mid-code is continued at most this often.
-const MAX_CONTINUATIONS = 2;
+const MAX_CONTINUATIONS = 4;
 const CONTINUE_PROMPT = "Your previous message was cut off in the middle of the code. Continue EXACTLY from the last character you wrote — no greeting, no explanation, do not repeat anything already written, and do not open a new code block; just write the rest, then close the code block with ``` and finish.";
 const isCutOffInCode = (text) => ((String(text || "").match(/```/g) || []).length % 2) === 1;
 // Some models restart their continuation with a fresh ```html fence even
@@ -367,10 +367,10 @@ const makeTask = (title = "New task") => ({
 });
 
 const starterTasks = [
-  { icon: Search, title: "Research → slide deck + spreadsheet", prompt: "Research the best electric scooters in India under ₹1.5 lakh and make a slide deck and a comparison spreadsheet." },
-  { icon: FolderOpen, title: "Work with files", prompt: "Review the files I attach, summarize the important information, and produce a clear action plan." },
-  { icon: CalendarClock, title: "Runs while you're away", prompt: "Every morning at 8, send me today's top news in India and the cricket scores" },
-  { icon: LayoutTemplate, title: "Build a website", prompt: "Build a modern online store for a sneaker brand: product grid with prices and ratings, a working cart, customer reviews, and a newsletter signup. It must look great on phones." }
+  { icon: Search, title: "Research, then the files", blurb: "A sourced report, a slide deck and a comparison sheet.", prompt: "Research the best electric scooters in India under ₹1.5 lakh. Cite the sources, then make a slide deck and a comparison spreadsheet with price, range, top speed and the catch." },
+  { icon: LayoutTemplate, title: "Build a finished website", blurb: "A complete page you can preview, fix and download.", prompt: "Build a modern online store for a sneaker brand: sticky nav, hero, 8 products with photos, prices and ratings, a working cart, reviews, and a newsletter. It must look finished on a phone and a desktop. End with a closed HTML document." },
+  { icon: FolderOpen, title: "Read the files I give you", blurb: "Summaries and a plan, not a dump of the text.", prompt: "Review the files I attach. Summarize what matters, list anything that conflicts, and give me a short action plan." },
+  { icon: CalendarClock, title: "A job that runs itself", blurb: "Set once. It runs even when this tab is closed.", prompt: "Every morning at 8, send me today's top news in India and the cricket scores." },
 ];
 
 const buildPlan = (prompt, files) => {
@@ -2002,31 +2002,39 @@ export default function ComputerUI({ onClose, onUpgrade }) {
         ) : !activeTask || activeTask.messages.length === 0 ? (
           <section className="cowork-home-scroll">
             <div className="cowork-home">
-              <div className="cowork-hero-icon"><Bot size={24} /></div>
-              <h1 className="cowork-title">Hand off a task</h1>
-              <p className="cowork-subtitle">Describe the outcome you want. VetroAI Computer will plan the work, use available web and file context, show progress, and return the result for review.</p>
+              <p className="cw-kicker"><Monitor size={14} /> Computer</p>
+              <h1 className="cowork-title">Give it the outcome.<br />It does the work.</h1>
+              <p className="cowork-subtitle">It plans the job, does the research or the build, checks the result, and hands you something you can use. You see every step.</p>
+              <ol className="cw-phases">
+                <li><b>1</b> Plan</li>
+                <li><b>2</b> Do the work</li>
+                <li><b>3</b> Check it</li>
+                <li><b>4</b> Hand it back</li>
+              </ol>
               <div className="cowork-workspace-bar">
                 <button type="button" onClick={openWorkspace} disabled={workspaceBusy} className="cowork-workspace-button">
                   {workspaceBusy ? <Loader2 size={16} className="animate-spin" /> : <FolderOpen size={16} />}
                   {workspace ? workspace.name : "Open a local folder"}
                 </button>
-                <span>Read/write access is requested by your browser and stays limited to the folder you choose.</span>
+                <span>Only the folder you pick. The browser asks before anything is read or changed.</span>
               </div>
               {workspace && <FolderActions folderName={workspace.name} onAction={runFolderAction} disabled={running} />}
               <div className="cowork-starter-grid">
-                {starterTasks.map(({ icon: Icon, title, prompt }) => (
+                {starterTasks.map(({ icon: Icon, title, blurb, prompt }) => (
                   <button key={title} onClick={e => submit(e, prompt)} className="cowork-starter-card">
-                    <Icon size={18} className="text-amber-700 mb-3" />
-                    <div className="font-semibold text-sm mb-1">{title}</div>
-                    <div className="text-xs leading-relaxed text-stone-500">{prompt}</div>
+                    <span className="cw-starter-icon"><Icon size={16} /></span>
+                    <span className="cw-starter-copy">
+                      <span className="cw-starter-title">{title}</span>
+                      <span className="cw-starter-blurb">{blurb}</span>
+                    </span>
                   </button>
                 ))}
               </div>
               <Composer query={query} setQuery={setQuery} files={files} setFiles={setFiles} submit={submit} running={running || starting} textareaRef={textareaRef} fileRef={fileRef} onFiles={onFiles} dictating={dictating} toggleDictation={toggleDictation} hasDesktop={hasDesktop} screenControl={screenControl} setScreenControl={setScreenControl} narrate={narrate} setNarrate={setNarrate} />
               <p className="cowork-footnote">
                 {hasDesktop
-                  ? "Screen control is available on this device — turn it on in the composer to let VetroAI use your mouse and keyboard."
-                  : <>Browser workspace only. <a href={COMPANION_DOWNLOAD_URL} target="_blank" rel="noopener noreferrer" className="underline font-medium">Download the desktop app</a> for mouse, keyboard, and app control — one file, no setup.</>}
+                  ? "This device can use the mouse and keyboard. Turn on screen control in the box when the job is on your desktop."
+                  : <>This tab can research, build pages and work with files. <a href={COMPANION_DOWNLOAD_URL} target="_blank" rel="noopener noreferrer">Get the desktop app</a> when the job needs your mouse, keyboard or other apps.</>}
               </p>
             </div>
           </section>
