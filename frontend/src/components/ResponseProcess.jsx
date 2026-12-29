@@ -1,5 +1,6 @@
 import React, { useEffect, useId, useRef, useState } from "react";
 import { Check, ChevronRight, CircleCheck, Search, Settings, Users, X } from "lucide-react";
+import ThinkSpin from "./ThinkSpin";
 import { isGenericStatus, isQuickReply, summarizeReasoning } from "../utils/activityLabel";
 import { sourceDomain } from "../lib/sources";
 import SourceFavicon from "./SourceFavicon";
@@ -178,7 +179,7 @@ const ResponseProcess = React.memo(function ResponseProcess({
 
   // What it's doing right now, for the line at the top.
   const now = isThinking
-    ? cleanSummary(summarizeReasoning(reasoning)) || "Thinking"
+    ? cleanSummary(summarizeReasoning(reasoning)) || activity || "Thinking it through"
     : working && answering
       ? "Writing the answer"
     : teamWorking
@@ -192,7 +193,7 @@ const ResponseProcess = React.memo(function ResponseProcess({
       : working && results.length
         ? `Reading ${results.length} result${results.length === 1 ? "" : "s"}`
         : working
-          ? current || (history.length === 1 ? "Thinking" : activity || "Thinking")
+          ? current || activity || "Thinking it through"
           : "";
   useEffect(() => {
     if (working || !startedAt || elapsed !== null) return undefined;
@@ -235,6 +236,7 @@ const ResponseProcess = React.memo(function ResponseProcess({
         aria-expanded={open}
         aria-controls={bodyId}
       >
+        {active && <ThinkSpin label={label} />}
         <span className="vrp-label" aria-live="polite"><span className="vrp-label-text">{label}</span></span>
         <span className="vrp-details-label">{open ? "Hide details" : "Show details"}</span>
         <ChevronRight size={15} strokeWidth={2} className="vrp-chevron" aria-hidden="true" />

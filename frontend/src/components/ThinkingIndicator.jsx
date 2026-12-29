@@ -1,15 +1,15 @@
-import React from 'react';
-import OrbitLoader from './OrbitLoader';
-import './ThinkingIndicator.css';
+import React from "react";
+import ThinkSpin from "./ThinkSpin";
+import "./ThinkingIndicator.css";
 
-// A boxless status line — the Orbit loader beside a bold status label. The
-// motion lives in the entrance, the orbit, and a soft shimmer across the text.
-export default function ThinkingIndicator({ isVisible = false, status = "Thinking" }) {
+// The line shown while a reply is still on its way: a turning mark and a
+// sentence about the work itself, not a boxed "Thinking…".
+export default function ThinkingIndicator({ isVisible = false, status = "Thinking it through" }) {
   if (!isVisible) return null;
 
   return (
     <div className="vai-thinking-card vai-enter">
-      <OrbitLoader size={18} label={status} />
+      <ThinkSpin label={status} />
       <span className="vai-thinking-label">{status}</span>
     </div>
   );

@@ -1,6 +1,6 @@
 // Turns what a turn is actually doing into the short status line shown while
-// the reply is on its way — "Reading report.pdf…", "Searching the web for
-// IPL scores…", "Checking the edge cases" — instead of a bare "Thinking…".
+// the reply is on its way — "Reading report.pdf", "Searching for IPL scores",
+// "Analyzing the user's shared AI response" — instead of a bare "Thinking".
 
 const IMAGE_RE = /\.(png|jpe?g|gif|webp|bmp|heic|heif|svg)$/i;
 const CODE_RE = /```|\b(function|const|let|class|def|import|return|error|exception|stack ?trace|bug|debug|compile|syntax|regex|sql|api|typescript|javascript|python|java|react|css|html)\b/i;
@@ -11,13 +11,15 @@ const TRANSLATE_RE = /\btranslat(e|ion)\b/i;
 const COMPARE_RE = /\b(compare|comparison|vs\.?|versus|difference between|better than|pros and cons)\b/i;
 const PLAN_RE = /\b(plan|itinerary|schedule|roadmap|steps to|how (do|can|should) i)\b/i;
 const EXPLAIN_RE = /^(what|why|how|explain|describe|define|tell me about)\b/i;
+// A message that is itself another model's reply, pasted in to be read.
+const SHARED_RE = /\b(?:as an ai|i (?:don'?t|do not|can'?t|cannot) (?:actually )?(?:have access|browse|edit|commit|push)|what i can do is|if you (?:drop|paste)|want to paste|here(?:'|’)s the gist)\b/i;
 
 const clip = (text, max) => {
   const clean = String(text || "").replace(/\s+/g, " ").trim();
   if (clean.length <= max) return clean;
   const cut = clean.slice(0, max);
   const space = cut.lastIndexOf(" ");
-  return `${(space > max * 0.5 ? cut.slice(0, space) : cut).replace(/[,.;:!?-]+$/, "")}…`;
+  return (space > max * 0.5 ? cut.slice(0, space) : cut).replace(/[,.;:!?-]+$/, "");
 };
 
 // The search the user is waiting on, trimmed to its subject: "what is the
@@ -27,7 +29,7 @@ const searchSubject = (query) => {
     .replace(/^(hey|hi|hello|please|can you|could you|pls)[,\s]+/i, "")
     .replace(/^(search( the web)?( for)?|look up|find( me)?|google|what('s| is| are)( the)?( latest| current)?( news| updates?)?( on| about| for)?|tell me( about)?|show me)\s+/i, "")
     .replace(/[?.!]+$/, "");
-  return clip(stripped, 42);
+  return clip(stripped, 48);
 };
 
 const fileName = (file) => (file && typeof file.name === "string" ? file.name : "");
@@ -42,32 +44,37 @@ export function describeRequest({ query = "", files = [], mode = "", webSearch =
   const docs = list.filter((f) => !images.includes(f));
   const q = String(query || "").trim();
 
-  if (docs.length === 1 && fileName(docs[0])) return `Reading ${clip(fileName(docs[0]), 36)}…`;
-  if (docs.length > 1) return `Reading ${docs.length} files…`;
-  if (images.length === 1) return "Looking at your image…";
-  if (images.length > 1) return `Looking at ${images.length} images…`;
+  if (docs.length === 1 && fileName(docs[0])) return `Reading ${clip(fileName(docs[0]), 36)}`;
+  if (docs.length > 1) return `Reading ${docs.length} files`;
+  if (images.length === 1) return "Looking at the image";
+  if (images.length > 1) return `Looking at ${images.length} images`;
+  if (SHARED_RE.test(q) || (q.length > 700 && /\n(?:[-•*]|\d+\.)\s/.test(q))) {
+    return "Analyzing the user's shared AI response";
+  }
 
   switch (mode) {
     case "deep_search":
-    case "research": return q ? `Researching ${searchSubject(q)}…` : "Researching…";
-    case "debugger": return "Reading your code…";
-    case "summarize": return "Condensing…";
-    case "analyst": return "Crunching the numbers…";
-    case "multi_ai": return "Consulting several models…";
+    case "research": return q ? `Researching ${searchSubject(q)}` : "Researching this";
+    case "debugger": return "Reading the code";
+    case "summarize": return "Pulling out the key points";
+    case "analyst": return "Crunching the numbers";
+    case "multi_ai": return "Comparing several models";
     default: break;
   }
 
-  if (webSearch && q) return `Searching the web for ${searchSubject(q)}…`;
-  if (!q) return "Thinking…";
-  if (SUMMARY_RE.test(q)) return "Pulling out the key points…";
-  if (TRANSLATE_RE.test(q)) return "Translating…";
-  if (CODE_RE.test(q)) return "Working through the code…";
-  if (MATH_RE.test(q)) return "Working through the math…";
-  if (COMPARE_RE.test(q)) return "Weighing the options…";
-  if (WRITE_RE.test(q)) return "Drafting…";
-  if (PLAN_RE.test(q)) return "Putting a plan together…";
-  if (EXPLAIN_RE.test(q)) return "Working out an explanation…";
-  return "Thinking…";
+  if (webSearch && q) return `Searching for ${searchSubject(q)}`;
+  if (!q) return "Thinking it through";
+  if (SUMMARY_RE.test(q)) return "Pulling out the key points";
+  if (TRANSLATE_RE.test(q)) return "Translating this";
+  if (COMPARE_RE.test(q)) return "Comparing the options";
+  if (MATH_RE.test(q)) return "Working through the math";
+  if (CODE_RE.test(q)) return "Reading the code";
+  if (WRITE_RE.test(q)) return "Drafting the reply";
+  if (PLAN_RE.test(q)) return "Putting a plan together";
+  if (EXPLAIN_RE.test(q)) return `Working out ${searchSubject(q)}`;
+  const subject = searchSubject(q);
+  if (subject.length >= 12) return `Thinking through ${subject}`;
+  return "Thinking it through";
 }
 
 // Backend statuses that say nothing the user can use ("Consulting groq...")

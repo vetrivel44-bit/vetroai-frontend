@@ -1,0 +1,28 @@
+.think-spin {
+  position: relative;
+  display: inline-block;
+  flex: none;
+  width: 18px;
+  height: 18px;
+  color: #9a9a9a;
+  animation: think-spin 0.9s linear infinite;
+}
+
+.think-spin i {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 3px;
+  height: 3px;
+  margin: -1.5px 0 0 -1.5px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+@keyframes think-spin {
+  to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .think-spin { animation: none; }
+}

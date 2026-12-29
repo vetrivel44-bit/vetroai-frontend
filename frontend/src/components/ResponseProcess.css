@@ -29,25 +29,19 @@
 .vrp-head:focus-visible { outline: 2px solid var(--ink, #1f1e1d); outline-offset: 3px; border-radius: 6px; }
 .vrp-label { display: inline-flex; align-items: center; gap: 7px; min-width: 0; }
 .vrp-label-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vrp.is-active .vrp-head,
+.vrp.is-active .vrp-label,
 .vrp.is-active .vrp-label-text {
-  background: linear-gradient(105deg,
-    var(--ink-3, #77736f) 0%, var(--ink-3, #77736f) 35%,
-    var(--ink-2, var(--ink, #242424)) 46%, var(--ink, #242424) 51%,
-    var(--ink-2, var(--ink, #242424)) 56%, var(--ink-3, #77736f) 67%,
-    var(--ink-3, #77736f) 100%);
-  background-size: 220% 100%;
-  background-clip: text;
-  -webkit-background-clip: text;
-  color: transparent;
-  -webkit-text-fill-color: transparent;
-  animation: vrpShimmer 2.8s ease-in-out infinite;
+  color: #8a8a8a;
+  font-weight: 450;
+  background: none;
+  -webkit-text-fill-color: #8a8a8a;
+  animation: none;
 }
-@keyframes vrpShimmer { from { background-position: 100% 0; } to { background-position: -120% 0; } }
+.vrp.is-active .vrp-details-label { color: #b0ada8; }
 .vrp-details-label { flex: none; color: var(--vrp-accent); font-size: 13px; font-weight: 500; }
 .vrp-chevron { flex: none; opacity: .65; transition: transform .2s ease; }
 .vrp.is-open .vrp-chevron { transform: rotate(90deg); }
-
-.vrp.is-active .vrp-label { color: var(--ink-2, var(--ink, #242424)); }
 
 /* Opens and closes smoothly. */
 .vrp-body-wrap {
@@ -194,13 +188,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .vrp-pulse { animation: none; }
-  .vrp.is-active .vrp-label-text {
-    animation: none;
-    background: none;
-    color: var(--ink-2, var(--ink, #242424));
-    -webkit-text-fill-color: currentColor;
-  }
+  .vrp-pulse, .think-spin { animation: none; }
   .vrp-body-wrap { transition: none; }
 }
 
