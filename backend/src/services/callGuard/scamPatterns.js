@@ -134,7 +134,8 @@ const CATEGORIES = [
       /\b(?:bank|card) (?:security|fraud|risk) (?:department|team|cell)\b/i,
       // Hinglish/Tanglish: "main aapke bank se bol raha hoon", "bank la irundhu pesuren"
       /\b(?:bank|police|cyber ?crime|customer care)\b[\s\S]{0,25}\b(?:se|say|la|il|irundhu)\b[\s\S]{0,25}\b(?:bol|bat|call|phone|pesu|pesuren|raha|rahi|hoon|hun|kar)/i,
-      /\b(?:main|mai|hum|naan|naa)\b[\s\S]{0,25}\b(?:bank|police|cyber)\b/i,
+      // "main bank ja raha hoon" is someone going to the bank, not claiming to be one.
+      /\b(?:main|mai|hum|naan|naa)\b[\s\S]{0,30}\b(?:bank|police|cyber)\b[\s\S]{0,30}\b(?:se|say|bol|call|phone|pesu|irundhu)\b/i,
       /(?:मैं|हम)[\s\S]{0,20}(?:बैंक|पुलिस|साइबर)/,
       /\b(?:soy|le llamo) de\b[\s\S]{0,25}\b(?:su banco|el banco|la polic[ií]a)\b/i,
     ],
@@ -154,7 +155,9 @@ const CATEGORIES = [
       /\b(?:within|in) (?:the next )?(?:\d{1,2}|two|three|five|ten|fifteen|thirty) (?:minutes?|hours?)\b[\s\S]{0,60}\b(?:otp|verify|confirm|blocked|suspended|pay|transfer)\b/i,
       /\b(?:do not|don'?t) (?:tell|inform|discuss with|hang up|disconnect|cut the call)\b[\s\S]{0,40}\b(?:anyone|bank|family|police|call)\b/i,
       /\b(?:kisi ko|kisiko|yaarukkum)\b[\s\S]{0,25}\b(?:mat|nahi|na|vendam|solla)\b/i,
-      /\b(?:immediately|right now|urgent(?:ly)?|turant|abhi|udane|seekiram)\b[\s\S]{0,40}\b(?:otp|verify|confirm|pay|transfer|share|bataiye|batao|sollunga)\b/i,
+      /\b(?:immediately|right now|urgent(?:ly)?|turant|udane|seekiram)\b[\s\S]{0,40}\b(?:otp|verify|confirm|pay|transfer|share|bataiye|batao|sollunga)\b/i,
+      // "abhi" just means "now". Pairing it with "confirm" flagged ordinary plans.
+      /\babhi\b[\s\S]{0,30}\b(?:otp|pay|transfer|bhejo|bhejiye|bataiye|batao|sollunga)\b/i,
       /(?:गिरफ्तार|ब्लॉक हो जाएगा|तुरंत)/,
       /\b(?:ser[aá] (?:bloqueada|suspendida)|de inmediato|ahora mismo)\b/i,
     ],

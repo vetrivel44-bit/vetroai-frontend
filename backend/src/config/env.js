@@ -150,8 +150,10 @@ module.exports = {
     googleMapsApiKey:    getEnv("GOOGLE_MAPS_API_KEY", ""),
     // Call Assistant (docs/vetroai-call-assistant.md). Speech-to-text and
     // translation share the Groq key; the spoken voice is Google Cloud TTS.
+    // The full Whisper model, not the turbo one: turbo mis-hears Tamil, Hindi
+    // and code-switched calls, and a wrong transcript makes the scam verdict wrong.
     googleTtsApiKey:       getEnv("GOOGLE_TTS_API_KEY",       ""),
-    callAsrModel:          getEnv("CALL_ASR_MODEL",           "whisper-large-v3-turbo"),
+    callAsrModel:          getEnv("CALL_ASR_MODEL",           "whisper-large-v3"),
     callTranslationModel:  getEnv("CALL_TRANSLATION_MODEL",   getEnv("GROQ_MODEL", "llama-3.3-70b-versatile")),
     // The composer's microphone (POST /api/transcribe): what was said, typed
     // into the message box. The full Whisper model, for its accuracy across

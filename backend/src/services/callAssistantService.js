@@ -72,15 +72,20 @@ async function transcribe({ buffer, filename, mimetype, language }) {
   }
 
   const file = await Groq.toFile(buffer, filename || "call-recording.webm", { type: mimetype || "audio/webm" });
+  const spoken = asrLanguage(language);
   let response;
   try {
     response = await groqClient.audio.transcriptions.create({
       file,
       model: config.callAsrModel,
       response_format: "verbose_json",
+      temperature: 0,
+      // A short example in the call's language, so OTP, CVV and the romanised
+      // demand verbs come back spelled the way the detector looks for them.
+      prompt: asrPrompt(spoken),
       // Omitted entirely when the user has not picked one, which is what makes
       // the recogniser auto-detect the language (spec §5.1).
-      ...(language ? { language } : {}),
+      ...(spoken ? { language: spoken } : {}),
     });
   } catch (err) {
     logger.error("callAssistant.transcribe.failed", { error: err?.message, status: err?.status });
@@ -89,10 +94,7 @@ async function transcribe({ buffer, filename, mimetype, language }) {
       : "Could not transcribe this recording. Check the audio format and try again.", "ASR_FAILED");
   }
 
-  const segments = Array.isArray(response?.segments) ? response.segments : [];
-  const turns = segments.length
-    ? segments.map((segment) => ({ text: String(segment.text || "").trim(), at: Number(segment.start) || 0 }))
-    : [{ text: String(response?.text || "").trim(), at: 0 }];
+  const turns = heardTurns(response).filter((turn) => turn.text !== asrPrompt(spoken));
 
   // Redact immediately. From this point on the raw transcript is unreachable.
   const redactedTurns = turns
@@ -123,6 +125,63 @@ const LANGUAGE_NAMES = {
 };
 
 const languageName = (code) => LANGUAGE_NAMES[String(code || "").toLowerCase().split("-")[0]] || code;
+
+const ASR_PROMPTS = {
+  en: "This is your bank. Please share the OTP and the CVV. Your account will be blocked. Do not install AnyDesk.",
+  hi: "Main aapke bank se bol raha hoon. OTP bataiye. Aapka card block ho jayega.",
+  ta: "Naan bank la irundhu pesuren. OTP sollunga. Ungaloda account block aagidum.",
+  te: "Mee bank nundi call chestunnanu. OTP cheppandi.",
+  ml: "Bankil ninnu vilikkunnu. OTP parayumo.",
+  kn: "Bank inda call madtiddini. OTP heli.",
+  mr: "Mi tumchya banketun boltoy. OTP sanga.",
+  bn: "Ami apnar bank theke bolchi. OTP bolun.",
+};
+// Whisper invents these on silence and on hold music. They are not part of the call.
+const HALLUCINATION = /^(?:thanks for watching[.!]?|thank you(?: for watching)?[.!]?|please subscribe[.!]?|subtitles by(?:\s+\S+)?|amara\.org|www\.\S*|you[.!]?|bye[.!]?|[.\s…]+)$/i;
+
+function asrLanguage(language) {
+  const code = String(language || "").toLowerCase().split(/[-_]/)[0];
+  return LANGUAGE_NAMES[code] ? code : "";
+}
+
+function asrPrompt(language) {
+  return ASR_PROMPTS[language] || "OTP, CVV, UPI PIN, AnyDesk, account blocked, verification code.";
+}
+
+/** Drop silence hallucinations and the loop where Whisper repeats one short line. */
+function heardTurns(response) {
+  const segments = Array.isArray(response?.segments) ? response.segments : [];
+  const raw = segments.length
+    ? segments.map((segment) => ({ text: String(segment.text || "").trim(), at: Number(segment.start) || 0 }))
+    : [{ text: String(response?.text || "").trim(), at: 0 }];
+  const turns = [];
+  for (const turn of raw) {
+    if (!turn.text || HALLUCINATION.test(turn.text)) continue;
+    const prev = turns[turns.length - 1];
+    if (prev && prev.text.toLowerCase() === turn.text.toLowerCase() && turn.text.length < 48) continue;
+    turns.push(turn);
+  }
+  return turns;
+}
+
+/** Numbered lines when the model obeyed; otherwise the lines in order. A blank translation is a failed one. */
+function alignTranslations(raw, count) {
+  const byIndex = new Map();
+  for (const line of String(raw || "").split("\n")) {
+    const match = line.match(/^\s*(\d+)\s*[.):\-]\s*(.*)$/);
+    if (match && match[2].trim()) byIndex.set(Number(match[1]), match[2].trim());
+  }
+  if (count > 0 && Array.from({ length: count }, (_, i) => byIndex.has(i + 1)).every(Boolean)) {
+    return Array.from({ length: count }, (_, i) => byIndex.get(i + 1));
+  }
+  const lines = String(raw || "")
+    .split("\n")
+    .map((line) => line.replace(/^\s*(?:\d+\s*[.):\-]|[-*•])\s*/, "").trim())
+    .filter((line) => line && !/^(here (?:is|are)|translation|translated)\b/i.test(line));
+  if (lines.length === count) return lines;
+  if (count === 1 && lines.length) return [lines.join(" ")];
+  return Array.from({ length: count }, (_, i) => byIndex.get(i + 1) || lines[i] || "");
+}
 
 /**
  * Translate already-redacted call text.
@@ -178,12 +237,7 @@ async function translate({ texts, targetLanguage, sourceLanguage }) {
   }
 
   const raw = completion?.choices?.[0]?.message?.content || "";
-  const byIndex = new Map();
-  for (const line of raw.split("\n")) {
-    const match = line.match(/^\s*(\d+)\s*[.)]\s*(.*)$/);
-    if (match) byIndex.set(Number(match[1]), match[2].trim());
-  }
-  const translations = items.map((_, i) => byIndex.get(i + 1) ?? "");
+  const translations = alignTranslations(raw, items.length);
 
   // A model can still echo something it should not have. Redact the output too.
   return {

@@ -140,11 +140,33 @@ test("normal calls do not trip the classifier", () => {
   }
 });
 
+test("ordinary plans and a trip to the bank are not a scam script", () => {
+  const benign = [
+    "abhi meeting confirm karo",
+    "main bank ja raha hoon",
+    "I am calling from your bank",
+  ];
+  // A bank introducing itself is a weak signal, not a warning on its own.
+  assert.deepEqual(matchCategories(benign[0]), [], benign[0]);
+  assert.deepEqual(matchCategories(benign[1]), [], benign[1]);
+  const intro = guard.analyzeUtterance({ speaker: "caller", text: benign[2] });
+  assert.equal(intro.action, guard.ACTION.NONE);
+  assert.equal(intro.matches[0].id, "authority_claim");
+  const result = guard.analyzeTranscript({ turns: [{ speaker: "caller", text: benign[2] }] });
+  assert.match(result.summary, /not a scam/i);
+});
+
 test("the caller asking for an OTP triggers a hard interrupt", () => {
   const result = guard.analyzeUtterance({ speaker: "caller", text: "Please share the OTP you received" });
   assert.equal(result.action, guard.ACTION.HARD_INTERRUPT);
   assert.equal(result.riskLevel, "critical");
   assert.match(result.spokenWarning, /do not share/i);
+});
+
+test("a threat on its own is still a warning", () => {
+  const result = guard.analyzeUtterance({ speaker: "caller", text: "your account will be blocked in ten minutes, do not tell anyone" });
+  assert.equal(result.action, guard.ACTION.SOFT_WARNING);
+  assert.ok(result.matches.some((m) => m.id === "urgency_pressure"));
 });
 
 test("the user reading out a code mutes their own microphone", () => {

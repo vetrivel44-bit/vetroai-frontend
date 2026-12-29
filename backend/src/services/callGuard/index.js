@@ -83,10 +83,12 @@ function analyzeUtterance({ text, speaker = CALLER } = {}) {
   // A code being read out is scored differently depending on who is speaking.
   // From the caller it is context; from the user it is the moment the money is
   // lost, and it is the one condition that mutes the user's own microphone.
+  // A single weak line ("this is your bank") is noted, not treated as a scam.
+  // Urgency on its own, two weak signals together, or anything high/critical, is.
+  const mediums = matches.filter((m) => m.severity === "medium").length;
   let action = ACTION.NONE;
-  if (matches.some((m) => m.severity === "critical")) action = ACTION.HARD_INTERRUPT;
-  else if (matches.some((m) => m.severity === "high")) action = ACTION.HARD_INTERRUPT;
-  else if (matches.length) action = ACTION.SOFT_WARNING;
+  if (matches.some((m) => m.severity === "critical" || m.severity === "high")) action = ACTION.HARD_INTERRUPT;
+  else if (score >= 20 || mediums >= 2) action = ACTION.SOFT_WARNING;
 
   if (who === USER && criticalEntities.length) {
     action = maxAction(action, ACTION.MUTE_OUTBOUND);
@@ -183,6 +185,10 @@ function maskNumber(number) {
 
 function summarize({ riskLevel, flags, disclosureDetected }) {
   if (riskLevel === RISK.NONE) return "No scam indicators found in this call.";
+  const onlyWeak = flags.length === 1 && flags[0].severity === "medium" && riskLevel === RISK.LOW;
+  if (onlyWeak) {
+    return `Only a weak signal (${flags[0].label.toLowerCase()}). That on its own is not a scam — a real caller can say it. It becomes one if they then ask for a code, a PIN, an app install or a payment.`;
+  }
   const tactics = flags.map((f) => f.label.toLowerCase());
   const tacticText = tactics.length > 1
     ? `${tactics.slice(0, -1).join(", ")} and ${tactics[tactics.length - 1]}`

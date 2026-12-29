@@ -91,6 +91,7 @@ export default function CallAssistant({ apiBase, onClose }) {
   const [analysis, setAnalysis] = useState(null);
   const [sourceLabel, setSourceLabel] = useState("");
   const [targetLanguage, setTargetLanguage] = useState("en");
+  const [callLanguage, setCallLanguage] = useState("");
   const [translations, setTranslations] = useState({});
   const [history, setHistory] = useState(loadHistory);
 
@@ -187,6 +188,7 @@ export default function CallAssistant({ apiBase, onClose }) {
     try {
       const form = new FormData();
       form.append("recording", file);
+      if (callLanguage) form.append("language", callLanguage);
       const response = await fetch(`${apiBase}/call-assistant/transcribe`, { method: "POST", body: form });
       if (!response.ok) throw new Error(await readError(response));
       const body = await response.json();
@@ -389,6 +391,13 @@ export default function CallAssistant({ apiBase, onClose }) {
 
       <section className="ca-card">
         <div className="ca-step"><span>1</span> The call</div>
+        <label className="ca-lang">
+          <span>Language spoken on the call</span>
+          <select value={callLanguage} onChange={(e) => setCallLanguage(e.target.value)} disabled={!!busy}>
+            <option value="">Auto — often wrong for Tamil and Hindi</option>
+            {LANGUAGES.map((language) => <option key={language.code} value={language.code}>{language.name}</option>)}
+          </select>
+        </label>
         <div className="ca-sources">
           <label className={`ca-drop ${featureOff("transcription") ? "disabled" : ""}`}>
             <Upload size={22} />
