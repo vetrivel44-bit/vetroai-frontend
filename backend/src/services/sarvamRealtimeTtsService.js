@@ -103,15 +103,18 @@ async function streamSpeech({ text, rate, languageCode }, res) {
 
 function conversationalSettings(text = "") {
   const clean = String(text);
-  const excited = /!{1,}|(?:\b(?:amazing|awesome|excited|fantastic|great|wonderful|woohoo)\b)/i.test(clean);
-  const warm = /(?:\b(?:sorry|understand|care|here for you|take your time|it's okay|you can)\b)/i.test(clean);
-  const question = /\?$/.test(clean.trim());
-  return {
-    pace: excited ? 1.12 : warm ? 0.96 : question ? 1.02 : 1.06,
-    pitch: excited ? 0.05 : warm ? -0.03 : question ? 0.02 : 0,
-    loudness: excited ? 1.06 : warm ? 0.98 : 1,
-    temperature: excited ? 0.78 : warm ? 0.68 : 0.72,
-  };
+  const excited = /!|(?:\b(?:wow|yay|amazing|awesome|wonderful|fantastic|congrats|congratulations|love this|so happy|so glad|can't wait|lets go|let's go)\b)|(?:ஆஹா|அருமை|வாவ்|சூப்பர்|வா|वाह|बढ़िया|मज़ा|खुश|शानदार|बहुत अच्छा)/i.test(clean);
+  const playful = /(?:\b(?:haha|hehe|lol|kidding|funny|teasing)\b)|(?:சிரி|மஜா|हँस|मजाक)/i.test(clean);
+  const sad = /(?:\b(?:sorry|oh no|that's hard|that's tough|that's awful|i'm sad|so sad|condolence|miss you|i'm here)\b)|(?:சோகம்|வருத்தம்|பாவம்|दुख|अफ़सोस|माफ़|दुखी)/i.test(clean);
+  const warm = /(?:\b(?:take your time|it's okay|i get it|that makes sense|proud of you|i understand)\b)|(?:ஆறுதல்|பரவாயில்லை|चिंता मत|कोई बात नहीं)/i.test(clean);
+  const question = /\?\s*$/.test(clean.trim());
+  if (excited) return { pace: 1.12, pitch: 0.08, loudness: 1.12, temperature: 0.86 };
+  if (playful) return { pace: 1.08, pitch: 0.06, loudness: 1.06, temperature: 0.84 };
+  if (sad) return { pace: 0.92, pitch: -0.07, loudness: 0.9, temperature: 0.7 };
+  if (warm) return { pace: 0.98, pitch: -0.02, loudness: 0.98, temperature: 0.76 };
+  if (question) return { pace: 1.04, pitch: 0.05, loudness: 1.02, temperature: 0.8 };
+  // A friend on the phone, not a flat news reader.
+  return { pace: 1.05, pitch: 0.03, loudness: 1.03, temperature: 0.8 };
 }
 
 function attachRealtimeTts(server) {
@@ -198,7 +201,7 @@ function attachRealtimeTts(server) {
             output_audio_bitrate: "128k",
             speech_sample_rate: 22050,
             min_buffer_size: 30,
-            max_chunk_length: 150,
+            max_chunk_length: 60,
             enable_preprocessing: true,
           },
         });
