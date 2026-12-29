@@ -3,7 +3,7 @@
 // and a full-screen view.
 import { useEffect, useRef, useState } from "react";
 import { Download, Share2, Pencil, Maximize2, X, ArrowUp, Shuffle } from "lucide-react";
-import { IMAGE_MODEL_NAME } from "../../lib/imageGen";
+import { downloadImage, safeImageName } from "../../utils/mediaDownloads";
 import { useFullscreenView, onPage } from "../../lib/fullscreenView";
 import "./GeneratedImage.css";
 
@@ -39,20 +39,48 @@ export function ImageGenLoader({ mode = "create", sourceUrl }) {
   );
 }
 
-const fileName = (prompt) => {
-  const slug = String(prompt || "image").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "image";
-  return `vetroai-${slug}.png`;
-};
-
 async function toBlob(src) {
   const res = await fetch(src);
   if (!res.ok) throw new Error("Could not read the image.");
   return res.blob();
 }
 
+function ImageDownload({ src, prompt, busy, onNotify }) {
+  const [open, setOpen] = useState(false);
+  const [working, setWorking] = useState(false);
+  const download = async (format) => {
+    if (working) return;
+    setWorking(true);
+    try {
+      await downloadImage(src, safeImageName(prompt, format), format);
+      setOpen(false);
+    } catch {
+      onNotify?.("Download failed. Try again.", "error", 2500);
+    } finally {
+      setWorking(false);
+    }
+  };
+  return (
+    <span className="gi-download-wrap">
+      <button type="button" className="gi-btn gi-download-btn" onClick={() => setOpen((value) => !value)} disabled={busy || working} title="Download image" aria-label="Download image" aria-expanded={open}>
+        <Download size={15} />
+      </button>
+      {open && (
+        <span className="gi-download-menu" role="menu">
+          {["png", "jpg", "webp"].map((format) => (
+            <button type="button" role="menuitem" key={format} onClick={() => download(format)} disabled={working}>
+              {working ? "Preparing…" : format.toUpperCase()}
+            </button>
+          ))}
+        </span>
+      )}
+    </span>
+  );
+}
+
 /** A finished image with its actions. onEdit(changes) asks for an edited copy. */
 // onVariation: "More like this", a new image from the same request.
-export function GeneratedImage({ src, prompt, caption, onEdit, onVariation, onNotify, busy }) {
+export function GeneratedImage({ src, prompt, onEdit, onVariation, onNotify, busy }) {
   const [loaded, setLoaded] = useState(false);
   const [editing, setEditing] = useState(false);
   const [changes, setChanges] = useState("");
@@ -67,23 +95,10 @@ export function GeneratedImage({ src, prompt, caption, onEdit, onVariation, onNo
   // Over the whole page; Escape, Back, ✕ or a tap outside close it.
   useFullscreenView(fullscreen, () => setFullscreen(false));
 
-  const download = async () => {
-    try {
-      const url = URL.createObjectURL(await toBlob(src));
-      const a = Object.assign(document.createElement("a"), { href: url, download: fileName(prompt) });
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
-    } catch {
-      notify("Download failed. Try again.", "error");
-    }
-  };
-
   const share = async () => {
     try {
       const blob = await toBlob(src);
-      const file = new File([blob], fileName(prompt), { type: blob.type || "image/png" });
+      const file = new File([blob], safeImageName(prompt), { type: blob.type || "image/png" });
       if (navigator.canShare?.({ files: [file] })) {
         await navigator.share({ files: [file], title: prompt || "Image from VetroAI" });
         return;
@@ -93,7 +108,7 @@ export function GeneratedImage({ src, prompt, caption, onEdit, onVariation, onNo
         notify("Image copied — paste it anywhere to share", "success");
         return;
       }
-      await download();
+      await downloadImage(src, safeImageName(prompt), "png");
     } catch (err) {
       if (err?.name !== "AbortError") notify("Sharing isn't available here. Download it instead.", "error");
     }
@@ -110,7 +125,6 @@ export function GeneratedImage({ src, prompt, caption, onEdit, onVariation, onNo
 
   return (
     <div className="gi-wrap" data-no-image-tools>
-      {caption && <p className="gi-caption">{caption}</p>}
       <div className={`gi-frame${loaded ? " is-loaded" : ""}`}>
         <img
           ref={imgRef}
@@ -136,9 +150,8 @@ export function GeneratedImage({ src, prompt, caption, onEdit, onVariation, onNo
             <Shuffle size={15} /> More like this
           </button>
         )}
-        <button type="button" className="gi-btn" onClick={download}><Download size={15} /> Download</button>
         <button type="button" className="gi-btn" onClick={share}><Share2 size={15} /> Share</button>
-        <span className="gi-model">{IMAGE_MODEL_NAME}</span>
+        <ImageDownload src={src} prompt={prompt} busy={busy} onNotify={notify} />
       </div>
 
       {editing && (
@@ -159,8 +172,8 @@ export function GeneratedImage({ src, prompt, caption, onEdit, onVariation, onNo
         <div className="gi-lightbox" onClick={() => setFullscreen(false)} role="dialog" aria-modal="true" aria-label="Image full size" data-no-image-tools="">
           <img src={src} alt={prompt || "Generated image"} onClick={(e) => e.stopPropagation()} />
           <div className="gi-lightbox-bar" onClick={(e) => e.stopPropagation()}>
-            <button type="button" className="gi-btn gi-btn-dark" onClick={download}><Download size={15} /> Download</button>
             <button type="button" className="gi-btn gi-btn-dark" onClick={share}><Share2 size={15} /> Share</button>
+            <ImageDownload src={src} prompt={prompt} busy={busy} onNotify={notify} />
             <button type="button" className="gi-icon-btn gi-btn-dark" onClick={() => setFullscreen(false)} aria-label="Close"><X size={18} /></button>
           </div>
         </div>

@@ -11,6 +11,10 @@ function clearProviderKeys() {
     "agnesApiKey",
     "airouterApiKey",
     "geminiApiKey",
+    "mistralApiKey",
+    "sarvamApiKey",
+    "bedrockApiKey",
+    "fableRapidApiKey",
   ]) config[key] = "";
 }
 

@@ -57,7 +57,8 @@
     "remark-gfm": "^4.0.1",
     "remark-math": "^6.0.0",
     "smiles-drawer": "^2.4.1",
-    "three": "^0.185.1"
+    "three": "^0.185.1",
+    "xlsx": "^0.18.5"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.1",

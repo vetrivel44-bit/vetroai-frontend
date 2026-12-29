@@ -12,17 +12,21 @@ const FORMAT_PATTERNS = [
   ["docx", /\b(word|docx?|ms ?word)\b/i],
   ["xlsx", /\b(excel|xlsx?|spreadsheet|sheet)\b/i],
   ["csv", /\bcsv\b/i],
+  ["txt", /\b(text|txt)\b/i],
+  ["md", /\b(markdown|md)\b/i],
+  ["html", /\bhtml\b/i],
+  ["json", /\bjson\b/i],
 ];
 const FILE_VERBS = /\b(download|export|save|give|provide|create|make|generate|send|convert|prepare)\b/i;
-const FORMAT_PHRASE = /\b(as|in|into|to)\s+(an?\s+)?(pdf|word|docx?|excel|xlsx|csv|spreadsheet)\b/i;
+const FORMAT_PHRASE = /\b(as|in|into|to)\s+(an?\s+)?(pdf|word|docx?|excel|xlsx|csv|spreadsheet|txt|text|markdown|md|html|json)\b/i;
 
 // With a file attached, "pdf" often names that file ("answer the questions in
 // this pdf"): then only a plain ask for a file counts — "answer them in PDF",
 // "give me a pdf", "as a Word file", "pdf format", "download".
 const FILE_ASK = new RegExp([
-  String.raw`\b(as|in|into|to)\s+(an?\s+)?(pdf|word|docx?|excel|xlsx|csv)\b(?!\s+(file\s+|document\s+)?(i|that|which|attached|above|below|uploaded)\b)`,
-  String.raw`\b(give|send|make|create|generate|prepare|export|want|need)\s+(me\s+)?(it\s+|them\s+|this\s+|the\s+answers?\s+)?(as\s+)?(an?\s+)?(pdf|word|docx|excel|xlsx)\b(?!\s+(i|that|which|attached|above|below|uploaded)\b)`,
-  String.raw`\b(pdf|word|docx|excel)\s+(format|version|copy)\b`,
+  String.raw`\b(as|in|into|to)\s+(an?\s+)?(pdf|word|docx?|excel|xlsx|csv|txt|text|markdown|md|html|json)\b(?!\s+(file\s+|document\s+)?(i|that|which|attached|above|below|uploaded)\b)`,
+  String.raw`\b(give|send|make|create|generate|prepare|export|want|need)\s+(me\s+)?(it\s+|them\s+|this\s+|the\s+answers?\s+)?(as\s+)?(an?\s+)?(pdf|word|docx|excel|xlsx|csv|txt|text|markdown|md|html|json)\b(?!\s+(i|that|which|attached|above|below|uploaded)\b)`,
+  String.raw`\b(pdf|word|docx|excel|csv|txt|text|markdown|md|html|json)\s+(format|version|copy)\b`,
   String.raw`\bdownload(able)?\b`,
 ].join("|"), "i");
 
@@ -34,7 +38,7 @@ export function requestedFileFormats(text = "", { attached = false } = {}) {
   return FORMAT_PATTERNS.filter(([, rx]) => rx.test(value)).map(([format]) => format);
 }
 
-const FORMAT_LABELS = { pdf: "PDF", docx: "Word", xlsx: "Excel", csv: "CSV" };
+const FORMAT_LABELS = { pdf: "PDF", docx: "Word", xlsx: "Excel", csv: "CSV", txt: "Text", md: "Markdown", html: "HTML", json: "JSON" };
 
 // Extra instruction sent with a turn that asks for a file, so the model writes
 // the document itself instead of saying it can't attach files.
@@ -44,10 +48,14 @@ export function fileRequestInstruction(formats = []) {
   const wantsSheet = formats.some((f) => f === "xlsx" || f === "csv");
   return [
     `[FILE REQUEST] The user wants this as a downloadable ${names} file. VetroAI converts your reply into that file automatically and shows download buttons under it, so never say you cannot create, attach or send files.`,
-    "Reply with the complete document itself, written in clean Markdown: a single # title, ## section headings, short paragraphs, bullet or numbered lists, and **bold** for key terms.",
+    formats.length === 1 && ["json", "html"].includes(formats[0])
+      ? "Return only the requested document format with the complete answer."
+      : "Reply with the complete document itself, written in clean Markdown: a single # title, ## section headings, short paragraphs, bullet or numbered lists, and **bold** for key terms.",
     wantsSheet
       ? "Put all tabular data in Markdown tables (header row + separator row) — each table becomes a sheet with real columns."
       : "Use Markdown tables for any tabular data.",
+    formats.length === 1 && formats[0] === "json" ? "Return a valid JSON document with the complete answer as its content; do not wrap it in a code block." : "",
+    formats.length === 1 && formats[0] === "html" ? "Return a complete HTML document with the answer in its body; do not wrap it in a code block." : "",
     "Do not wrap the document in a code block, and keep any chat before it to one short line.",
     formats.some((f) => f === "pdf" || f === "docx") ? DOCUMENT_LAYOUT_INSTRUCTION : "",
   ].filter(Boolean).join(" ");
@@ -256,8 +264,11 @@ export function documentTitle(markdown = "", fallback = "VetroAI document") {
   return (heading ? runsText(heading.runs) : fallback).slice(0, 80) || fallback;
 }
 
-export const safeFileName = (title, ext) =>
-  `${String(title).replace(/[^\p{L}\p{M}\p{N}_ -]+/gu, "").trim().replace(/\s+/g, "-").slice(0, 60) || "vetroai-document"}.${ext}`;
+export const safeFileName = (title, ext) => {
+  const base = String(title).replace(/[^\p{L}\p{M}\p{N}_ -]+/gu, "").trim().replace(/\s+/g, "-").slice(0, 60) || "vetroai-document";
+  const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+  return `${base}-${stamp}.${ext}`;
+};
 
 export function saveBlob(blob, filename) {
   const url = URL.createObjectURL(blob);
@@ -461,8 +472,8 @@ async function mathImage(katex, htmlToImage, latex, displayMode, fontEmbedCSS) {
 
 // `book`: a long document read like a book (a course): every ## section
 // starts on a new page, and pages are numbered.
-export async function exportPdf(markdown, { book = false } = {}) {
-  const filename = safeFileName(documentTitle(markdown), "pdf");
+export async function exportPdf(markdown, { book = false, filename: requestedFilename } = {}) {
+  const filename = requestedFilename || safeFileName(documentTitle(markdown), "pdf");
   const needsBrowserLayout = hasMath(parseMarkdownBlocks(markdown)) || !isPdfSafe(toPdfText(stripChatPreamble(markdown)));
   // A finished document (a cover with its details, figures), or one with
   // formulas or another script: laid out by the browser as a report, with a
@@ -636,7 +647,7 @@ export async function exportPdf(markdown, { book = false } = {}) {
 
 // ── Word (.docx) ──────────────────────────────────────────────────────────────
 
-export async function exportDocx(markdown) {
+export async function exportDocx(markdown, { filename: requestedFilename } = {}) {
   const docx = await import("docx");
   const { Document, Packer, Paragraph, TextRun, ImageRun, AlignmentType, HeadingLevel, Table, TableRow, TableCell, WidthType, ExternalHyperlink, BorderStyle, ShadingType } = docx;
   // Drawings and charts (```sketch, ```mermaid, ```plot, chart JSON...) go in
@@ -791,7 +802,7 @@ export async function exportDocx(markdown) {
     sections: [{ children: children.length ? children : [new Paragraph({ children: [new TextRun(markdown)] })] }],
   });
   const blob = await Packer.toBlob(wordDocument);
-  saveBlob(blob, safeFileName(documentTitle(markdown), "docx"));
+  saveBlob(blob, requestedFilename || safeFileName(documentTitle(markdown), "docx"));
 }
 
 // ── Excel (.xlsx) / CSV ───────────────────────────────────────────────────────
@@ -815,23 +826,12 @@ export function spreadsheetTables(markdown = "") {
 
 const numeric = (value) => (/^-?\d+(\.\d+)?$/.test(String(value).replace(/,/g, "")) ? Number(String(value).replace(/,/g, "")) : value);
 
-// SheetJS is ~1 MB, so it's fetched the first time someone exports a
-// spreadsheet rather than with the app.
-const XLSX_URL = "https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js";
 let xlsxLoading = null;
 function loadXlsx() {
-  if (window.XLSX) return Promise.resolve(window.XLSX);
-  xlsxLoading ||= new Promise((resolve, reject) => {
-    const script = document.createElement("script");
-    script.src = XLSX_URL;
-    script.async = true;
-    script.onload = () => (window.XLSX ? resolve(window.XLSX) : reject(new Error("The spreadsheet library didn't load.")));
-    script.onerror = () => {
-      xlsxLoading = null;
-      script.remove();
-      reject(new Error("The spreadsheet library didn't load. Check your connection and try again."));
-    };
-    document.head.appendChild(script);
+  if (typeof window !== "undefined" && window.XLSX) return Promise.resolve(window.XLSX);
+  xlsxLoading ||= import("xlsx").then((module) => module.default || module).catch((error) => {
+    xlsxLoading = null;
+    throw error;
   });
   return xlsxLoading;
 }
@@ -880,9 +880,8 @@ function sheetNamesOf(markdown) {
   return names;
 }
 
-export async function exportXlsx(markdown) {
-  const XLSX = await loadXlsx();
-  XLSX.writeFile(workbookOf(XLSX, markdown, sheetNamesOf(markdown)), safeFileName(documentTitle(markdown), "xlsx"));
+export async function exportXlsx(markdown, { filename: requestedFilename } = {}) {
+  saveBlob(await xlsxBlobFromMarkdown(markdown), requestedFilename || safeFileName(documentTitle(markdown), "xlsx"));
 }
 
 /** Every Markdown table as a sheet (named by the "###" heading above it), as an .xlsx Blob. */
@@ -904,16 +903,44 @@ export async function xlsxBlob(rows, sheetName = "Sheet1") {
   return new Blob([data], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
 }
 
-export function exportCsv(markdown) {
+export function exportCsv(markdown, { filename: requestedFilename } = {}) {
   const [rows] = spreadsheetTables(markdown);
   const csv = rows.map((row) => row.map((cell) => `"${String(cell ?? "").replace(/"/g, '""')}"`).join(",")).join("\r\n");
-  saveBlob(new Blob(["﻿" + csv], { type: "text/csv;charset=utf-8" }), safeFileName(documentTitle(markdown), "csv"));
+  saveBlob(new Blob(["﻿" + csv], { type: "text/csv;charset=utf-8" }), requestedFilename || safeFileName(documentTitle(markdown), "csv"));
 }
 
-export function exportDocument(format, markdown) {
-  if (format === "pdf") return exportPdf(markdown);
-  if (format === "docx") return exportDocx(markdown);
-  if (format === "xlsx") return exportXlsx(markdown);
-  if (format === "csv") return exportCsv(markdown);
+export function exportText(markdown, format = "txt", { filename: requestedFilename } = {}) {
+  const text = String(markdown || "").trim();
+  if (!text) throw new Error("There is no response content to export.");
+  const kind = format === "markdown" ? "md" : format === "text" ? "txt" : format;
+  if (kind === "html") {
+    const html = /^\s*(?:<!doctype|<html)\b/i.test(text)
+      ? text
+      : `<!doctype html><meta charset="utf-8"><title>${escapeHtml(documentTitle(text))}</title><main style="max-width:800px;margin:40px auto;font:16px/1.65 system-ui;white-space:pre-wrap">${escapeHtml(text)}</main>`;
+    saveBlob(new Blob([html], { type: "text/html;charset=utf-8" }), requestedFilename || safeFileName(documentTitle(text), "html"));
+    return;
+  }
+  if (kind === "json") {
+    let json = text;
+    try { JSON.parse(text); } catch { json = JSON.stringify({ content: text }, null, 2); }
+    saveBlob(new Blob([json], { type: "application/json;charset=utf-8" }), requestedFilename || safeFileName(documentTitle(text), "json"));
+    return;
+  }
+  const extension = kind === "md" ? "md" : "txt";
+  const type = extension === "md" ? "text/markdown;charset=utf-8" : "text/plain;charset=utf-8";
+  saveBlob(new Blob([text], { type }), requestedFilename || safeFileName(documentTitle(text), extension));
+}
+
+export function exportDocument(format, markdown, options = {}) {
+  const requested = String(format || "txt").toLowerCase();
+  const kind = requested === "word" || requested === "doc" ? "docx"
+    : requested === "excel" || requested === "spreadsheet" ? "xlsx"
+      : requested === "markdown" ? "md"
+        : requested === "text" ? "txt" : requested;
+  if (kind === "pdf") return exportPdf(markdown, options);
+  if (kind === "docx") return exportDocx(markdown, options);
+  if (kind === "xlsx") return exportXlsx(markdown, options);
+  if (kind === "csv") return exportCsv(markdown, options);
+  if (["txt", "md", "html", "json"].includes(kind)) return exportText(markdown, kind, options);
   throw new Error(`Unsupported format: ${format}`);
 }
