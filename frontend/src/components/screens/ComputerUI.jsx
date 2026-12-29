@@ -34,7 +34,7 @@ import { settleResearch } from "../../lib/research";
 import { mergeBrowseEvent } from "../../lib/browseLog";
 import {
   CONFIRM_PROMPT, FINISH_INSTRUCTIONS, GRID_INSTRUCTIONS, OPEN_INSTRUCTIONS, EXPECT_INSTRUCTIONS, USER_MOVED_NOTE, checkLastAction, MAX_ACTION_ERRORS, STEP_RETRY_DELAYS_MS, THUMB, UNCHANGED_AT_MOST, actionErrorText, changedPixels, describeAgentAction,
-  directBrowseUrl, doneVerdict, finalMessage, grayscale, screenMovedOn, waitForHandsOff, gridToPixels, isControlStopped, isStuck, normalizeKeyAction, performDesktopAction, prepareTypeAction, TYPE_INSTRUCTIONS, retryableStatus, stepLabel,
+  directBrowseUrl, doneVerdict, finalMessage, grayscale, screenMovedOn, waitForHandsOff, gridToPixels, isControlStopped, isStuck, normalizeKeyAction, parseAgentAction, performDesktopAction, prepareTypeAction, TYPE_INSTRUCTIONS, retryableStatus, stepLabel,
 } from "../../lib/screenAgent";
 import { DESKTOP_CONTROL_REQUEST, LIVE_BROWSE_REQUEST, decideScreenTask, wantsScreenControl } from "../../lib/screenIntent";
 import { humanStep, isFollowUp, lastGoal, threadFor, youTubeShortcut } from "../../lib/computerRouting";
@@ -106,7 +106,7 @@ const STORE_KEY = "vetroai_cowork_tasks_v2";
 // CI publishes a ready-to-run installer per desktop-v* tag, so this points at
 // a download rather than asking anyone to build it.
 const COMPANION_DOWNLOAD_URL = "https://github.com/vetrivel44-bit/vetroai-frontend/releases/latest";
-const RISKY_ACTION = /\b(send|email|message|post|publish|buy|purchase|pay|book|delete|remove|upload|submit|login|sign in|change password|share|play|open)\b/i;
+const RISKY_ACTION = /\b(send|email|message|post|publish|buy|purchase|pay|book|delete|remove|upload|submit|login|sign in|change password|share)\b/i;
 const NEARBY_REQUEST = /\b(near me|nearby|nearest|closest|around me|current location|near my location)\b/i;
 const YOUTUBE_REQUEST = /(?:\b(?:open|go to)\s+(?:youtube|yt)\b[\s\S]*?\bplay\s+(.+)|\bplay\s+(.+?)\s+(?:on|in)\s+(?:youtube|yt)\b|\b(?:youtube|yt)\s+(?:play|search)\s+(.+))/i;
 const WORD_REQUEST = /\b(?:word document|word doc|microsoft word)\b|\.docx?\b/i;
@@ -295,19 +295,6 @@ function withPreviewErrorCapture(html) {
   if (/<head[^>]*>/i.test(doc)) return doc.replace(/<head[^>]*>/i, (tag) => `${tag}${PREVIEW_ERROR_CAPTURE}`);
   if (/<html[^>]*>/i.test(doc)) return doc.replace(/<html[^>]*>/i, (tag) => `${tag}${PREVIEW_ERROR_CAPTURE}`);
   return `${PREVIEW_ERROR_CAPTURE}${doc}`;
-}
-
-// One JSON action object per screen-control step — see AIOrchestrator's
-// "computer_use" system prompt for the exact schema this must match.
-function parseAgentAction(text) {
-  const match = String(text || "").match(/\{[\s\S]*\}/);
-  if (!match) return null;
-  try {
-    const action = JSON.parse(match[0]);
-    return action && typeof action.action === "string" ? action : null;
-  } catch {
-    return null;
-  }
 }
 
 // Speaks each step as the agent takes it, so a run reads as something
@@ -716,13 +703,14 @@ export default function ComputerUI({ onClose, onUpgrade }) {
       // A whole single-file website runs well past the backend's default
       // 2,048-token reply, which cut it off mid-code (no closing fence, so no
       // preview). Ask for room up front.
+      const searching = !isWebsiteRequest && (Boolean(directBrowseUrl(prompt)) || /\b(search|look up|find out|latest|news|compare)\b/i.test(prompt));
       const maxTokens = isWebsiteRequest ? "16384" : "8192";
       const sendChat = async (input, messages, first) => {
         const body = new FormData();
         body.append("provider", "gemini");
         // A full-site build gets routed through Design mode's battle-tested
         // single-file HTML system prompt instead of the generic task prompt below.
-        body.append("mode", isWebsiteRequest ? "design" : "code_exec");
+        body.append("mode", isWebsiteRequest ? "design" : searching ? "deep_search" : "code_exec");
         body.append("input", input);
         body.append("messages", JSON.stringify(messages));
         body.append("maxTokens", maxTokens);
@@ -1308,9 +1296,12 @@ export default function ComputerUI({ onClose, onUpgrade }) {
     if (!files.length && route !== "continue" && !youTubeShortcut(prompt, YOUTUBE_REQUEST) && !WEBSITE_REQUEST.test(prompt)) {
       setStarting(true);
       const decision = await decideScreenTask(API, prompt).finally(() => setStarting(false));
-      if (decision.screen) {
-        if (hasDesktop) runComputerAgent(prompt, inThread());
-        else explainDesktopRequired(prompt);
+      if (decision.screen && hasDesktop) {
+        runComputerAgent(prompt, inThread());
+        return;
+      }
+      if (decision.screen && !directBrowseUrl(prompt)) {
+        explainDesktopRequired(prompt);
         return;
       }
     }
@@ -1405,7 +1396,9 @@ export default function ComputerUI({ onClose, onUpgrade }) {
     // the usual wording; the server's judge reads the rest, however it was
     // put on the phone ("pull up spotify", "chrome la weather paaru").
     const researchJob = isResearchFileRequest(prompt);
-    const wantsScreen = !researchJob && (YOUTUBE_REQUEST.test(prompt) || (await decideScreenTask(API, prompt)).screen);
+    const webSearch = Boolean(directBrowseUrl(prompt));
+    let wantsScreen = !researchJob && (YOUTUBE_REQUEST.test(prompt) || (webSearch && hasDesktop));
+    if (!researchJob && !webSearch && !wantsScreen) wantsScreen = (await decideScreenTask(API, prompt)).screen;
     // With control off, the computer asks "Allow this time / Block", as it does
     // for location, and the phone shows that it is waiting on that answer.
     let control = hasDesktop && wantsScreen ? await window.vetroDesktop.getStatus().catch(() => null) : null;

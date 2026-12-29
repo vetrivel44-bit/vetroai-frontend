@@ -1,7 +1,17 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { GRID, THUMB, gridToPixels, changedPixels, UNCHANGED_AT_MOST, grayscale, isStuck, doneVerdict, finalMessage, directBrowseUrl } from "../src/lib/screenAgent.js";
+import { GRID, THUMB, gridToPixels, changedPixels, UNCHANGED_AT_MOST, grayscale, isStuck, doneVerdict, finalMessage, directBrowseUrl, parseAgentAction } from "../src/lib/screenAgent.js";
+
+test("a click is read when the model wraps it or quotes the coordinates", () => {
+  const wrapped = parseAgentAction('Sure.\n```json\n{"action":"click","x":"412","y":"87","reasoning":"the button"}\n```');
+  assert.equal(wrapped.action, "click");
+  assert.equal(wrapped.x, 412);
+  assert.equal(wrapped.y, 87);
+  const noisy = parseAgentAction('Note {not this}. {"action":"key","key":"ENTER","reasoning":"go"} trailing');
+  assert.equal(noisy.action, "key");
+  assert.equal(noisy.key, "ENTER");
+});
 
 test("a web search opens on the results page instead of a click in the search box", () => {
   assert.equal(directBrowseUrl("search for cats in chrome"), "https://www.google.com/search?q=cats");

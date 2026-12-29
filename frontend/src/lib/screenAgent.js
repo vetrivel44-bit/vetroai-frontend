@@ -53,6 +53,43 @@ const LOCAL_APP = /\b(notepad|word|excel|powerpoint|spotify|calculator|vlc|whats
  * task is not a search, or it belongs in a local app, or YouTube (that path
  * opens the video itself).
  */
+export function parseAgentAction(text) {
+  const action = firstJsonObject(String(text || "").replace(/```(?:json)?/gi, ""));
+  if (!action || typeof action.action !== "string") return null;
+  const out = { ...action };
+  for (const key of ["x", "y", "fromX", "fromY", "toX", "toY", "amount"]) {
+    if (out[key] != null && out[key] !== "" && Number.isFinite(Number(out[key]))) out[key] = Number(out[key]);
+  }
+  return out;
+}
+
+function firstJsonObject(text) {
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] !== "{") continue;
+    let depth = 0;
+    let inStr = false;
+    let esc = false;
+    for (let j = i; j < text.length; j++) {
+      const c = text[j];
+      if (inStr) {
+        if (esc) esc = false;
+        else if (c === "\\") esc = true;
+        else if (c === '"') inStr = false;
+        continue;
+      }
+      if (c === '"') inStr = true;
+      else if (c === "{") depth++;
+      else if (c === "}") {
+        depth--;
+        if (depth === 0) {
+          try { return JSON.parse(text.slice(i, j + 1)); } catch { break; }
+        }
+      }
+    }
+  }
+  return null;
+}
+
 export function directBrowseUrl(goal) {
   const text = String(goal || "").replace(/\s+/g, " ").trim();
   if (!text || text.length > 500 || /\b(youtube|\byt\b)\b/i.test(text)) return "";
