@@ -45,6 +45,7 @@ async function bootstrap() {
     });
   });
   require("./services/sarvamRealtimeTtsService").attachRealtimeTts(server);
+  require("./services/sarvamRealtimeSttService").attachRealtimeStt(server);
 }
 
 bootstrap().catch((err) => {

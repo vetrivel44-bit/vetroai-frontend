@@ -240,7 +240,7 @@ export function canListen(win = globalThis.window) {
  *   isAssistantSpeaking()  whether VetroAI is talking right now
  * Returns { start(), stop(), pause(), resume(), flush(), get open, get paused }.
  */
-export function createVoiceListener({ onSpeechStart, onSpeechCancel, onSpeechSustained, onEarlyPause, onEarlyDropped, onUtterance, onError, isAssistantSpeaking = () => false } = {}) {
+export function createVoiceListener({ onSpeechStart, onSpeechCancel, onSpeechSustained, onEarlyPause, onEarlyDropped, onUtterance, onAudioChunk, onError, isAssistantSpeaking = () => false } = {}) {
   let stream = null;
   let context = null;
   let source = null;
@@ -279,6 +279,7 @@ export function createVoiceListener({ onSpeechStart, onSpeechCancel, onSpeechSus
   const onFrame = (event) => {
     if (paused || !context) return;
     const data = event.inputBuffer.getChannelData(0);
+    try { onAudioChunk?.(data, context.sampleRate); } catch { /* the mic remains usable */ }
     const frame = new Float32Array(data);
     const frameMs = (frame.length / context.sampleRate) * 1000;
     const result = vad.feed(levelDb(frame), { frameMs, assistantSpeaking: Boolean(isAssistantSpeaking()) });

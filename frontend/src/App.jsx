@@ -5,6 +5,7 @@ import ReadAloudBar from "./components/ReadAloudBar.jsx";
 import ResponseProcess from "./components/ResponseProcess.jsx";
 import PlusMenu from "./components/PlusMenu.jsx";
 import { canListen, createVoiceListener, interruptsReply } from "./lib/voiceListener.js";
+import { createRealtimeStt } from "./lib/realtimeStt.js";
 import { startVoiceTurn, voiceMark } from "./lib/voiceTiming.js";
 import { createEarlyTranscript } from "./lib/earlyTranscript.js";
 import { voiceConfig } from "./lib/voiceConfig.js";
@@ -5659,6 +5660,8 @@ export default function App() {
   // VetroAI to cut in. Null when voice mode runs on the browser's speech
   // recognition instead (no server speech-to-text, or no audio access).
   const listenerRef    = useRef(null);
+  const realtimeSttRef = useRef(null);
+  const realtimeFinalRef = useRef("");
   // Can the server write down speech? null until asked.
   const serverVoiceRef = useRef(null);
   const [voiceHearing, setVoiceHearing] = useState(false);
@@ -6712,6 +6715,8 @@ export default function App() {
   const closeVoice = useCallback(() => {
     setIsVoiceOpen(false);
     voiceRef.current = false;
+    realtimeSttRef.current?.stop();
+    realtimeSttRef.current = null;
     listenerRef.current?.stop();
     listenerRef.current = null;
     setVoiceHearing(false);
@@ -7142,6 +7147,25 @@ export default function App() {
     submitVoiceRef.current?.(words);
   };
   const openListener = () => {
+    const realtimeStt = createRealtimeStt({
+      apiBase: API,
+      onPartial: (text) => {
+        transcriptRef.current = text;
+        setVoiceTranscribing(Boolean(text));
+      },
+      onFinal: (text) => {
+        const finalText = String(text || "").trim();
+        if (!finalText) return;
+        realtimeFinalRef.current = finalText;
+        setVoiceTranscribing(false);
+        submitVoiceRef.current?.(finalText);
+      },
+      onError: () => {
+        realtimeSttRef.current?.stop();
+        realtimeSttRef.current = null;
+      },
+    });
+    realtimeSttRef.current = realtimeStt;
     const listener = createVoiceListener({
       onSpeechStart: () => {
         if (voiceMutedRef.current) return;
@@ -7150,6 +7174,7 @@ export default function App() {
         reactionsRef.current?.stop();
         if (isTTSActive()) duckReply(true);
       },
+      onAudioChunk: (samples, sampleRate) => realtimeSttRef.current?.push(samples, sampleRate),
       onSpeechCancel: () => { setVoiceHearing(false); duckReply(false); },
       // Still talking over VetroAI: stop it now, as ChatGPT's voice does.
       onSpeechSustained: () => {
@@ -7157,7 +7182,13 @@ export default function App() {
         cutInRef.current = [...msgsRef.current].reverse().find((m) => m?.role === "assistant")?.content || "";
         cutReplyShort();
       },
-      onUtterance: (wav, info) => { if (!voiceMutedRef.current) { startVoiceTurn(info); handleVoiceUtterance(wav, info?.early); } },
+      onUtterance: (wav, info) => {
+        if (realtimeSttRef.current) {
+          realtimeSttRef.current.flush();
+          return;
+        }
+        if (!voiceMutedRef.current) { startVoiceTurn(info); handleVoiceUtterance(wav, info?.early); }
+      },
       // They've paused: start writing it down while the rest of the pause is
       // waited for (lib/earlyTranscript.js).
       onEarlyPause: (wav) => { if (!voiceMutedRef.current && serverVoiceRef.current !== false) { earlyText().start(wav); askReaction(wav); } },
