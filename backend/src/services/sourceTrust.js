@@ -56,7 +56,7 @@ function trustNote(results, numbers = []) {
   const rows = (results || []).map((result, i) => ({ n: numbers[i] || i + 1, ...judgeSource(result) })).filter((row) => row.host);
   if (!rows.length) return "";
   const line = rows.map((row) => `[${row.n}] ${row.host} — ${row.tier}`).join("; ");
-  return `**Source check** (use this when you decide what is real): ${line}. Trusted means an official site or an established outlet. Prefer those. A claim that appears only on an unverified or weak source is not a fact: say it is unverified, or leave it out. When a trusted source contradicts a weak one, follow the trusted source and do not repeat the weak claim. If the trusted sources disagree with each other, say so instead of picking one silently.`;
+  return `**Source check** (use this when you decide what is real): ${line}. Trusted means an official site or an established outlet. Prefer those. A claim that appears only on an unverified or weak source is not a fact: leave it out. When a trusted source contradicts a weak one, follow the trusted source and do not repeat the weak claim. If the trusted sources disagree with each other, say so instead of picking one silently.`;
 }
 
 module.exports = { judgeSource, annotateTrust, trustNote };

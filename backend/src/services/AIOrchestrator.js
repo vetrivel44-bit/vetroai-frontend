@@ -2136,13 +2136,14 @@ How to use them:
     return (results || []).slice(0, limit).map((r) => {
       let domain = "";
       try { domain = new URL(r.url).hostname.replace(/^www\./, ""); } catch { domain = r.url || ""; }
-      return {
+      const source = {
         title: r.title || "(untitled)",
         url: r.url || "",
         domain,
         published: r.published_date || r.publishedDate || r.published || null,
-        trust: r.trust || null,
       };
+      if (r.trust) source.trust = r.trust;
+      return source;
     }).filter((s) => s.url);
   }
 
