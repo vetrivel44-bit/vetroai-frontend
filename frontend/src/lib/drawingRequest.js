@@ -70,6 +70,8 @@ export function drawingInstruction(text) {
     `The user asked: "${String(text || "").slice(0, 300)}". They want a picture of the thing itself, drawn like a labelled textbook diagram: its real shape, its parts in their real places, each part labelled.`,
     "Reply with one short line, then exactly one ```sketch block (the rules are below), then a few short points about the parts.",
     "Do NOT answer with a flowchart, a ```mermaid or ```mermaid sketch block, a mind map, boxes joined by arrows, or a list of parts instead of the drawing. A brain is drawn as a brain (its outline, the lobes, the cerebellum and the brainstem), a heart as a heart, a flower as a flower.",
+    "A complex diagram is one outline with the parts drawn inside it. Labels sit outside, each on its own straight leader line. Never a pile of overlapping circles, and never one blob per part.",
+    "Put the subject in the <title>, for example <title>Brain</title>, <title>Heart</title>, <title>Eye</title>, <title>Neuron</title>, <title>Plant cell</title> or <title>Flower</title>.",
     SKETCH_RULES,
     // Smaller models copied the rules' example (a house) instead of the subject.
     `The house above only shows the format. Draw what the user asked for — "${String(text || "").slice(0, 120)}" — and nothing else; never draw a house unless a house was asked for. Write the whole <svg> through to </svg> before the notes.`,

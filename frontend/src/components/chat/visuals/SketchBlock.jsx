@@ -11,7 +11,9 @@ import { isInkColor, parseSketch } from "../../../lib/sketchSvg";
 import { createPen, penSession as getPenSession, planSketch } from "../diagramPen";
 import { generateImage } from "../../../lib/imageGen";
 import ReferenceDiagram from "./ReferenceDiagram";
+import TextbookDiagram from "./TextbookDiagram";
 import { useReferenceDiagrams } from "./useReferenceDiagrams";
+import { TEXTBOOK_TITLES, textbookFor } from "../../../lib/textbookDiagrams";
 
 // A ```sketch block: a hand-drawn picture of whatever was asked for — a house,
 // the heart, a plant cell. Each shape the model wrote is redrawn in pencil
@@ -186,6 +188,11 @@ function DetailReveal({ subject, src }) {
 export default function SketchBlock({ code, fallback }) {
   const theme = useDocumentTheme();
   const sketch = useMemo(() => parseSketch(code), [code]);
+  const subject = useMemo(() => {
+    const labels = sketch.items.filter((item) => item.tag === "text").map((item) => item.text).join(" ");
+    return [sketch.title, sketch.detail, labels].filter(Boolean).join(" ");
+  }, [sketch]);
+  const textbook = textbookFor(subject);
   const bornLive = useBornLive();
   // Known once the first shape is written, so the live and finished copies agree.
   const sessionKey = sketch.items.length ? `sketch:${JSON.stringify(sketch.items[0])}` : "";
@@ -196,13 +203,22 @@ export default function SketchBlock({ code, fallback }) {
   const [svgText, setSvgText] = useState("");
   const [expanded, setExpanded] = useState(false);
   useEffect(() => () => { penRef.current?.destroy(); penRef.current = null; }, []);
+  const title = textbook ? (TEXTBOOK_TITLES[textbook] || sketch.title) : (sketch.title || "Drawing");
+  const refs = useReferenceDiagrams(textbook ? "" : subject, Boolean(sketch.complete) && !textbook);
+  const showSketch = !textbook && refs.status !== "found";
 
   // Rebuilt when a new shape arrives; the same shape always wobbles the same
   // way (its seed is its place), so what was drawn doesn't move.
   const count = sketch.items.length;
   useLayoutEffect(() => {
     const host = hostRef.current;
-    if (!host || !count) return;
+    if (!host || !count || !showSketch) {
+      if (textbook) {
+        const svg = host?.querySelector("svg");
+        if (svg) setSvgText(svg.outerHTML);
+      }
+      return;
+    }
     const svg = buildSvg(sketch, theme);
     host.replaceChildren(svg);
     if (session) {
@@ -215,12 +231,9 @@ export default function SketchBlock({ code, fallback }) {
     }
     setSvgText(svg.outerHTML);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [count, theme, session]);
+  }, [count, theme, session, textbook, showSketch]);
 
-  const title = sketch.title || "Drawing";
-  // A real labelled diagram of the subject, found once the sketch is done.
-  const refs = useReferenceDiagrams(sketch.title || sketch.detail || "", sketch.complete);
-  if (!count && !bornLive) {
+  if (!count && !bornLive && !textbook) {
     // A drawing that came out broken is never shown as its code (the code
     // stays behind the card's </> button).
     if (!/<svg\b/i.test(code)) return fallback;
@@ -241,22 +254,26 @@ export default function SketchBlock({ code, fallback }) {
   };
 
   return (
-    <VisualCard icon={PenLine} title={`${title} · hand-drawn`} code={code} onDownload={svgText ? download : null} downloadLabel="Download SVG" bodyClassName="vsk-body">
-      {refs.status === "found" && <ReferenceDiagram list={refs.list} />}
-      {refs.status === "found" && <p className="vref-sketch-label"><PenLine size={13} /> Quick sketch to practise from</p>}
-      <div className="vetro-diagram-stage vsk-stage" ref={stageRef}>
-        {count ? <div ref={hostRef} className="vsk-host" /> : <p className="vsk-wait"><PenLine size={15} /> Picking up the pencil…</p>}
-        {svgText && (
-          <button type="button" className="vetro-diagram-zoom-pill" onClick={() => setExpanded(true)}>
-            <Maximize2 size={13} /> Expand
-          </button>
-        )}
-      </div>
+    <VisualCard icon={PenLine} title={textbook || refs.status === "found" ? `${title} · diagram` : `${title} · hand-drawn`} code={code} onDownload={svgText ? download : null} downloadLabel="Download SVG" bodyClassName="vsk-body">
+      {textbook ? (
+        <div className="vsk-host" ref={hostRef}><TextbookDiagram kind={textbook} /></div>
+      ) : refs.status === "found" ? (
+        <ReferenceDiagram list={refs.list} />
+      ) : (
+        <div className="vetro-diagram-stage vsk-stage" ref={stageRef}>
+          {count ? <div ref={hostRef} className="vsk-host" /> : <p className="vsk-wait"><PenLine size={15} /> Picking up the pencil…</p>}
+          {svgText && (
+            <button type="button" className="vetro-diagram-zoom-pill" onClick={() => setExpanded(true)}>
+              <Maximize2 size={13} /> Expand
+            </button>
+          )}
+        </div>
+      )}
       {refs.status === "searching" && <p className="vref-wait"><Loader2 size={14} className="animate-spin" /> Looking for a textbook diagram…</p>}
       {/* No real diagram found: an illustration can still be made on request
           (no longer by itself — the image model invented parts and garbled
           labels). */}
-      {sketch.complete && refs.status === "none" && (
+      {sketch.complete && !textbook && refs.status === "none" && (
         <DetailedDrawing key={sketch.detail || sketch.title} subject={sketch.detail || sketch.title || "the drawing"} auto={false} />
       )}
       {expanded && svgText && <DiagramViewer svg={svgText} title={title} onClose={() => setExpanded(false)} />}

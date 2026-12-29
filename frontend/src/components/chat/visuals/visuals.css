@@ -126,6 +126,8 @@
 /* ```sketch — a hand-drawn picture (SketchBlock.jsx). */
 .vsk-body { padding: 10px 12px 14px; }
 .vsk-host svg { display: block; width: 100%; height: auto; max-height: 460px; margin: 0 auto; overflow: visible; }
+.vtx-diagram svg { display: block; width: 100%; height: auto; max-height: 480px; margin: 0 auto; }
+.vtx-diagram text { font-family: Inter, ui-sans-serif, system-ui, sans-serif; }
 .vsk-wait { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 160px; margin: 0; color: var(--ink-3, #8a847b); font-size: 13.5px; }
 /* Expand sits under the drawing, never over a label. */
 .vsk-stage { display: flex; flex-direction: column; align-items: stretch; }
