@@ -9,3 +9,11 @@ test("no-break spaces and hyphens become ordinary ones, so tables wrap on a phon
   assert.equal(plainSpaces("plain text"), "plain text");
   assert.equal(plainSpaces(undefined), undefined);
 });
+
+test("a list item that is just a number stays text, not a nested list", async () => {
+  const { listNumbersAsText, plainSpaces } = await import("../src/lib/replyText.js");
+  assert.equal(listNumbersAsText("1. Bones in a baby: 300\n2. 206. That is the adult count."), "1. Bones in a baby: 300\n2. 206\\. That is the adult count.");
+  assert.equal(plainSpaces("- 1947. Independence"), "- 1947\\. Independence");
+  assert.equal(listNumbersAsText("```\n1. 2. code\n```"), "```\n1. 2. code\n```");
+  assert.equal(listNumbersAsText("1. First\n2. Second"), "1. First\n2. Second");
+});

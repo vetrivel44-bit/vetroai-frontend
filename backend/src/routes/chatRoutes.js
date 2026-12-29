@@ -52,6 +52,9 @@ router.get("/video-status/:videoId", asyncHandler(videoController.checkVideoStat
 // would need the user to click through.
 router.get("/youtube/resolve", chatLimiter, asyncHandler(youtubeController.resolveFirstVideo));
 router.post("/medical-answer", chatLimiter, asyncHandler(chatController.medicalAnswer));
+// Two hosts talk through an answer, a document or a topic (audioOverview.js).
+router.post("/audio-overview", chatLimiter, optionalAuth, asyncHandler(require("../controllers/audioOverviewController").script));
+router.post("/audio-overview/speech", ttsLimiter, asyncHandler(require("../controllers/audioOverviewController").speech));
 router.post("/tts", ttsLimiter, asyncHandler(chatController.textToSpeech));
 
 module.exports = router;

@@ -1,85 +1,47 @@
-// Voice Cover engine: free, no API keys, no paid services.
+// Voice Cover engine: VetroAI's own worker (modal/voice_cover.py) separates
+// the singer from the music, re-sings the vocals in the user's voice and mixes
+// them back. The browser only cuts the clip, sends it and waits.
 //
-// 1. The song is split into vocals + instrumental on free CPU Spaces running
-//    UVR5's Kim_Vocal_2 model (no GPU allowance used), with the free GPU
-//    Demucs Space "abidlabs/music-separation" as the last resort.
-// 2. Seed-VC's singing model on the free Space "Plachta/Seed-VC" (/predict_1,
-//    pitch-following) re-sings those vocals in the user's own voice, using
-//    their recording as the reference.
-// 3. The browser mixes the new vocals over the instrumental (Web Audio) and
-//    encodes MP3 (lamejs) or WAV.
-//
-// Seed-VC runs on Hugging Face's free ZeroGPU: 2 GPU-minutes a day without an
-// account, 5 with a free account's token (each run reserves ~60 s). Errors
-// from Hugging Face are shown as they are, so a used-up allowance is clear.
+// There used to be a second way, through free public Hugging Face Spaces. It
+// ran out after a cover or two a day and hid why the worker itself was down,
+// so it is gone (the owner's choice): when the worker can't be used, the app
+// says why.
 
-// Copies of the same UVR5 Space; the first one that answers is used. (Other
-// CPU separators were tried: their output files are blocked (403) or they run
-// a Gradio too old for the client.)
-const CPU_SEPARATORS = ["Erickeee/UVR5_UI", "stdz/UVR5_UI_2", "DilshanIRU/UVR5_UI"];
-const UVR_OPTIONS = {
-  model: "Kim_Vocal_2.onnx", out_format: "wav", hop_length: 1024, segment_size: 256,
-  denoise: true, overlap: 0.25, batch_size: 1, norm_thresh: 0.9, amp_thresh: 0.7, single_stem: "",
-};
-const SEPARATOR_SPACE = "abidlabs/music-separation";
-const CONVERTER_SPACE = "Plachta/Seed-VC";
-const SAMPLE_RATE = 44100;
 const REFERENCE_SECONDS = 30; // Seed-VC only uses ~25 s of reference anyway
+
+const WORKER_URL = String(import.meta.env?.VITE_VOICE_COVER_URL
+  || "https://vetrivel44-bit--vetroai-voice-cover-web.modal.run").replace(/\/+$/, "");
 
 const abortError = () => new DOMException("Voice cover cancelled", "AbortError");
 
-export function friendly(message, space) {
-  const text = String(message || "").trim();
-  if (/quota|runs limit|exceeded/i.test(text)) {
-    return "Hugging Face's free GPU time for today is used up (2 minutes a day without an account). "
-      + "Add your free Hugging Face token below to get 5 minutes a day, or try again tomorrow. "
-      + `(Hugging Face said: ${text})`;
-  }
-  if (/sleep|building|starting|not running|runtime/i.test(text)) {
-    return `The free ${space} model is waking up. Wait a minute and try again.`;
-  }
-  return text ? `${space}: ${text}` : `${space} did not return any audio. Please try again.`;
+/** What is wrong, in plain words, from the worker's answer (or none: status 0). */
+export function workerProblem(status, message = "") {
+  const said = String(message || "").trim();
+  if (status === 0) return "Voice Cover's server can't be reached. Check your internet connection and try again in a minute.";
+  if (status === 404) return "Voice Cover's server isn't running right now (it hasn't been set up, or it was stopped).";
+  if (status === 429) return said || "Today's voice covers are used up. Try again tomorrow.";
+  if (status === 402 || /billing|spend limit|credit/i.test(said)) return "This month's free time on Voice Cover's server is used up. It comes back next month.";
+  return said || `Voice Cover's server had a problem (${status}). Please try again.`;
 }
 
-async function runSpace(space, endpoint, payload, { signal, onStatus, token } = {}) {
-  const { Client } = await import("@gradio/client");
-  if (signal?.aborted) throw abortError();
-  let client;
+/** Is the worker up? { ok, device, maxSeconds, leftToday } or { ok: false, reason }. */
+export async function checkWorker({ fetchImpl = globalThis.fetch, timeoutMs = 60000 } = {}) {
   try {
-    // Without "status" events the client drops Hugging Face's errors (a used-up
-    // GPU allowance looked like "returned no audio").
-    client = await Client.connect(space, { events: ["data", "status"], ...(token ? { hf_token: token } : {}) });
-  } catch (err) {
-    throw new Error(friendly(err?.message || "could not connect", space));
+    const res = await fetchImpl(`${WORKER_URL}/health`, { signal: AbortSignal.timeout(timeoutMs) });
+    const body = await res.json().catch(() => null);
+    if (!res.ok || !body?.ok) return { ok: false, reason: workerProblem(res.status, body?.message || body?.detail) };
+    if (body.leftToday === 0) return { ok: false, reason: workerProblem(429) };
+    return { ok: true, device: body.device || "gpu", maxSeconds: Number(body.maxSeconds) || 300, leftToday: body.leftToday ?? null };
+  } catch {
+    return { ok: false, reason: workerProblem(0) };
   }
-  const job = client.submit(endpoint, payload);
-  const cancel = () => { try { job.cancel(); } catch { /* already finished */ } };
-  signal?.addEventListener("abort", cancel, { once: true });
-  let result = null;
-  try {
-    for await (const message of job) {
-      if (signal?.aborted) throw abortError();
-      if (message.type === "data") result = message.data;
-      if (message.type === "status") {
-        if (message.stage === "error") throw new Error(friendly(message.message, space));
-        onStatus?.(message);
-        if (message.stage === "complete" && result) break;
-      }
-    }
-  } finally {
-    signal?.removeEventListener("abort", cancel);
-  }
-  if (signal?.aborted) throw abortError();
-  if (!result) throw new Error(friendly("returned no audio", space));
-  return result;
 }
 
-const fileUrl = (value) => value?.url || (typeof value === "string" ? value : "");
-
-async function fetchAudio(url, signal) {
-  const res = await fetch(url, { signal });
-  if (!res.ok) throw new Error(`Could not download audio from Hugging Face (${res.status}).`);
-  return res.blob();
+/** Roughly how long a cover of `seconds` of song takes, in words. */
+export function coverTime(seconds, device) {
+  if (device !== "cpu") return "about a minute or two";
+  const minutes = Math.max(3, Math.round((90 + seconds * 9) / 60));
+  return `about ${minutes} to ${minutes + 5} minutes`;
 }
 
 async function decode(blob) {
@@ -124,7 +86,7 @@ async function referenceWav(file) {
   return new File([encodeWav([mono], audio.sampleRate)], "my-voice.wav", { type: "audio/wav" });
 }
 
-/** The first `seconds` of a song as WAV (shorter clips fit the free GPU slot), and its length. */
+/** The first `seconds` of a song as WAV, and its length. */
 async function trimmedSong(file, seconds) {
   const audio = await decode(file);
   if (!seconds || audio.duration <= seconds + 0.5) return { clip: file, duration: audio.duration };
@@ -135,120 +97,64 @@ async function trimmedSong(file, seconds) {
   return { clip: new File([encodeWav(channels, audio.sampleRate)], name, { type: "audio/wav" }), duration: seconds };
 }
 
-// The free CPU separator runs at roughly 3.6x the clip's length.
-const separationEstimate = (seconds) => {
-  const minutes = Math.max(1, Math.round((seconds * 3.6) / 60));
-  return minutes === 1 ? "about a minute" : `about ${minutes} minutes`;
-};
-
-function pickStems(files) {
-  const list = Array.isArray(files) ? files : [];
-  const name = (f) => String(f?.orig_name || f?.path || f?.url || "");
-  return {
-    vocals: list.find((f) => /vocals/i.test(name(f)) && !/instrumental|no_vocals/i.test(name(f))) || list[1],
-    instrumental: list.find((f) => /instrumental|no_vocals/i.test(name(f))) || list[0],
-  };
-}
-
-async function separate(song, { signal, token, onStatus }) {
-  const { handle_file } = await import("@gradio/client");
-  for (const space of CPU_SEPARATORS) {
-    try {
-      const stems = pickStems(await runSpace(space, "/mdxnet_separator", { audio: handle_file(song), ...UVR_OPTIONS }, { signal, onStatus }));
-      if (fileUrl(stems.vocals) && fileUrl(stems.instrumental)) return stems;
-    } catch (err) {
-      if (err?.name === "AbortError") throw err;
-      console.warn(`${space} could not separate the song`, err);
-    }
-  }
-  // Last resort: the GPU separator (uses ~60 s of the daily free GPU time).
-  const [vocals, instrumental] = await runSpace(SEPARATOR_SPACE, "/inference", { audio: handle_file(song) }, { signal, onStatus, token });
-  return { vocals, instrumental };
-}
-
-async function encodeMp3(channels, sampleRate) {
-  const lame = await import("@breezystack/lamejs");
-  const Mp3Encoder = lame.Mp3Encoder || lame.default?.Mp3Encoder;
-  const encoder = new Mp3Encoder(channels.length, sampleRate, 192);
-  const toInt16 = (f32) => { const out = new Int16Array(f32.length); for (let i = 0; i < f32.length; i++) { const s = Math.max(-1, Math.min(1, f32[i])); out[i] = s < 0 ? s * 0x8000 : s * 0x7fff; } return out; };
-  const left = toInt16(channels[0]);
-  const right = channels[1] ? toInt16(channels[1]) : null;
-  const parts = [];
-  const block = 1152;
-  for (let i = 0, n = 0; i < left.length; i += block, n++) {
-    const chunk = right ? encoder.encodeBuffer(left.subarray(i, i + block), right.subarray(i, i + block)) : encoder.encodeBuffer(left.subarray(i, i + block));
-    if (chunk.length) parts.push(new Uint8Array(chunk));
-    if (n % 400 === 0) await new Promise((r) => setTimeout(r, 0)); // keep the page responsive
-  }
-  const tail = encoder.flush();
-  if (tail.length) parts.push(new Uint8Array(tail));
-  return new Blob(parts, { type: "audio/mpeg" });
-}
-
-async function mix(instrumentalBlob, vocalsBlob, format) {
-  const [inst, voc] = await Promise.all([decode(instrumentalBlob), decode(vocalsBlob)]);
-  const length = Math.ceil(Math.max(inst.duration, voc.duration) * SAMPLE_RATE);
-  const ctx = new OfflineAudioContext(2, length, SAMPLE_RATE);
-  for (const buffer of [inst, voc]) {
-    const src = ctx.createBufferSource();
-    src.buffer = buffer;
-    src.connect(ctx.destination);
-    src.start(0);
-  }
-  const rendered = await ctx.startRendering();
-  const channels = [rendered.getChannelData(0), rendered.getChannelData(1)];
-  let peak = 0;
-  for (const ch of channels) for (let i = 0; i < ch.length; i++) { const a = Math.abs(ch[i]); if (a > peak) peak = a; }
-  if (peak > 0.98) { const g = 0.98 / peak; for (const ch of channels) for (let i = 0; i < ch.length; i++) ch[i] *= g; }
-  if (format === "mp3") {
-    try { return await encodeMp3(channels, SAMPLE_RATE); } catch (err) { console.warn("MP3 encoding failed, using WAV", err); }
-  }
-  return encodeWav(channels, SAMPLE_RATE);
-}
-
-// VetroAI's own Voice Cover worker on Modal (free monthly credits; see
-// modal/voice_cover.py). It separates, converts and mixes on one GPU, fast and
-// without Hugging Face's daily limits. If it is unreachable, out of credits or
-// over its daily cap, the free Hugging Face pipeline below takes over.
-const WORKER_URL = String(import.meta.env?.VITE_VOICE_COVER_URL
-  || "https://vetrivel44-bit--vetroai-voice-cover-web.modal.run").replace(/\/+$/, "");
-
 const sleep = (ms, signal) => new Promise((resolve, reject) => {
-  const timer = setTimeout(resolve, ms);
-  signal?.addEventListener("abort", () => { clearTimeout(timer); reject(abortError()); }, { once: true });
+  if (signal?.aborted) { reject(abortError()); return; }
+  const stop = () => { clearTimeout(timer); reject(abortError()); };
+  const timer = setTimeout(() => { signal?.removeEventListener("abort", stop); resolve(); }, ms);
+  signal?.addEventListener("abort", stop, { once: true });
 });
 
-async function workerMessage(res) {
+async function answered(res) {
+  if (res.ok) return res;
   const body = await res.json().catch(() => null);
-  return body?.message || body?.detail || `voice worker error ${res.status}`;
+  throw new Error(workerProblem(res.status, body?.message || body?.detail));
 }
 
-async function coverOnWorker({ clip, reference, format, signal, onStage, onDetail }) {
+const clock = (secs) => `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}`;
+
+/**
+ * Sends the clip and the voice to the worker and waits for the cover. A
+ * dropped connection while waiting is tried again: the job goes on without it.
+ */
+export async function coverOnWorker({ clip, reference, format, duration = 60, device = "gpu", signal, onStage, onDetail, fetchImpl = globalThis.fetch, pollMs = 4000, maxMs = 45 * 60 * 1000 }) {
   const form = new FormData();
   form.append("song", clip, clip.name || "song.wav");
   form.append("voice", reference, reference.name || "voice.wav");
   form.append("format", format === "wav" ? "wav" : "mp3");
   onStage?.("Uploading");
-  onDetail?.("Uploading to VetroAI's voice worker…");
-  const start = await fetch(`${WORKER_URL}/cover`, { method: "POST", body: form, signal });
-  if (!start.ok) throw new Error(await workerMessage(start));
-  const { job } = await start.json();
-  if (!job) throw new Error("the voice worker did not start the job");
+  onDetail?.("Uploading the song and your voice…");
+  const start = await fetchImpl(`${WORKER_URL}/cover`, { method: "POST", body: form, signal }).catch((err) => {
+    if (err?.name === "AbortError") throw err;
+    throw new Error(workerProblem(0));
+  });
+  const { job } = await (await answered(start)).json();
+  if (!job) throw new Error("Voice Cover's server didn't start the job. Please try again.");
   const began = Date.now();
+  // Where it probably is: separating takes about a third of the time.
+  const expected = device === "cpu" ? 90 + duration * 9 : 80;
+  let dropped = 0;
   for (;;) {
-    await sleep(3000, signal);
-    const res = await fetch(`${WORKER_URL}/cover/${encodeURIComponent(job)}`, { signal });
-    if (res.status === 202) {
-      const secs = Math.round((Date.now() - began) / 1000);
-      onStage?.(secs < 40 ? "Separating Vocals" : secs < 55 ? "Learning My Voice" : "Converting Singer");
-      onDetail?.(`Working on VetroAI's GPU… ${secs}s. The first cover after a break takes about a minute longer while the GPU starts.`);
-      if (secs > 900) throw new Error("the voice worker took too long");
+    await sleep(pollMs, signal);
+    if (Date.now() - began > maxMs) throw new Error("This cover took too long and was stopped. Try a shorter clip.");
+    let res;
+    try {
+      res = await fetchImpl(`${WORKER_URL}/cover/${encodeURIComponent(job)}`, { signal });
+      dropped = 0;
+    } catch (err) {
+      if (err?.name === "AbortError" || signal?.aborted) throw abortError();
+      if (++dropped > 15) throw new Error(workerProblem(0));
       continue;
     }
-    if (!res.ok) throw new Error(await workerMessage(res));
+    if (res.status === 202) {
+      const secs = Math.round((Date.now() - began) / 1000);
+      onStage?.(secs < expected * 0.35 ? "Separating Vocals" : secs < expected * 0.45 ? "Learning My Voice" : "Converting Singer");
+      onDetail?.(`Working on it: ${clock(secs)} so far, usually ${coverTime(duration, device)}. Keep this page open.`);
+      continue;
+    }
+    await answered(res);
     onStage?.("Mixing");
     const blob = await res.blob();
-    if (!blob.size) throw new Error("the voice worker returned an empty file");
+    if (!blob.size) throw new Error("The cover came back empty. Please try again.");
     return blob;
   }
 }
@@ -256,71 +162,21 @@ async function coverOnWorker({ clip, reference, format, signal, onStage, onDetai
 /**
  * Make a cover of `song` sung in the voice from `referenceVoice`.
  * @param {{ song: File, referenceVoice: File, format?: "mp3"|"wav", signal?: AbortSignal,
- *           onStage?: (stage: string) => void, onDetail?: (text: string) => void }} options
+ *           onStage?: (stage: string) => void, onDetail?: (text: string) => void, maxSeconds?: number }} options
  * @returns {Promise<Blob>}
  */
-export async function createVoiceCover({ song, referenceVoice, format = "mp3", signal, onStage, onDetail, maxSeconds = 60, hfToken = "" }) {
-  const token = String(hfToken || "").trim() || undefined;
-  const { handle_file } = await import("@gradio/client");
-  const queueDetail = (label, where) => (status) => {
-    if (status.stage === "pending" && Number.isFinite(status.position)) onDetail?.(`${label}: waiting in the free queue (position ${status.position + 1})…`);
-    else if (status.stage === "pending" || status.stage === "generating") onDetail?.(`${label}: running on ${where}…`);
-  };
-
+export async function createVoiceCover({ song, referenceVoice, format = "mp3", signal, onStage, onDetail, maxSeconds = 30 }) {
   onStage?.("Uploading");
-  onDetail?.(maxSeconds ? `Preparing the first ${maxSeconds} seconds of the song…` : "Preparing the song…");
-  const { clip, duration } = await trimmedSong(song, maxSeconds);
+  onDetail?.("Starting Voice Cover's server…");
+  const worker = await checkWorker();
   if (signal?.aborted) throw abortError();
-
-  if (WORKER_URL) {
-    try {
-      const blob = await coverOnWorker({ clip, reference: await referenceWav(referenceVoice), format, signal, onStage, onDetail });
-      onDetail?.("");
-      return blob;
-    } catch (err) {
-      if (err?.name === "AbortError" || signal?.aborted) throw err;
-      console.warn("Voice worker unavailable, using the free Hugging Face models", err);
-      onDetail?.(`VetroAI's voice worker isn't available (${err?.message || "no answer"}), so the free Hugging Face models are used instead…`);
-    }
-  }
-
-  onStage?.("Separating Vocals");
-  const eta = separationEstimate(duration);
-  onDetail?.(`Separating the singer from the music on a free CPU model (${eta})…`);
-  const { vocals, instrumental } = await separate(clip, { signal, token, onStatus: queueDetail("Separating vocals", `a free CPU model (${eta})`) });
-  if (!fileUrl(vocals) || !fileUrl(instrumental)) throw new Error("The separator did not return both the vocals and the instrumental.");
-
-  onStage?.("Learning My Voice");
-  onDetail?.("Preparing your voice sample…");
+  if (!worker.ok) throw new Error(worker.reason);
+  const seconds = maxSeconds ? Math.min(maxSeconds, worker.maxSeconds) : worker.maxSeconds;
+  onDetail?.(`Preparing the first ${seconds} seconds of the song…`);
+  const { clip, duration } = await trimmedSong(song, seconds);
   const reference = await referenceWav(referenceVoice);
   if (signal?.aborted) throw abortError();
-
-  onStage?.("Converting Singer");
-  const convertWith = (source) => runSpace(CONVERTER_SPACE, "/predict_1", {
-    source_audio_path: source,
-    target_audio_path: handle_file(reference),
-    diffusion_steps: 10,
-    length_adjust: 1,
-    inference_cfg_rate: 0.7,
-    f0_condition: true, // singing: follow the original melody
-    auto_f0_adjust: true, // move the melody into the user's vocal range
-    pitch_shift: 0,
-  }, { signal, token, onStatus: queueDetail("Converting to your voice", "Hugging Face's free GPU") });
-  let converted;
-  try {
-    converted = await convertWith(handle_file(fileUrl(vocals)));
-  } catch (err) {
-    if (err?.name === "AbortError" || /quota|runs limit|GPU time/i.test(err?.message || "")) throw err;
-    // The Space could not fetch the vocals by URL: upload the bytes instead.
-    converted = await convertWith(handle_file(await fetchAudio(fileUrl(vocals), signal)));
-  }
-  const fullOutput = Array.isArray(converted) ? (converted[1] || converted[0]) : converted;
-  if (!fileUrl(fullOutput)) throw new Error("Seed-VC did not return the converted vocals.");
-
-  onStage?.("Mixing");
-  onDetail?.("Mixing your vocals with the instrumental…");
-  const [instBlob, vocBlob] = await Promise.all([fetchAudio(fileUrl(instrumental), signal), fetchAudio(fileUrl(fullOutput), signal)]);
-  const result = await mix(instBlob, vocBlob, format);
+  const blob = await coverOnWorker({ clip, reference, format, duration, device: worker.device, signal, onStage, onDetail });
   onDetail?.("");
-  return result;
+  return blob;
 }

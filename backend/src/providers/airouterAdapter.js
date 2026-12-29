@@ -68,6 +68,7 @@ function displayName(modelId) {
   if (/haiku/i.test(id)) return "Claude Haiku 5.5";
   if (/qwen/i.test(id)) return "VetroAI";
   if (/gemini-2\.5-flash-lite/i.test(id)) return "Gemini 2.5 Flash Lite";
+  if (/gemini-3\.5-flash-lite/i.test(id)) return "Gemini 3.5 Flash Lite";
   if (/gpt-oss-20b/i.test(id)) return "GPT-OSS 20B";
   if (/glm-4\.7-flashx/i.test(id)) return "GLM-4.7 FlashX";
   if (/gpt-4\.1-nano/i.test(id)) return "GPT-4.1 Nano";
@@ -293,11 +294,17 @@ function timed(body, model, startedAt, headersMs) {
 }
 
 // Non-streaming completion for short side tasks (chat titles, follow-ups,
-// research planning).
-async function complete(messages, { temperature = 0.4, maxTokens = 120, timeoutMs = COMPLETE_TIMEOUT_MS } = {}) {
-  const res = await send({ messages, temperature, max_tokens: maxTokens }, { stream: false, timeoutMs });
+// research planning, testing the code in an answer). `model` picks one of
+// AI Router's models; the default model otherwise.
+async function complete(messages, options) {
+  return (await completeWithUsage(messages, options)).text;
+}
+
+// The same, with how much the model was given to read: { text, promptTokens }.
+async function completeWithUsage(messages, { temperature = 0.4, maxTokens = 120, timeoutMs = COMPLETE_TIMEOUT_MS, model } = {}) {
+  const res = await send({ messages, temperature, max_tokens: maxTokens }, { stream: false, timeoutMs, ...(model ? { model } : {}) });
   const data = await res.json();
-  return data.choices?.[0]?.message?.content || "";
+  return { text: data.choices?.[0]?.message?.content || "", promptTokens: Number(data.usage?.prompt_tokens) || 0 };
 }
 
 // DeepSeek V4.1 Flash reasons on its own before answering. Asking it for a
@@ -325,6 +332,7 @@ module.exports = {
   reasonsNatively,
   reasoningAlwaysOn,
   complete,
+  completeWithUsage,
   MODEL,
   LING_MODEL,
   GROK_MODEL,

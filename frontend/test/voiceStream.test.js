@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { speakableText, stableCut, splitSentences } from "../src/lib/voiceStream.js";
+import { speakableText, stableCut, splitSentences, sentencesOf } from "../src/lib/voiceStream.js";
 
 test("speakable text drops code, markdown, links and math", () => {
   const raw = "## Hello **there**\n\nSee [the docs](https://x.y/z) and `npm i`.\n```js\nconst a = 1;\n```\nDone, $x^2$ too.";
@@ -56,7 +56,7 @@ test("Read aloud can speak a whole long reply (maxChars), voice mode stays cappe
   const saved = { window: globalThis.window, fetch: globalThis.fetch, Audio: globalThis.Audio, URL: globalThis.URL.createObjectURL };
   const spoken = [];
   globalThis.window = {};
-  globalThis.fetch = async (_url, init) => { spoken.push(JSON.parse(init.body).text); return { ok: true, blob: async () => ({ size: 1 }) }; };
+  globalThis.fetch = async (_url, init) => { spoken.push(Object.fromEntries(init.body).text); return { ok: true, blob: async () => ({ size: 1 }) }; };
   globalThis.URL.createObjectURL = () => "blob:x";
   globalThis.URL.revokeObjectURL = () => {};
   globalThis.Audio = class { play() { setTimeout(() => this.onended?.(), 0); return Promise.resolve(); } pause() {} };
@@ -75,7 +75,7 @@ test("Read aloud can speak a whole long reply (maxChars), voice mode stays cappe
 });
 
 test("emoji, emoticons and source numbers are never read out", () => {
-  assert.equal(speakableText("Haha that's so cool 😂😂! Congrats 🎉"), "Haha that's so cool! Congrats");
+  assert.equal(speakableText("Haha that's so cool 😂😂! Congrats 🎉"), "Haha that's so cool!! Congrats!");
   assert.equal(speakableText("👨‍👩‍👧 Family time ❤️ and 🇮🇳 India 👍🏽 ok"), "Family time and India ok");
   assert.equal(speakableText("India won by 5 wickets [1]. Kohli scored 82 [2, 3]."), "India won by 5 wickets. Kohli scored 82.");
   assert.equal(speakableText("Nice one :) see you <3"), "Nice one see you");
@@ -102,7 +102,7 @@ test("voice mode can say a short line before the reply, and turn itself down whi
   const requests = [];
   const audios = [];
   globalThis.window = {};
-  globalThis.fetch = async (_url, init) => { requests.push(JSON.parse(init.body)); return { ok: true, blob: async () => ({ size: 1 }) }; };
+  globalThis.fetch = async (_url, init) => { requests.push(Object.fromEntries(init.body)); return { ok: true, blob: async () => ({ size: 1 }) }; };
   globalThis.URL.createObjectURL = () => "blob:x";
   globalThis.URL.revokeObjectURL = () => {};
   globalThis.Audio = class { constructor() { this.volume = 1; audios.push(this); } play() { setTimeout(() => this.onended?.(), 5); return Promise.resolve(); } pause() {} };
@@ -273,7 +273,7 @@ test("a reply that is retried from scratch never plays a clip from before", asyn
   const gate = new Promise((resolve) => { release = resolve; });
   globalThis.window = {};
   globalThis.fetch = async (_url, init) => {
-    const { text } = JSON.parse(init.body);
+    const { text } = Object.fromEntries(init.body);
     if (text.startsWith("Old")) await gate;
     return { ok: true, status: 200, blob: async () => ({ size: 1, text }) };
   };
@@ -294,11 +294,60 @@ test("a reply that is retried from scratch never plays a clip from before", asyn
   }
 });
 
-test("Read aloud uses the natural tts-1 voice, whatever the reply's language", async () => {
+test("Read aloud uses Eve, natural in every language, whatever the reply's language", async () => {
   const { freeReadAloudVoice } = await import("../src/lib/voiceStream.js");
   // One voice reads English and the Indian languages alike, so the reply's
   // language no longer picks a different (robotic) engine.
   for (const lang of [undefined, "en", "ta", "hi", "kn", "ml", "es", "sarvam-aparna"]) {
-    assert.equal(freeReadAloudVoice(lang), "nova", String(lang));
+    assert.equal(freeReadAloudVoice(lang), "eve", String(lang));
+  }
+});
+
+test("the feeling is kept for the voice: pauses stay, emoji become tone", () => {
+  assert.equal(speakableText("Aw, that's rough 😢 I'm here for you."), "Aw, that's rough... I'm here for you.");
+  assert.equal(speakableText("I love it 😍 Want more?"), "I love it! Want more?");
+  assert.equal(speakableText("So happy for you… seriously. . ."), "So happy for you... seriously...");
+  assert.equal(speakableText("Wait!... What?."), "Wait! What?");
+  assert.equal(speakableText("Version 3.5 is out."), "Version 3.5 is out.");
+});
+
+test("a pause inside a sentence doesn't split it", () => {
+  assert.deepEqual(sentencesOf("Hmm... well... maybe. Okay!").map((x) => x.trim()), ["Hmm... well... maybe.", "Okay!"]);
+  assert.deepEqual(sentencesOf("That's rough... I'm here.").map((x) => x.trim()), ["That's rough...", "I'm here."]);
+});
+
+test("a clip is asked for as a plain form, so the browser needs no extra permission trip first", async () => {
+  const { createStreamingSpeaker } = await import("../src/lib/voiceStream.js");
+  const saved = { window: globalThis.window, fetch: globalThis.fetch, Audio: globalThis.Audio, create: globalThis.URL.createObjectURL };
+  const sent = [];
+  globalThis.window = {};
+  globalThis.fetch = async (url, init) => { sent.push(new Request("http://x" + url, init)); return { ok: true, blob: async () => ({ size: 1 }) }; };
+  globalThis.URL.createObjectURL = () => "blob:x";
+  globalThis.Audio = class { play() { setTimeout(() => this.onended?.(), 0); return Promise.resolve(); } pause() {} };
+  try {
+    await new Promise((resolve) => createStreamingSpeaker({ apiBase: "/api", voice: "nova", rate: "+6%", onReady: () => sent.push("ready"), onDone: resolve, onStop: resolve }).finish("வணக்கம் & 100% welcome!"));
+    assert.equal(sent.shift(), "ready", "noted before the clip is asked for");
+    assert.match(sent[0].headers.get("content-type"), /^application\/x-www-form-urlencoded/);
+    const body = new URLSearchParams(await sent[0].text());
+    assert.equal(body.get("text"), "வணக்கம் & 100% welcome!");
+    assert.equal(body.get("rate"), "+6%");
+    assert.equal(body.get("voice"), "nova");
+  } finally {
+    globalThis.window = saved.window; globalThis.fetch = saved.fetch; globalThis.Audio = saved.Audio; globalThis.URL.createObjectURL = saved.create;
+  }
+});
+
+test("when no clip can be made it says so, and never claims to have started speaking", async () => {
+  const { createStreamingSpeaker } = await import("../src/lib/voiceStream.js");
+  const saved = { window: globalThis.window, fetch: globalThis.fetch };
+  globalThis.window = {};
+  globalThis.fetch = async () => ({ ok: false, status: 400 });
+  let startedSpeaking = false;
+  try {
+    const result = await new Promise((resolve) => createStreamingSpeaker({ apiBase: "/api", onStart: () => { startedSpeaking = true; }, onDone: resolve }).finish("Hello there. How are you?"));
+    assert.deepEqual(result, { spoken: false });
+    assert.equal(startedSpeaking, false);
+  } finally {
+    globalThis.window = saved.window; globalThis.fetch = saved.fetch;
   }
 });

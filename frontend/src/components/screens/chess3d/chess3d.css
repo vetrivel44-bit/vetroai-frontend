@@ -1,6 +1,7 @@
 .ca-board3d-wrap {
   width: min(640px, 92vw);
-  aspect-ratio: 1;
+  /* Wider than tall: the tilted board fills it (Board3D's KeepBoardAcross). */
+  aspect-ratio: 1.4;
   border-radius: 14px;
   overflow: hidden;
   box-shadow:

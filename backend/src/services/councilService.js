@@ -53,10 +53,13 @@ const CLEARLY_HARD = /\b(?:compare|versus|pros and cons|trade-?offs?|should (?:i
 // A maths problem (an equation, "find all integers", a proof, an integral):
 // one model works it out; three other models' opinions first only made the
 // person wait (the owner asked that maths skip it).
-const MATH_SIGNS = /[\^²³√∫∑π≤≥≠]|\d\s*[a-z]\b|\b[a-z]\s*[+\-*/=]\s*[a-z0-9]|\b(?:sin|cos|tan|log|ln|lim)\s*\(?/i;
+const MATH_SIGNS = /[\^²³√∫∑π≤≥≠]|\d\s*[a-z]\b|\b[a-z]\s*[+\-*/=]\s*[a-z0-9]|\b(?:sin|cos|tan|log|ln|lim)(?![a-z])\s*\(?/i;
 const MATH_WORDS = /\b(?:equations?|integers?|integrals?|integrate|derivatives?|differentiate|polynomials?|theorem|lemma|matri(?:x|ces)|determinant|modulo|primes?|divisib\w*|inequalit(?:y|ies)|real numbers|natural numbers|solve for|simplify|factori[sz]e|roots? of|quadratic|cubic|logarithm|trigonometr\w*|geometry|triangle|probability|permutations?|calculus|algebra|arithmetic|mathematical induction)\b/i;
 function isMathsProblem(q) {
   const s = String(q || "");
+  // "Open a cloud kitchen… calculate the break-even": a plan with sums in it,
+  // not a maths problem (it was answered with a program and nothing else).
+  if (s.length > 160 && /\b(?:plan|research|compare|budget|business|recommend|market|itinerary)\b/i.test(s)) return false;
   return MATH_WORDS.test(s) || (MATH_SIGNS.test(s) && /=|\b(?:solve|find|prove|show|calculate|compute|evaluate)\b/i.test(s));
 }
 
@@ -75,13 +78,16 @@ function isQuestionBatch(q) {
  * PDF/Word request) or a batch of separate questions, at any effort.
  * effort: "quick" | "balanced" | "deep" | "max" (the app's effort picker).
  */
-function needsCouncil({ query = "", effort = "balanced", mode = "", isGreeting = false, light = false, drawing = false, needsVision = false, hasAttachments = false, document = false, enabled = true } = {}) {
+function needsCouncil({ query = "", effort = "balanced", mode = "", isGreeting = false, light = false, drawing = false, needsVision = false, hasAttachments = false, document = false, enabled = true, picked = false } = {}) {
   if (!enabled) return false;
   const q = String(query || "").trim();
   if (q.length < 25 || isGreeting || light || drawing || needsVision || hasAttachments || document) return false;
   if (SKIP_MODES.has(String(mode || "")) || isQuestionBatch(q) || isMathsProblem(q)) return false;
   const level = String(effort || "balanced").toLowerCase();
   if (level === "max" || level === "deep") return true;
+  // A model the person picked answers alone: asking three others first made
+  // even one-line answers take 14s. Deep and Max still cross-check.
+  if (picked) return false;
   if (level === "quick") return CLEARLY_HARD.test(q);
   // A long message is often pasted material, not a hard question: length
   // alone no longer convenes it. A few short questions at once still do.

@@ -14,20 +14,28 @@
 // most of that); voice mode turns VetroAI down when you start and decides
 // once it knows what you said.
 
+import { voiceConfig } from "./voiceConfig.js";
+
 const FRAME_MS_HINT = 43;          // 2048 samples at 48 kHz
-const PREROLL_MS = 450;            // kept from before speech is detected
-const ONSET_MS = 160;              // this much speech starts an utterance
-const ONSET_MS_WHILE_SPEAKING = 320;
-const END_SILENCE_MS = 750;        // a pause this long ends what you said…
-const END_SILENCE_SHORT_MS = 1000; // …or this long after only a word or two
-const MIN_SPEECH_MS = 280;         // shorter than this is a click or a cough
+// The numbers live in voiceConfig.js.
+const {
+  prerollMs: PREROLL_MS, onsetMs: ONSET_MS, onsetWhileSpeakingMs: ONSET_MS_WHILE_SPEAKING, minSpeechMs: MIN_SPEECH_MS,
+  maxUtteranceMs: MAX_UTTERANCE_MS, calibrateMs: CALIBRATE_MS, maxEarlyTries: MAX_EARLY_TRIES, maxEarlyMs: MAX_EARLY_MS,
+} = voiceConfig;
+// A pause this long ends what you said (was 750 ms: every turn waited for
+// it before anything else could start)…
+export const END_SILENCE_MS = voiceConfig.endOfSpeechMs;
+// …or this long after only a word or two ("Um, so…"), was 1000 ms.
+export const END_SILENCE_SHORT_MS = voiceConfig.endOfShortSpeechMs;
+// This much quiet and what was said so far is already sent to be written
+// down, while the rest of the pause is waited for. If they go on talking,
+// that early try is dropped.
+export const EARLY_PAUSE_MS = voiceConfig.earlyPauseMs;
 // Talking this long, without stopping, over VetroAI: they're cutting in, so
 // it stops at once, as ChatGPT's voice does, instead of carrying on (turned
 // down) until they finish and what they said has been written down. Long
 // enough that a cough, a click or a blip of its own voice doesn't stop it.
-export const CUT_IN_MS = 600;
-const MAX_UTTERANCE_MS = 60000;
-const CALIBRATE_MS = 300;          // the room's noise is measured first
+export const CUT_IN_MS = voiceConfig.cutInMs;
 const TARGET_RATE = 16000;         // what Whisper works at
 
 /** Loudness of a block of samples in dBFS (-100 for silence). */
@@ -59,12 +67,18 @@ export function createVad({ onsetMs = ONSET_MS, onsetWhileSpeakingMs = ONSET_MS_
   let silentMs = 0;
   let lengthMs = 0;
   let sustained = false;
+  let lastPauseMs = 0; // the silence waited for before the last "end"
 
-  const threshold = (assistantSpeaking) => Math.max(noise + (assistantSpeaking ? 20 : 12), assistantSpeaking ? -44 : -52);
+  const threshold = (assistantSpeaking) => (assistantSpeaking
+    ? Math.max(noise + voiceConfig.speechOverNoiseWhileSpeakingDb, voiceConfig.speechFloorWhileSpeakingDb)
+    : Math.max(noise + voiceConfig.speechOverNoiseDb, voiceConfig.speechFloorDb));
 
   return {
     get speaking() { return speaking; },
     get noiseFloor() { return noise; },
+    get lastPauseMs() { return lastPauseMs; },
+    /** They've gone quiet, but not for long enough yet to be finished. */
+    get pausing() { return speaking && silentMs >= EARLY_PAUSE_MS && voicedMs >= MIN_SPEECH_MS; },
     feed(db, { frameMs = FRAME_MS_HINT, assistantSpeaking = false } = {}) {
       // First, the room: the quietest moment of the first 300 ms is its
       // noise, so a fan or traffic isn't taken for someone talking.
@@ -101,6 +115,7 @@ export function createVad({ onsetMs = ONSET_MS, onsetWhileSpeakingMs = ONSET_MS_
       if (silentMs >= pause || lengthMs >= MAX_UTTERANCE_MS) {
         speaking = false;
         const enough = voicedMs >= MIN_SPEECH_MS;
+        lastPauseMs = silentMs;
         voicedMs = 0; silentMs = 0; lengthMs = 0;
         return enough ? "end" : "cancel";
       }
@@ -110,6 +125,7 @@ export function createVad({ onsetMs = ONSET_MS, onsetWhileSpeakingMs = ONSET_MS_
     flush() {
       if (!speaking) return null;
       speaking = false;
+      lastPauseMs = 0;
       const enough = voicedMs >= MIN_SPEECH_MS;
       voicedMs = 0; silentMs = 0; lengthMs = 0;
       return enough ? "end" : "cancel";
@@ -216,12 +232,15 @@ export function canListen(win = globalThis.window) {
  *   onSpeechStart()        they started talking
  *   onSpeechCancel()       it was a click or a cough after all
  *   onSpeechSustained()    they've kept talking for CUT_IN_MS (cut VetroAI off)
- *   onUtterance(wavBlob)   what they said, as 16 kHz WAV
+ *   onEarlyPause(wavBlob)  they've paused: probably all they'll say (a head start)
+ *   onEarlyDropped()       they went on talking: forget that recording
+ *   onUtterance(wavBlob, { silenceMs, early })  what they said, as 16 kHz WAV;
+ *                          early: the last onEarlyPause recording has all of it
  *   onError(err)           the microphone couldn't be opened or was lost
  *   isAssistantSpeaking()  whether VetroAI is talking right now
  * Returns { start(), stop(), pause(), resume(), flush(), get open, get paused }.
  */
-export function createVoiceListener({ onSpeechStart, onSpeechCancel, onSpeechSustained, onUtterance, onError, isAssistantSpeaking = () => false } = {}) {
+export function createVoiceListener({ onSpeechStart, onSpeechCancel, onSpeechSustained, onEarlyPause, onEarlyDropped, onUtterance, onError, isAssistantSpeaking = () => false } = {}) {
   let stream = null;
   let context = null;
   let source = null;
@@ -233,10 +252,28 @@ export function createVoiceListener({ onSpeechStart, onSpeechCancel, onSpeechSus
   let preroll = [];
   let prerollMs = 0;
   let utterance = null;
+  let early = false;    // an early recording of this utterance still stands
+  let earlyTries = 0;
+
+  const dropEarly = () => { if (early) { early = false; onEarlyDropped?.(); } };
+  // Each frame while they talk: a head start when they pause, dropped when
+  // they go on.
+  const checkEarly = (rate) => {
+    if (!vad.pausing) { dropEarly(); return; }
+    if (early || !onEarlyPause || earlyTries >= MAX_EARLY_TRIES || isAssistantSpeaking()) return;
+    const samples = utterance.reduce((n, f) => n + f.length, 0);
+    if ((samples / rate) * 1000 > MAX_EARLY_MS) return;
+    early = true;
+    earlyTries++;
+    try { onEarlyPause(encodeWav(downsample(utterance, rate))); } catch { early = false; }
+  };
 
   const take = (frames, rate) => {
+    const hasEarly = early;
+    early = false;
     if (!frames?.length) return;
-    try { onUtterance?.(encodeWav(downsample(frames, rate))); } catch (err) { onError?.(err); }
+    // silenceMs: how long a pause was waited for (the voice-timing log).
+    try { onUtterance?.(encodeWav(downsample(frames, rate)), { silenceMs: vad.lastPauseMs, early: hasEarly }); } catch (err) { onError?.(err); }
   };
 
   const onFrame = (event) => {
@@ -255,6 +292,7 @@ export function createVoiceListener({ onSpeechStart, onSpeechCancel, onSpeechSus
       utterance = preroll;
       preroll = [];
       prerollMs = 0;
+      earlyTries = 0;
       onSpeechStart?.();
     } else if (result === "end") {
       const frames = utterance;
@@ -262,10 +300,11 @@ export function createVoiceListener({ onSpeechStart, onSpeechCancel, onSpeechSus
       take(frames, context.sampleRate);
     } else if (result === "cancel") {
       utterance = null;
+      dropEarly();
       onSpeechCancel?.();
     } else if (result === "sustained") {
       onSpeechSustained?.();
-    }
+    } else if (utterance) checkEarly(context.sampleRate);
   };
 
   const release = () => {
@@ -275,6 +314,7 @@ export function createVoiceListener({ onSpeechStart, onSpeechCancel, onSpeechSus
     context?.close?.().catch(() => {});
     stream = null; context = null; source = null; processor = null; sink = null;
     utterance = null; preroll = []; prerollMs = 0;
+    dropEarly();
     vad.reset();
   };
 
@@ -319,14 +359,14 @@ export function createVoiceListener({ onSpeechStart, onSpeechCancel, onSpeechSus
     /** Lets go of the microphone entirely. */
     stop() { paused = false; release(); },
     /** Stops listening (mute) without closing anything. */
-    pause() { paused = true; utterance = null; vad.reset(); },
+    pause() { paused = true; utterance = null; dropEarly(); vad.reset(); },
     resume() { paused = false; },
     /** Treat what has been said so far as finished (a tap on the shape). */
     flush() {
       const result = vad.flush();
       if (!context) return;
       if (result === "end") { const frames = utterance; utterance = null; take(frames, context.sampleRate); }
-      else if (result === "cancel") { utterance = null; onSpeechCancel?.(); }
+      else if (result === "cancel") { utterance = null; dropEarly(); onSpeechCancel?.(); }
     },
   };
   return listener;

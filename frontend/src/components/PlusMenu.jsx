@@ -1,15 +1,26 @@
 import React, { useEffect, useRef, useState } from "react";
 import { ImagePlus, Paintbrush, Paperclip, ScanText } from "lucide-react";
 
+const PHONE = "(max-width: 1023.98px)";
+
 /**
- * The composer's + button, as in ChatGPT: a small menu to add photos and
- * files, to create an image (which starts "Create an image of " in the
- * message box, the request the app sends to its image model), to draw a
- * doodle that becomes a picture, or to open camera translate. Closes on a
- * choice, a tap outside or Escape.
+ * The composer's + button, as in ChatGPT: a small menu. What it offers depends
+ * on the device (the owner's choice): a phone has files and camera translate,
+ * which needs a phone's camera; a computer has files, create an image (which
+ * starts "Create an image of " in the message box, the request the app sends
+ * to its image model) and doodle to picture. The width is the one that
+ * splits the sidebar's products too (styles/polish.css). Closes on a choice,
+ * a tap outside or Escape.
  */
 export default function PlusMenu({ onAddFiles, onCreateImage, onCameraTranslate, onDoodle }) {
   const [open, setOpen] = useState(false);
+  const [phone, setPhone] = useState(() => window.matchMedia(PHONE).matches);
+  useEffect(() => {
+    const mq = window.matchMedia(PHONE);
+    const change = () => setPhone(mq.matches);
+    mq.addEventListener("change", change);
+    return () => mq.removeEventListener("change", change);
+  }, []);
   const wrap = useRef(null);
   const firstItem = useRef(null);
 
@@ -35,8 +46,8 @@ export default function PlusMenu({ onAddFiles, onCreateImage, onCameraTranslate,
         type="button"
         className="vc-round vc-fill vc-plus"
         onClick={() => setOpen((v) => !v)}
-        title="Add photos and files, or create an image"
-        aria-label="Add photos and files, or create an image"
+        title="Add photos, files and more"
+        aria-label="Add photos, files and more"
         aria-haspopup="menu"
         aria-expanded={open}
       >
@@ -48,17 +59,19 @@ export default function PlusMenu({ onAddFiles, onCreateImage, onCameraTranslate,
             <Paperclip size={17} aria-hidden="true" />
             <span>Add photos &amp; files</span>
           </button>
-          <button type="button" role="menuitem" onClick={() => choose(onCreateImage)}>
-            <ImagePlus size={17} aria-hidden="true" />
-            <span>Create image</span>
-          </button>
-          {onDoodle && (
+          {!phone && (
+            <button type="button" role="menuitem" onClick={() => choose(onCreateImage)}>
+              <ImagePlus size={17} aria-hidden="true" />
+              <span>Create image</span>
+            </button>
+          )}
+          {!phone && onDoodle && (
             <button type="button" role="menuitem" onClick={() => choose(onDoodle)}>
               <Paintbrush size={17} aria-hidden="true" />
               <span>Doodle to picture</span>
             </button>
           )}
-          {onCameraTranslate && (
+          {phone && onCameraTranslate && (
             <button type="button" role="menuitem" onClick={() => choose(onCameraTranslate)}>
               <ScanText size={17} aria-hidden="true" />
               <span>Camera translate</span>

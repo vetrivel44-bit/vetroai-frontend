@@ -255,6 +255,30 @@ function isFollowUpRequest(text) {
   return FOLLOW_UP_REQUEST.test(normalizeChatSpeak(text));
 }
 
+// Someone talking about their own day, or asking for something to be written:
+// a time word in it is no reason to search. "I had a really bad day today"
+// and "write a poem about today's sunset" went straight to the web, and were
+// answered with whatever it had for the words.
+const TALK_START = /^(?:(?:so|well|and|but|ok|okay|hey|hi|bro|dude|today|yesterday|tonight|right now)[\s,]+)*(?:i|iam|i'm|im|i've|ive|i'll|my|we|we're|we've|our|me and|let's|lets)\b/i;
+const TALK_LOOKUP = /\?|\b(?:what|who|whom|which|when|where|how (?:much|many|to)|is there|are there|tell me|find|search|look ?up|looking for|check|show|give|suggest|recommend|buy|book|prices?|cost|rates?|scores?|news|latest|newest|results?|weather|forecast|temperature|tickets?|versions?|released?|launched|announced|won|died|passed away|arrested|resigned|elected|retired)\b/i;
+const WRITING_START = /^(?:(?:please|pls|can you|could you|would you|hey|bro)[\s,]+)*(?:write|compose|create|make|draft|give|tell|sing|suggest)\b.{0,60}\b(?:poems?|story|stories|jokes?|songs?|lyrics|shayari|kavithai|captions?|wish(?:es)?|greetings?|slogans?|riddles?|rap|haiku|quotes?)\b/i;
+const WRITING_LOOKUP = /\b(?:news|latest|newest|current|prices?|scores?|results?|real|famous)\b/i;
+const TRANSLATE_START = /^(?:(?:please|pls|can you|could you|would you|hey|bro)[\s,]+)*translate\b/i;
+
+/** Starts like someone's own talk or a request to write: a time word alone doesn't make it a lookup. */
+function isPersonalOrCreative(text) {
+  const q = normalizeChatSpeak(text);
+  return TALK_START.test(q) || WRITING_START.test(q) || TRANSLATE_START.test(q);
+}
+
+/** The same, with nothing in it to look up: never searched by the word rules. */
+function isOwnTalk(text) {
+  const q = normalizeChatSpeak(text);
+  if (TRANSLATE_START.test(q)) return true;
+  if (WRITING_START.test(q)) return !WRITING_LOOKUP.test(q);
+  return TALK_START.test(q) && !TALK_LOOKUP.test(q);
+}
+
 const matches = (patterns, text) => patterns.some((rx) => rx.test(text));
 
 /**
@@ -266,6 +290,7 @@ function needsLiveInfo(query, { mode } = {}) {
   const q = normalizeChatSpeak(query);
   if (!q || isAboutSelf(q) || isSmallTalk(q) || isFollowUpRequest(q)) return false;
   if (q.split(/\s+/).length <= 8 && FEELINGS_PATTERN.test(q)) return false;
+  if (isOwnTalk(q)) return false;
   if (matches(LIVE_INFO_PATTERNS, q)) return true;
   if (TIMELESS_MODES.has(String(mode || "").toLowerCase())) return false;
   if (matches(CHAT_REFERENCE_PATTERNS, q)) return false;
@@ -279,5 +304,5 @@ function needsLiveInfo(query, { mode } = {}) {
 module.exports = {
   FEELINGS_PATTERN, LIVE_INFO_PATTERNS, CHAT_REFERENCE_PATTERNS, LOOKUP_PATTERNS, TIMELESS_PATTERNS, TIMELESS_MODES,
   CHAT_SPEAK, PLAIN_SPEAK, ABOUT_SELF, ABOUT_SELF_SHORT, SMALL_TALK, FOLLOW_UP_REQUEST,
-  normalizeChatSpeak, plainReading, isAboutSelf, isSmallTalk, isFollowUpRequest, needsLiveInfo,
+  normalizeChatSpeak, plainReading, isAboutSelf, isSmallTalk, isFollowUpRequest, isPersonalOrCreative, isOwnTalk, needsLiveInfo,
 };

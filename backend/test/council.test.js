@@ -224,8 +224,9 @@ test("a hard question: the council sits, the app hears it, and the writer gets t
   const res = { write: (line) => { const m = /^data: (.*)\n\n$/s.exec(line); if (m) events.push(JSON.parse(m[1])); }, end: () => {}, writableEnded: false, locals: {} };
   await orchestrator.processRequest(`t_${Math.random()}`, {
     messages: [{ role: "user", content: "Should I choose a fixed or floating rate home loan this year?" }],
-    // Picked by name: Auto sits only AI Router's models (next test).
-    mode: "normal", effort: "balanced", provider: "AI Router", options: {},
+    // Picked by name: Auto sits only AI Router's models (next test). A
+    // picked model cross-checks only at Deep or Max effort.
+    mode: "normal", effort: "deep", provider: "AI Router", options: {},
   }, res);
 
   const councilEvents = events.filter((e) => e.type === "council");
@@ -300,4 +301,12 @@ test("a maths problem is worked out by one model, never the council", () => {
   // Judgement questions still convene it.
   assert.equal(council.isMathsProblem("Should I invest in index funds or real estate in 2027?"), false);
   assert.equal(council.needsCouncil({ query: "Should I invest in index funds or real estate in 2027?", effort: "deep" }), true);
+});
+
+test("a model the person picked answers alone unless the effort is Deep or Max", () => {
+  const q = "Should I choose a fixed or floating rate home loan this year?";
+  assert.equal(council.needsCouncil({ query: q, effort: "balanced", picked: true }), false);
+  assert.equal(council.needsCouncil({ query: q, effort: "quick", picked: true }), false);
+  assert.equal(council.needsCouncil({ query: q, effort: "deep", picked: true }), true);
+  assert.equal(council.needsCouncil({ query: q, effort: "balanced" }), true);
 });

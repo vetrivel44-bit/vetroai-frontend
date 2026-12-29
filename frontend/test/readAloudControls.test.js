@@ -41,7 +41,7 @@ function fakeBrowser() {
   const requests = [];
   globalThis.window = {};
   globalThis.fetch = async (_url, init) => {
-    const body = JSON.parse(init.body);
+    const body = Object.fromEntries(init.body);
     requests.push(body);
     return { ok: true, status: 200, headers: { get: () => "edge-neural" }, blob: async () => ({ size: 1, text: body.text }) };
   };
@@ -159,7 +159,7 @@ test("speed: the playing clip speeds up at once, the rest are asked for at the n
 test("a voice with no speed of its own is sped up by the browser", async (t) => {
   const fake = withFakes(t);
   globalThis.fetch = async (_url, init) => {
-    const body = JSON.parse(init.body);
+    const body = Object.fromEntries(init.body);
     fake.requests.push(body);
     const hdrs = { "x-tts-provider": "google-free", "x-tts-honors-rate": "false" };
     return { ok: true, status: 200, headers: { get: (n) => hdrs[String(n).toLowerCase()] || null }, blob: async () => ({ size: 1, text: body.text }) };

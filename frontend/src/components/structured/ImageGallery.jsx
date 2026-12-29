@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { X, Maximize2, ExternalLink, Image as ImageIcon } from 'lucide-react';
 import { isLikelyImageUrl } from '../../lib/searchGrounding';
+import { useFullscreenView, onPage } from '../../lib/fullscreenView';
 import '../../styles/StructuredResponse.css';
 
 const ImageGallery = ({ query, images = [], delay = 0 }) => {
@@ -12,6 +13,9 @@ const ImageGallery = ({ query, images = [], delay = 0 }) => {
   // Shown only once loaded: until then a card is an empty frame, never the
   // browser's broken-picture icon.
   const [loaded, setLoaded] = useState(() => new Set());
+  // Full screen over the whole page (lib/fullscreenView.js): ✕, a tap
+  // outside, Escape or Back close it.
+  useFullscreenView(Boolean(selectedImage), () => setSelectedImage(null));
 
   // Only real image links: a gallery of web pages showed as blank pictures.
   // Random placeholder photos used to stand in for an empty gallery; now an
@@ -26,6 +30,9 @@ const ImageGallery = ({ query, images = [], delay = 0 }) => {
   return (
     <motion.div 
       className="structured-gallery-wrapper"
+      // Thumbnails open full screen; they need no Download/Share bar of
+      // their own (rich-output-tools.js), which only got clipped in them.
+      data-no-image-tools=""
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       transition={{ duration: 0.8, delay }}
@@ -69,37 +76,41 @@ const ImageGallery = ({ query, images = [], delay = 0 }) => {
         ))}
       </div>
 
-      <AnimatePresence>
-        {selectedImage && (
-          <motion.div 
-            className="gallery-lightbox"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            onClick={() => setSelectedImage(null)}
-          >
-            <motion.div 
-              className="lightbox-content"
-              initial={{ scale: 0.9, opacity: 0 }}
-              animate={{ scale: 1, opacity: 1 }}
-              exit={{ scale: 0.9, opacity: 0 }}
-              onClick={(e) => e.stopPropagation()}
+      {onPage(
+        <AnimatePresence>
+          {selectedImage && (
+            <motion.div
+              className="gallery-lightbox"
+              role="dialog"
+              aria-modal="true"
+              aria-label={selectedImage.caption || "Photo"}
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setSelectedImage(null)}
             >
-              <button className="lightbox-close" onClick={() => setSelectedImage(null)}>
-                <X size={24} />
+              <button type="button" className="lightbox-close" onClick={() => setSelectedImage(null)} aria-label="Close photo" title="Close">
+                <X size={22} />
               </button>
-              <img src={selectedImage.url} alt={selectedImage.caption} referrerPolicy="no-referrer" />
-              <div className="lightbox-footer">
-                <h3>{selectedImage.caption}</h3>
-                <a href={selectedImage.url} target="_blank" rel="noreferrer">
-                  <ExternalLink size={16} />
-                  View Original
-                </a>
-              </div>
+              <motion.div
+                className="lightbox-content"
+                initial={{ scale: 0.96, opacity: 0 }}
+                animate={{ scale: 1, opacity: 1 }}
+                exit={{ scale: 0.96, opacity: 0 }}
+              >
+                <img src={selectedImage.url} alt={selectedImage.caption || ""} referrerPolicy="no-referrer" onClick={(e) => e.stopPropagation()} />
+                <div className="lightbox-footer" onClick={(e) => e.stopPropagation()}>
+                  {selectedImage.caption && <p className="lightbox-caption">{selectedImage.caption}</p>}
+                  <a href={selectedImage.url} target="_blank" rel="noreferrer">
+                    <ExternalLink size={15} />
+                    View original
+                  </a>
+                </div>
+              </motion.div>
             </motion.div>
-          </motion.div>
-        )}
-      </AnimatePresence>
+          )}
+        </AnimatePresence>
+      )}
     </motion.div>
   );
 };

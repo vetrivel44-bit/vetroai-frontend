@@ -1,5 +1,5 @@
 // Speak text with VetroAI's voice (/api/tts on the backend: Sarvam Bulbul
-// streaming, with AI Router as fallback). There is no browser-voice fallback any more: a robotic
+// streaming, with AI Router fallback). There is no browser-voice fallback any more: a robotic
 // reading is worse than none. Used by news "Listen" and Computer narration;
 // chat voice mode has its own mic-aware loop in App.jsx that calls the same
 // endpoint.

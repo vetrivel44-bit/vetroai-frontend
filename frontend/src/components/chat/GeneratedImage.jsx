@@ -4,6 +4,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Download, Share2, Pencil, Maximize2, X, ArrowUp, Shuffle } from "lucide-react";
 import { IMAGE_MODEL_NAME } from "../../lib/imageGen";
+import { useFullscreenView, onPage } from "../../lib/fullscreenView";
 import "./GeneratedImage.css";
 
 const CREATE_STEPS = ["Reading your prompt", "Sketching the composition", "Adding detail", "Refining light and colour", "Finishing touches"];
@@ -63,12 +64,8 @@ export function GeneratedImage({ src, prompt, caption, onEdit, onVariation, onNo
   // A cached image can finish loading before onLoad is attached.
   useEffect(() => { if (imgRef.current?.complete && imgRef.current.naturalWidth) setLoaded(true); }, [src]);
   useEffect(() => { if (editing) inputRef.current?.focus(); }, [editing]);
-  useEffect(() => {
-    if (!fullscreen) return undefined;
-    const onKey = (e) => e.key === "Escape" && setFullscreen(false);
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [fullscreen]);
+  // Over the whole page; Escape, Back, ✕ or a tap outside close it.
+  useFullscreenView(fullscreen, () => setFullscreen(false));
 
   const download = async () => {
     try {
@@ -158,8 +155,8 @@ export function GeneratedImage({ src, prompt, caption, onEdit, onVariation, onNo
         </form>
       )}
 
-      {fullscreen && (
-        <div className="gi-lightbox" onClick={() => setFullscreen(false)} role="dialog" aria-label="Image full size">
+      {fullscreen && onPage(
+        <div className="gi-lightbox" onClick={() => setFullscreen(false)} role="dialog" aria-modal="true" aria-label="Image full size" data-no-image-tools="">
           <img src={src} alt={prompt || "Generated image"} onClick={(e) => e.stopPropagation()} />
           <div className="gi-lightbox-bar" onClick={(e) => e.stopPropagation()}>
             <button type="button" className="gi-btn gi-btn-dark" onClick={download}><Download size={15} /> Download</button>

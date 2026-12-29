@@ -102,6 +102,9 @@ const UNSURE_LOGPROB = -0.75;
 // Below this it isn't sure enough to overrule the language someone types in.
 const FAIRLY_SURE_LOGPROB = -0.45;
 
+// A voice turn that failed sooner than this is worth asking again.
+const VOICE_RETRY_WITHIN_MS = 6000;
+
 const MAX_BYTES = 25 * 1024 * 1024; // Groq's per-file limit for audio
 
 // The containers browsers record in, and the file name Whisper reads the
@@ -249,14 +252,15 @@ function languageHint(codes) {
 }
 
 /** Sends the audio to GPT Transcribe; resolves to its reply ({ text, language? }). Tests replace it. */
-let recogniseGpt = async ({ buffer, filename, type, language, hints = [] }) => {
+let recogniseGpt = async ({ buffer, filename, type, language, hints = [], model = gptModel() }) => {
   const key = String(config.airouterApiKey || "").trim().replace(/^["']|["']$/g, "").replace(/^Bearer\s+/i, "");
   const form = new FormData();
   form.append("file", new Blob([buffer], { type }), filename);
-  form.append("model", gptModel());
+  form.append("model", model);
   form.append("response_format", "json");
   if (language) form.append("language", language);
-  const hint = languageHint(language ? [language] : hints);
+  // Only OpenAI's takes a note about the languages.
+  const hint = /^openai\//.test(model) ? languageHint(language ? [language] : hints) : "";
   if (hint) form.append("prompt", hint);
   const base = String(config.airouterBaseUrl || "https://api.airouter.in/v1").replace(/\/+$/, "");
   const res = await fetch(`${base}/audio/transcriptions`, {
@@ -299,15 +303,16 @@ const SAMPLE = { ta: "அ", te: "అ", kn: "ಅ", ml: "അ", bn: "অ", as: "অ
 const sampleOf = (code) => SAMPLE[code] || "";
 
 /** GPT Transcribe's reading as { text, language, duration }, or null so the fallback reads it. */
-async function hearGpt({ buffer, filename, type, language, hints }) {
+async function hearGpt({ buffer, filename, type, language, hints, model }, failure = {}) {
   if (!gptAvailable()) return null;
   const startedAt = Date.now();
   try {
-    const reply = await recogniseGpt({ buffer, filename, type, language, hints });
+    const reply = await recogniseGpt({ buffer, filename, type, language, hints, model });
     const text = String(reply?.text || "").replace(/\s+/g, " ").trim();
-    logger.info("dictation.gpt", { ms: Date.now() - startedAt, chars: text.length });
+    logger.info("dictation.gpt", { model, ms: Date.now() - startedAt, chars: text.length });
     return { text, language: language || languageCode(reply?.language) || languageOfText(text, hints), duration: Number(reply?.duration) || null };
   } catch (err) {
+    failure.status = err?.status;
     logger.warn("dictation.gpt.failed", { error: err?.message, status: err?.status, ms: Date.now() - startedAt });
     return null;
   }
@@ -436,10 +441,12 @@ async function hear(input) {
  * Write down a voice recording, in whatever language it was spoken.
  * `language` forces one (rarely wanted); `hints` are the languages this
  * person uses, most likely first.
+ * `voice` (voice mode) uses AI Router only (owner's rule): Grok's model, then
+ * GPT Transcribe when it fails quickly, never Whisper or Sarvam.
  * Resolves to { text, language, duration }; language is an ISO code, text ""
  * when nothing was said.
  */
-async function transcribeDictation({ buffer, mimetype, language, hints } = {}) {
+async function transcribeDictation({ buffer, mimetype, language, hints, voice = false } = {}) {
   if (!buffer?.length) throw new DictationError(400, "No audio was received.", "AUDIO_REQUIRED");
   if (buffer.length > MAX_BYTES) throw new DictationError(413, "That recording is too long to type out. Keep voice messages under about 10 minutes.", "AUDIO_TOO_LARGE");
   const type = baseType(mimetype) || "audio/webm";
@@ -449,7 +456,15 @@ async function transcribeDictation({ buffer, mimetype, language, hints } = {}) {
   const hinted = parseHints(hints);
 
   // GPT Transcribe first: one fast request for any language.
-  const gpt = await hearGpt({ buffer, filename, type, language: forced, hints: hinted });
+  const input = { buffer, filename, type, language: forced, hints: hinted };
+  const startedAt = Date.now();
+  const failure = {};
+  let gpt = await hearGpt(voice && config.voiceSttModel ? { ...input, model: config.voiceSttModel } : input, failure);
+  if (voice && gptAvailable() && !gpt) {
+    if (failure.status !== 429 && Date.now() - startedAt < VOICE_RETRY_WITHIN_MS) gpt = await hearGpt(input, failure);
+    if (!gpt && failure.status === 429) throw new DictationError(429, "Voice typing is busy right now. Try again in a moment.", "ASR_BUSY");
+    if (!gpt) throw new DictationError(502, "Couldn't catch that. Please say it again.", "ASR_FAILED");
+  }
   if (gpt) return finish(gpt, "gpt-transcribe");
 
   // Fallback: an Indian language picked, or the one they type in: Sarvam first.

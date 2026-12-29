@@ -19,5 +19,8 @@
     }
   };
   // Chained onto the load promise, so it runs before any caller awaiting it.
-  window.whenPuter = ((ready) => () => ready)(window.whenPuter().then((puter) => { apply(puter); return puter; }));
+  // Lazily: Puter only loads the first time a browser model asks for it.
+  const load = window.whenPuter;
+  let ready = null;
+  window.whenPuter = () => ready || (ready = load().then((puter) => { apply(puter); return puter; }));
 })();

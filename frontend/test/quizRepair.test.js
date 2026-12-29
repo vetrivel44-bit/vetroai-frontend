@@ -67,3 +67,23 @@ test("typed settings are read from the message, and any quiz request gets the fu
   assert.equal(asksForQuiz("10 MCQs on kidney"), true);
   assert.equal(asksForQuiz("what is a quiz bowl?"), false);
 });
+
+test("an answer key or a spelled-out layout is a written answer, not a quiz card", async () => {
+  const { wantsWrittenOutput } = await import("../src/lib/quizSetup.js");
+  for (const text of [
+    "Give the answer key for this question paper with a ### heading, #### sections, a numbered list, bullets and a table",
+    "give answers for this mcq test paper",
+    "solve this question paper",
+    "make a question paper on the heart as a pdf",
+    "write the marking scheme for this mock test",
+  ]) {
+    assert.equal(asksForQuiz(text), false, text);
+    assert.equal(wantsWrittenOutput(text), true, text);
+  }
+  // Still quiz cards:
+  assert.equal(asksForQuiz("quiz me on the heart"), true);
+  assert.equal(asksForQuiz("make a hard quiz, 20 marks, on kidneys"), true);
+  assert.equal(asksForQuiz("give me 10 MCQs on the brachial plexus"), true);
+  // The Quiz plugin chip always makes the card.
+  assert.equal(asksForQuiz("answer key please", ["quiz-master"]), true);
+});

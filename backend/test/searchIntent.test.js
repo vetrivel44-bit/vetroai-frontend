@@ -157,11 +157,13 @@ test("real lookups that mention a model, an AI or Ur are still judged", async (t
 
 test("the judge reads text-speak in plain words, and knows about it", async (t) => {
   const asked = withJudge(t, () => "SEARCH");
-  await intent.decideSearch({ query: "wat is the weather in chennai 2day" });
+  // (A clearly current question, "weather in chennai 2day", is searched
+  // without asking the judge: searchIntentService isClearlyCurrent.)
+  await intent.decideSearch({ query: "wat r the best phones under 20k" });
   const [system, user] = asked[0];
   assert.match(system.content, /"ur" is "your"/);
   assert.match(system.content, /questions to the assistant about itself/);
-  assert.match(user.content, /Latest message: wat is the weather in chennai 2day\n\(In plain words: what is the weather in chennai today\)$/);
+  assert.match(user.content, /Latest message: wat r the best phones under 20k\n\(In plain words: what r the best phones under 20k\)$/);
   // Ambiguous shorthand is left alone: no "ancient city of your".
   await intent.decideSearch({ query: "ancient city of ur" });
   assert.match(asked[1][1].content, /Latest message: ancient city of ur$/);
@@ -278,4 +280,16 @@ test("POST /api/web-search rewrites a browser model's follow-up from the convers
   assert.ok(rewrite, "the rewriter was asked");
   assert.match(rewrite[1].content, /User: Ramayana collection till now/);
   assert.match(rewrite[1].content, /Latest message: Is the reviews good for this movie$/, "the typed question, not the browser's combined query");
+});
+
+test("a clearly current question is searched without asking the judge", async (t) => {
+  const asked = withJudge(t, () => "NO");
+  for (const query of ["What is the latest version of Node.js right now?", "wat is the weather in chennai 2day", "who is the current CM of Tamil Nadu"]) {
+    const d = await intent.decideSearch({ query });
+    assert.equal(d.search, true, query);
+    assert.equal(d.reason, "current");
+  }
+  assert.equal(asked.length, 0, "the judge wasn't asked");
+  assert.equal(intent.isClearlyCurrent("what is electric current"), false);
+  assert.equal(intent.isClearlyCurrent("update this code to the latest syntax"), false);
 });

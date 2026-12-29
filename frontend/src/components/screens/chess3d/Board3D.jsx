@@ -304,8 +304,25 @@ function Scene({ chess, lastMove, selected, legalTargets, onSquareClick, interac
   );
 }
 
-// Camera: FOV 40, behind the player's side at ~50° elevation.
+// Camera: 40° across, behind the player's side at ~50° elevation.
 const CAM_DIST = 16.2;
+const ACROSS_FOV = 40;
+
+// Seen from 50° up, the board is a wide trapezoid: in a square frame a third
+// of the frame was empty dark table above and below it. The frame is now
+// wider than tall (chess3d.css), and the camera keeps the same view across,
+// so the board fills the frame's width as before and the empty top and
+// bottom are what's cut. (three.js sets the up-down angle, so it's worked
+// out from the frame's shape.)
+function KeepBoardAcross() {
+  const { camera, size } = useThree();
+  useEffect(() => {
+    const aspect = size.width / Math.max(size.height, 1);
+    camera.fov = (2 * Math.atan(Math.tan((ACROSS_FOV * Math.PI) / 360) / aspect) * 180) / Math.PI;
+    camera.updateProjectionMatrix();
+  }, [camera, size.width, size.height]);
+  return null;
+}
 const CAM_ELEV = (50 * Math.PI) / 180;
 const CAM_POS = [0, CAM_DIST * Math.sin(CAM_ELEV), CAM_DIST * Math.cos(CAM_ELEV)];
 
@@ -315,7 +332,7 @@ export default function Board3D({ chess, orientation = "w", ...rest }) {
       <Canvas
         dpr={[1, 2]}
         shadows={{ type: THREE.PCFShadowMap }}
-        camera={{ position: CAM_POS, fov: 40, near: 0.5, far: 80 }}
+        camera={{ position: CAM_POS, fov: ACROSS_FOV, near: 0.5, far: 80 }}
         gl={{ antialias: true, powerPreference: "high-performance" }}
         onCreated={({ gl }) => {
           gl.outputColorSpace = THREE.SRGBColorSpace;
@@ -323,6 +340,7 @@ export default function Board3D({ chess, orientation = "w", ...rest }) {
           gl.toneMappingExposure = 0.92;
         }}
       >
+        <KeepBoardAcross />
         <color attach="background" args={["#1a120b"]} />
         <fog attach="fog" args={["#1a120b", 20, 34]} />
         <StudioEnvironment />
@@ -339,7 +357,9 @@ export default function Board3D({ chess, orientation = "w", ...rest }) {
           rotateSpeed={0.6}
           minDistance={11}
           maxDistance={21}
-          minPolarAngle={0.3}
+          // Not quite top-down: seen from straight above, the board is
+          // nearly square and its far side left the wide frame.
+          minPolarAngle={0.6}
           maxPolarAngle={1.2}
         />
       </Canvas>

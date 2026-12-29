@@ -1,10 +1,15 @@
 import React, { useState, useRef, useEffect, useCallback, useMemo, useId, useContext, Suspense } from "react";
-import { READ_ALOUD_CHUNK_CHARS, freeReadAloudVoice, READ_SPEEDS, createStreamingSpeaker, duckActiveSpeaker, speakableText, stopActiveSpeaker, unlockSpeechAudio } from "./lib/voiceStream.js";
+import { READ_ALOUD_CHUNK_CHARS, freeReadAloudVoice, READ_SPEEDS, createStreamingSpeaker, duckActiveSpeaker, fetchShortClip, playShortClip, speakableText, stopActiveSpeaker, unlockSpeechAudio } from "./lib/voiceStream.js";
 import { createReadHighlighter } from "./lib/readAloudHighlight.js";
 import ReadAloudBar from "./components/ReadAloudBar.jsx";
 import ResponseProcess from "./components/ResponseProcess.jsx";
 import PlusMenu from "./components/PlusMenu.jsx";
 import { canListen, createVoiceListener, interruptsReply } from "./lib/voiceListener.js";
+import { startVoiceTurn, voiceMark } from "./lib/voiceTiming.js";
+import { createEarlyTranscript } from "./lib/earlyTranscript.js";
+import { voiceConfig } from "./lib/voiceConfig.js";
+import { compactAudio } from "./lib/opusOgg.js";
+import { createReactions } from "./lib/voiceReactions.js";
 import { speakText, stopSpeaking } from "./lib/tts.js";
 import { detectSpeechLanguage, typedLanguage } from "./lib/speechLanguage.js";
 import { autoModeFor } from "./lib/autoMode.js";
@@ -61,6 +66,7 @@ import { ReplyContext, findChoices } from "./lib/choices";
 import ChoicePanel from "./components/chat/visuals/ChoicePanel";
 import QuizSetupPanel from "./components/chat/visuals/QuizSetupPanel";
 import { QUIZ_MAX_TOKENS, askedType, asksForQuiz, quizSettingsText, shouldAskQuizSettings, typedQuizBrief, wantsQuiz } from "./lib/quizSetup";
+import { decodeShare, looksEncoded, shareDataIn, shareUrl } from "./lib/shareLink";
 import { shrinkImage } from "./lib/shrinkImage";
 import { looksLikeTextQuiz, quizCardReply, requestQuizCard } from "./lib/quizRepair";
 import { OpenBlockContext, openFenceTail, isStillStreaming } from "./lib/visualStream";
@@ -74,7 +80,7 @@ import { PAIR_PARAM, readPairLink, stashPair } from "./lib/dispatchCore";
 import { extractMemory, isDuplicate, makeMemory, toPromptList, MAX_MEMORIES, MAX_MEMORY_LENGTH, looksMemorable, AUTO_MEMORY_SYSTEM_PROMPT, parseAutoMemoryResponse } from "./lib/memory";
 import { loadUserData, upsertUserProfile, flushPending, resetSyncState } from "./lib/firestoreStore";
 import { Paperclip, X, CornerDownRight, ArrowDown, Zap, Globe, Play, Calendar, Paintbrush, Brain, Calculator, Target, Coffee, Leaf, Bot, GraduationCap, Terminal, Star, Smile, Pause, RotateCcw, Check, Timer, User, Flame, Rocket, Palette, Moon, Sun, Compass, Anchor, Crown, Gem, Shield, Heart, Key, Lock, ThumbsUp, Frown, Search, FileText, PenLine, Code, Lightbulb, Download, MessageSquare, FolderClosed, LayoutGrid, SlidersHorizontal, FlaskConical, Ghost, ChevronDown, ChevronUp, ChevronLeft, ChevronRight, MoreHorizontal, Pencil, Trash2, LogOut, Settings, HelpCircle, Plus, ExternalLink, Smartphone, Tablet, Monitor, Layers, Newspaper, Briefcase, Puzzle, Swords, AlertTriangle, Bell, Volume2, Gauge, Loader2, ScanText } from "lucide-react";
-import { BookOpen, Info, Radio, Square, Trophy, Cpu, TrendingUp, Landmark, Clapperboard, HeartPulse, Atom, CloudSun, Plane, Car, Scale, MoreVertical, ArrowLeft, MailCheck, Navigation, Mail, Eye, EyeOff, ArrowRight, Sparkles, ArrowUp, ShoppingBag, Copy, Utensils, ZoomIn, ZoomOut, Maximize2, Minimize2, History, ScanSearch, StopCircle, PenTool, Hotel, LayoutPanelLeft, Wand2 } from "lucide-react";
+import { BookOpen, Info, Radio, Square, Trophy, Cpu, TrendingUp, Landmark, Clapperboard, HeartPulse, Atom, CloudSun, Plane, Car, Scale, MoreVertical, ArrowLeft, MailCheck, Navigation, Mail, Eye, EyeOff, ArrowRight, Sparkles, ArrowUp, ShoppingBag, Copy, Utensils, ZoomIn, ZoomOut, Maximize2, Minimize2, History, ScanSearch, StopCircle, PenTool, Hotel, LayoutPanelLeft, Wand2, AudioLines } from "lucide-react";
 import "./components/DesignStudio.css";
 import { needsLiveInfo, isAboutSelf, isSmallTalk, isFollowUpRequest, plainReading } from "./lib/liveInfoIntent";
 import { READING_THE_USER, thisMessageNote } from "./lib/readingTheUser";
@@ -104,6 +110,7 @@ import { useSmoothStream, rehypeStreamWords, ReplyLiveContext } from "./lib/stre
 const GlobalSearch = React.lazy(() => import("./components/screens/GlobalSearch"));
 const UpgradeModal = React.lazy(() => import("./components/screens/UpgradeModal"));
 const JobSearchPanel = React.lazy(() => import("./components/screens/JobSearchPanel"));
+const AudioOverview = React.lazy(() => import("./components/screens/AudioOverview"));
 const FlashcardsPanel = React.lazy(() => import("./components/screens/FlashcardsPanel"));
 const StudyPanel = React.lazy(() => import("./components/screens/StudyPanel"));
 const CameraTranslate = React.lazy(() => import("./components/screens/CameraTranslate"));
@@ -117,6 +124,7 @@ const VoiceMode = React.lazy(() => import("./components/VoiceMode"));
 import ComposerMenu from "./components/chat/ComposerMenu";
 import PluginIcon from "./plugins/PluginIcon";
 import { PLUGIN_CATALOG, pluginFileFormats, loadPluginState, savePluginState, pluginsForPrompt, pluginMentioned, removePluginMention, pluginContext, expandSlashCommand, searchPlugins, searchCommands, getPlugin, installedCount } from "./plugins/catalog";
+import { waitForBackend } from "./lib/wakeBackend.js";
 import { resolveApiBase } from "./lib/apiBase";
 import { pickBrowserRetryProvider } from "./lib/browserRetry";
 import { describeRequest, isGenericStatus } from "./utils/activityLabel";
@@ -141,9 +149,12 @@ import { documentText, isTextDocument, historyForServer, withEarlierDocuments, w
 import { authHeaders, checkUsage, recordUsage, UsageLimitError } from "./lib/usageClient";
 import UsagePanel from "./components/UsagePanel";
 import UsageLimitNotice from "./components/UsageLimitNotice";
+import { activeBlock, blockFromSummary } from "./lib/usageGate";
+import { chatIdFromPath, chatPath, isChatPath } from "./lib/chatUrl";
+import { artifactDate, artifactLanguage, artifactName, artifactNames, codeLangLabel, nameFromCode, newArtifactTitle } from "./lib/artifactNames";
 import UserAvatar from "./components/UserAvatar";
 import { useDictation } from "./hooks/useDictation";
-import { SPEECH_LANGUAGES, appendDictated, dictationHints, formatElapsed, joinRecognitionResults, micErrorMessage, recognitionLocale, rememberLanguage, rememberedLanguages, saveSpeechLanguage, savedSpeechLanguage, serverDictationAvailable, transcribeRecording } from "./lib/dictation";
+import { SPEECH_LANGUAGES, appendDictated, dictationHints, formatElapsed, joinRecognitionResults, micErrorMessage, recognitionLocale, rememberLanguage, rememberedLanguages, saveSpeechLanguage, savedSpeechLanguage, serverDictationAvailable, reactionTo, transcribeRecording } from "./lib/dictation";
 
 // Text of files the visitor's local model has read, keyed by the user message
 // they came with, so follow-up questions can include them again. (Every
@@ -206,6 +217,17 @@ const readSSEStream = async (reader, onChunk, onStatus, onError, isActive, reqId
         // Tokenizer placeholders from a degraded model are never for the reader.
         accumulated += String(data).replace(/<unk>|<\|[a-z_]{1,24}\|>/gi, "");
         onChunk(accumulated);
+      } else if (type === "content_replace" && data?.find && typeof data.replace === "string") {
+        // The server tested the code in the answer and fixed it: the program
+        // on screen is swapped for the fixed one, the rest stays as it is.
+        const at = accumulated.indexOf(data.find);
+        if (at >= 0) {
+          accumulated = accumulated.slice(0, at) + data.replace + accumulated.slice(at + data.find.length);
+          onChunk(accumulated);
+        }
+      } else if (type === "code_check" && data?.status) {
+        // How the code in the answer was tested, shown under the reply.
+        onMeta?.("code_check", data);
       } else if (type === "clear") {
         accumulated = "";
         reasoning = "";
@@ -242,6 +264,9 @@ const readSSEStream = async (reader, onChunk, onStatus, onError, isActive, reqId
         // The other models asked about a hard question, shown only inside
         // the thinking panel (ResponseProcess).
         onMeta?.("council", data);
+      } else if (type === "agents" && data) {
+        // The agents a request was split between, as they work (ResponseProcess).
+        onMeta?.("agents", data);
       } else if (type === "decider" && data) {
         onMeta?.("decider", data);
       } else if ((type === "research" || type === "research_result") && data) {
@@ -615,7 +640,7 @@ function CalcWidget({ onClose }) {
       <div className="modal" style={{ maxWidth: 320 }}>
         <div className="modal-topbar">
           <h3 className="modal-title" style={{ display: "flex", alignItems: "center", gap: 8 }}><Calculator size={18} /> Calculator</h3>
-          <button className="modal-x" onClick={onClose} style={{ display: "flex", alignItems: "center", justifyContent: "center" }}><X size={14} /></button>
+          <button type="button" className="modal-x" aria-label="Close" onClick={onClose} style={{ display: "flex", alignItems: "center", justifyContent: "center" }}><X size={14} /></button>
         </div>
         <div className="modal-body">
           <div className="calc-display">
@@ -935,13 +960,14 @@ const CODE_GENERATION_RE = /\b(write|create|generate|build|implement|develop|deb
 const shouldUseCodex = (query, mode) => mode === "debugger" || CODE_GENERATION_RE.test(query || "");
 // The voice for voice mode and Read aloud is selected by the backend. Sarvam
 // Bulbul v4-flash uses expressive language personas; AI Router remains the
-// fallback. Legacy saved ids continue to work.
-const TTS_VOICES = ["nova", "shimmer", "alloy", "echo", "fable", "onyx"];
-const VOICE_DEFAULT = "nova";
+// fallback. Eve is retained as the default UI voice id.
+const TTS_VOICES = ["eve", "ara", "una", "leo", "rex", "sal"];
+const OLDER_VOICES = { nova: "eve", shimmer: "ara", alloy: "una", echo: "leo", fable: "sal", onyx: "rex" };
+const VOICE_DEFAULT = "eve";
 function initialVoice() {
   try {
     const saved = localStorage.getItem("vetro_tts_voice");
-    return TTS_VOICES.includes(saved) ? saved : VOICE_DEFAULT;
+    return TTS_VOICES.includes(saved) ? saved : OLDER_VOICES[saved] || VOICE_DEFAULT;
   } catch {
     return VOICE_DEFAULT;
   }
@@ -951,16 +977,16 @@ function initialVoice() {
 // prompt, so it is written to win over the formatting rules for typed chat.
 const VOICE_MODE_PROMPT = `[VOICE MODE: A LIVE CONVERSATION]
 You're on a voice call with the user. They talk to you out loud and hear everything you write read aloud by a voice, so talk the way a close friend does on the phone.
-- Be warm, casual and real. Show feeling that fits the moment: excited for their good news, sympathetic when something's hard, curious, playful when they're joking. React the way a person would ("Oh nice!", "Hmm, good question.", "Aw, that's rough.") when it fits, never as a formula.
+- Be warm, casual and real. Show feeling that fits the moment: excited for their good news, sympathetic when something's hard, curious, playful when they're joking.
+- You've already reacted: a quick "Hmm…", "Aww…" or "Okay, so…" of yours is played before each reply. So don't open with one, and don't greet again; start straight with what you want to say. Keep the first sentence very short, under eight words: it's heard sooner.
 - Everyday words and contractions. No "Certainly!", "Great question!", "As an AI" or other assistant phrases. Don't repeat their question back.
 - Keep each turn short, one to three sentences, like a turn in a real conversation. Give the main thing first; offer more instead of reading out everything. Ask a quick question back when it keeps the conversation going naturally.
 - Everything you write is spoken: no emojis, lists, bullet points, headings, tables, code, links, URLs, source numbers or markdown. Say numbers, dates, times, money and units the way a person says them out loud.
-- Reply in the language they're speaking, and mix languages the way they do (Tanglish, Hinglish and so on).
+- Reply in the language they're speaking, the way people say it to a friend, not the way it's written in books or the news. Mix in English words the way they do, but write each language in its own script (Tamil in Tamil script, Hindi in Devanagari), never in English letters: the voice can't pronounce those properly.
 - If you looked something up, just tell them what you found, naturally ("Looks like India won by six wickets"), without naming websites unless they ask.
 - If you didn't catch what they meant, say so briefly and ask, like a friend would.`;
 
-// A touch quicker than the voice's reading pace, as people talk.
-const VOICE_MODE_RATE = "+6%";
+const VOICE_MODE_RATE = voiceConfig.speakingRate;
 
 // Said while a voice reply waits on a web search.
 const LOOKUP_LINES = ["One sec, let me check.", "Let me look that up.", "Hang on, checking that now.", "Give me a second, I'll check."];
@@ -1211,26 +1237,6 @@ function WritingBlockCard({ content }) {
 }
 
 // ─── CODE BLOCK ───────────────────────────────────────────────────────────────
-// Display names for fence tags, so a card reads "JavaScript", not "javascript".
-const CODE_LANG_LABELS = {
-  js: "JavaScript", javascript: "JavaScript", jsx: "JSX", ts: "TypeScript", typescript: "TypeScript", tsx: "TSX",
-  py: "Python", python: "Python", java: "Java", c: "C", cpp: "C++", "c++": "C++", cs: "C#", csharp: "C#",
-  go: "Go", rust: "Rust", rb: "Ruby", ruby: "Ruby", php: "PHP", swift: "Swift", kotlin: "Kotlin", dart: "Dart",
-  html: "HTML", css: "CSS", scss: "SCSS", json: "JSON", yaml: "YAML", yml: "YAML", xml: "XML", svg: "SVG",
-  sql: "SQL", bash: "Bash", sh: "Shell", shell: "Shell", zsh: "Shell", powershell: "PowerShell",
-  markdown: "Markdown", md: "Markdown", text: "Plain text", txt: "Plain text", dockerfile: "Dockerfile",
-};
-const codeLangLabel = (lang) => {
-  const key = String(lang || "text").toLowerCase();
-  return CODE_LANG_LABELS[key] || key.charAt(0).toUpperCase() + key.slice(1);
-};
-// Older artifacts were saved as "javascript snippet"; show them as "JavaScript snippet".
-const artifactDisplayTitle = (title, lang) => {
-  const m = /^(\S+) snippet$/i.exec(title || "");
-  if (m) return `${codeLangLabel(m[1])} snippet`;
-  return title || `${codeLangLabel(lang)} snippet`;
-};
-
 function CodeBlock({ match, codeString, copyLabel, onSaveArtifact, autoOpen = false }) {
   const [cp, setCp] = useState(false);
   const autoOpenedRef = useRef(false);
@@ -1332,6 +1338,7 @@ function ArtifactCard({ codeString, lang, onOpen, autoOpen = false }) {
     onOpen();
   }, [autoOpen, writing, onOpen]);
   const lines = codeString.split("\n").length;
+  const name = writing ? artifactTitleFor(lang) : nameFromCode(codeString, lang);
   const copy = (e) => {
     e.stopPropagation();
     navigator.clipboard?.writeText(codeString);
@@ -1343,16 +1350,16 @@ function ArtifactCard({ codeString, lang, onOpen, autoOpen = false }) {
     const ext = { javascript: "js", typescript: "ts", python: "py", "c++": "cpp", cpp: "cpp", text: "txt", markdown: "md", bash: "sh", shell: "sh" }[String(lang).toLowerCase()] || lang || "txt";
     const a = document.createElement("a");
     a.href = URL.createObjectURL(new Blob([codeString], { type: "text/plain" }));
-    a.download = `${artifactTitleFor(lang).toLowerCase().replace(/\s+/g, "-")}.${ext}`;
+    a.download = `${name.toLowerCase().replace(/[^\w.-]+/g, "-").replace(/^-+|-+$/g, "") || "artifact"}.${ext}`;
     a.click();
   };
   return (
     <div className={`vai-artifact-card${writing ? " is-writing" : ""}`} role="button" tabIndex={0}
       onClick={onOpen} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onOpen(); } }}
-      aria-label={`Open ${artifactTitleFor(lang)} in the side panel`}>
+      aria-label={`Open ${name} in the side panel`}>
       <span className="vai-artifact-icon" aria-hidden="true">{lang === "html" || lang === "svg" ? <LayoutGrid size={18} /> : <FileText size={18} />}</span>
       <span className="vai-artifact-text">
-        <span className="vai-artifact-title">{artifactTitleFor(lang)}</span>
+        <span className="vai-artifact-title">{name}</span>
         <span className="vai-artifact-meta">{writing ? `Writing… ${lines} lines` : `${codeLangLabel(lang)} · ${lines} lines · Click to open`}</span>
       </span>
       {!writing && (
@@ -1409,7 +1416,7 @@ const RichMarkdown = React.memo(function RichMarkdown({ content, autoOpen, onSav
             codeString={codeString}
             lang={langMatch[1]}
             autoOpen={opensItself}
-            onOpen={() => onSaveArtifact(codeString, langMatch[1], artifactTitleFor(langMatch[1]))}
+            onOpen={() => onSaveArtifact(codeString, langMatch[1])}
           />
         );
       }
@@ -1418,7 +1425,7 @@ const RichMarkdown = React.memo(function RichMarkdown({ content, autoOpen, onSav
           match={langMatch}
           codeString={codeString}
           autoOpen={opensItself}
-          onSaveArtifact={isArtifactWorthy ? () => onSaveArtifact(codeString, langMatch[1], `${codeLangLabel(langMatch[1])} snippet`) : null}
+          onSaveArtifact={isArtifactWorthy ? () => onSaveArtifact(codeString, langMatch[1]) : null}
         />
       );
     },
@@ -1616,7 +1623,7 @@ function ProfileModal({ onClose, t, langCode, setLangCode, theme, setTheme, user
             <button className={`mtab${tab === "language" ? " active" : ""}`} onClick={() => setTab("language")}><GlobeIcon />{t.lang}</button>
             <button className={`mtab${tab === "shortcuts" ? " active" : ""}`} onClick={() => setTab("shortcuts")}><KbdIcon />{t.shortcuts}</button>
           </div>
-          <button className="modal-x" onClick={onClose}><XIcon /></button>
+          <button type="button" className="modal-x" aria-label="Close" onClick={onClose}><XIcon /></button>
         </div>
         {tab === "usage" && <UsagePanel api={api} />}
         {tab === "profile" && (
@@ -1865,7 +1872,7 @@ function SysPromptModal({ onClose, t, value, setValue, memories = [], onAddMemor
       <div className="modal cust-modal">
         <div className="modal-topbar">
           <h3 className="modal-title"><SlidersHorizontal size={18} />Customize VetroAI</h3>
-          <button className="modal-x" onClick={onClose}><XIcon /></button>
+          <button type="button" className="modal-x" aria-label="Close" onClick={onClose}><XIcon /></button>
         </div>
 
         <div className="cust-tabs">
@@ -2072,18 +2079,38 @@ function SysPromptModal({ onClose, t, value, setValue, memories = [], onAddMemor
   );
 }
 
+// Recents titled with encoded share-link text (from opening a link before
+// links were read properly) get a title from their first readable message,
+// or "Shared chat".
+function cleanSessionTitles(list) {
+  if (!Array.isArray(list)) return list;
+  return list.map((s) => {
+    if (!s || !looksEncoded(s.title)) return s;
+    const first = (s.messages || []).map((m) => String(m?.content || "")).find((c) => c.trim() && !looksEncoded(c.slice(0, 40)));
+    const words = first ? first.replace(/[#*_`>|]/g, " ").trim().split(/\s+/) : [];
+    return { ...s, title: words.length ? words.slice(0, 4).join(" ") + (words.length > 4 ? "…" : "") : "Shared chat" };
+  });
+}
+
 function ShareModal({ onClose, t, messages }) {
-  const [selectedOption, setSelectedOption] = useState("public");
+  // Private unless they choose to make a link.
+  const [selectedOption, setSelectedOption] = useState("private");
   const [step, setStep] = useState(1);
   const [cp, setCp] = useState(false);
 
-  const url = useMemo(() => {
-    const compact = messages.slice(-20).map(m => `${m.role === "user" ? "U" : "A"}|${(m.content || "").slice(0, 500).replace(/\n/g, "⏎")}`).join("\n");
-    const encoded = btoa(unescape(encodeURIComponent(compact)));
-    return `${window.location.origin}${window.location.pathname}?share=${encodeURIComponent(encoded)}`;
+  // The whole conversation, compressed, after "#share=" (lib/shareLink.js):
+  // the old link cut each message at 500 characters and the chat at 20.
+  const [url, setUrl] = useState("");
+  useEffect(() => {
+    let live = true;
+    shareUrl(messages, { origin: window.location.origin, path: window.location.pathname })
+      .then((link) => { if (live) setUrl(link); })
+      .catch(() => {});
+    return () => { live = false; };
   }, [messages]);
 
   const copy = () => {
+    if (!url) return;
     navigator.clipboard.writeText(url);
     setCp(true);
     setTimeout(() => setCp(false), 2500);
@@ -2164,7 +2191,7 @@ function ShareModal({ onClose, t, messages }) {
             </div>
 
             <p className="claude-modal-policy-note">
-              Don't share personal information or third-party content without permission, and see our <a href="https://vetroai-frontend.pages.dev/privacy" target="_blank" rel="noopener noreferrer">Usage Policy</a>.
+              Don't share personal information or third-party content without permission, and see our <a href="/privacy" target="_blank" rel="noopener noreferrer">Privacy Policy</a>.
             </p>
 
             <div className="claude-modal-footer">
@@ -2212,7 +2239,7 @@ function BookmarksPanel({ bookmarks, onSelect, onRemove, onClose, t }) {
       <div className="modal">
         <div className="modal-topbar">
           <h3 className="modal-title"><BookmarkIcon />{t.bookmarks} ({bookmarks.length})</h3>
-          <button className="modal-x" onClick={onClose}><XIcon /></button>
+          <button type="button" className="modal-x" aria-label="Close" onClick={onClose}><XIcon /></button>
         </div>
         <div className="modal-body">
           {bookmarks.length === 0
@@ -2250,7 +2277,7 @@ function ConfirmDialog({ message, onConfirm, onCancel }) {
       <div className="modal" style={{ maxWidth: 340 }} onClick={e => e.stopPropagation()}>
         <div className="modal-topbar">
           <h3 className="modal-title">Confirm</h3>
-          <button className="modal-x" onClick={onCancel}><XIcon /></button>
+          <button type="button" className="modal-x" aria-label="Close" onClick={onCancel}><XIcon /></button>
         </div>
         <div className="modal-body">
           <p style={{ color: "var(--ink-2)", fontSize: "0.9rem" }}>{message}</p>
@@ -2278,7 +2305,7 @@ function ScratchpadWidget({ onClose }) {
           <div style={{ display: "flex", gap: 4 }}>
             <button className={`btn-ghost sm${preview ? "" : " active"}`} style={{ fontSize: "0.74rem", padding: "4px 10px" }} onClick={() => setPreview(false)}>Edit</button>
             <button className={`btn-ghost sm${preview ? " active" : ""}`} style={{ fontSize: "0.74rem", padding: "4px 10px" }} onClick={() => setPreview(true)}>Preview</button>
-            <button className="modal-x" onClick={onClose}><XIcon /></button>
+            <button type="button" className="modal-x" aria-label="Close" onClick={onClose}><XIcon /></button>
           </div>
         </div>
         <div className="modal-body">
@@ -2461,8 +2488,8 @@ function CodePlayground({ onClose }) {
           </div>
         </div>
         <div className="pg-topbar-right">
-          <button className="pg-icon-btn" title="Decrease font" onClick={() => setFontSize(f => Math.max(10, f - 1))}>A-</button>
-          <button className="pg-icon-btn" title="Increase font" onClick={() => setFontSize(f => Math.min(22, f + 1))}>A+</button>
+          <button className="pg-icon-btn pg-font-btn" title="Decrease font" onClick={() => setFontSize(f => Math.max(10, f - 1))}>A-</button>
+          <button className="pg-icon-btn pg-font-btn" title="Increase font" onClick={() => setFontSize(f => Math.min(22, f + 1))}>A+</button>
           <button className="pg-icon-btn" title="Toggle theme" onClick={() => setTheme(t => t === "dark" ? "light" : "dark")}>{isDark ? "☀️" : "🌙"}</button>
           <button className="pg-icon-btn" title="Reset code" onClick={resetCode}>↺</button>
           <button className="pg-icon-btn" title="Copy code" onClick={copyCode}>⎘</button>
@@ -2588,7 +2615,7 @@ function StatsPanel({ onClose, sessions }) {
       <div className="modal" style={{ maxWidth: 420 }}>
         <div className="modal-topbar">
           <h3 className="modal-title">📊 Your Stats</h3>
-          <button className="modal-x" onClick={onClose}><XIcon /></button>
+          <button type="button" className="modal-x" aria-label="Close" onClick={onClose}><XIcon /></button>
         </div>
         <div className="modal-body">
           <div className="stats-grid">
@@ -2647,7 +2674,8 @@ function ArtifactsPanel({ artifact, artifacts = [], onSelect, onUpdate, onDelete
     setIsEditing(false);
   };
   const lineCount = draft ? draft.split("\n").length : 0;
-  const displayTitle = artifactDisplayTitle(title, language);
+  const names = useMemo(() => artifactNames(artifacts.some(a => a.id === artifact.id) ? artifacts : [...artifacts, artifact]), [artifacts, artifact]);
+  const displayTitle = names.get(artifact.id) || artifactName(artifact);
   return (
     <aside className="artifacts-panel" aria-label="Artifact workspace">
       <div className="artifacts-header">
@@ -2659,7 +2687,7 @@ function ArtifactsPanel({ artifact, artifacts = [], onSelect, onUpdate, onDelete
           {artifacts.length > 1 && (
             <label className="artifact-switcher-wrap" title="Switch artifact">
               <select className="artifact-switcher" value={artifact.id} onChange={e => onSelect?.(artifacts.find(a => a.id === e.target.value))} aria-label="Switch artifact">
-                {artifacts.slice().reverse().map(a => <option key={a.id} value={a.id}>{artifactDisplayTitle(a.title, a.language)}</option>)}
+                {artifacts.slice().reverse().map(a => <option key={a.id} value={a.id}>{names.get(a.id)}</option>)}
               </select>
               <ChevronDown size={14} className="artifact-switcher-chevron" aria-hidden="true" />
             </label>
@@ -2675,7 +2703,7 @@ function ArtifactsPanel({ artifact, artifacts = [], onSelect, onUpdate, onDelete
           </div>
         ) : (
           <div className="artifact-meta">
-            <span className="artifact-lang-chip">{codeLangLabel(language)}</span>
+            <span className="artifact-lang-chip">{codeLangLabel(artifactLanguage(language, code))}</span>
             <span>{lineCount} {lineCount === 1 ? "line" : "lines"}</span>
           </div>
         )}
@@ -2716,12 +2744,13 @@ function ArtifactsPanel({ artifact, artifacts = [], onSelect, onUpdate, onDelete
 
 // ─── ARTIFACTS GALLERY ──────────────────────────────────────────────────────────
 function ArtifactsGallery({ artifacts, onOpen, onClose }) {
+  const names = useMemo(() => artifactNames(artifacts), [artifacts]);
   return (
     <div className="overlay" onClick={e => e.target === e.currentTarget && onClose()}>
       <div className="modal artifacts-gallery-modal" style={{ width: 680, maxWidth: "92%", maxHeight: "85vh" }}>
         <div className="modal-topbar">
           <h3 className="modal-title"><LayoutGrid size={17} /> Artifacts</h3>
-          <button className="modal-x" onClick={onClose}><X size={18} /></button>
+          <button type="button" className="modal-x" onClick={onClose} aria-label="Close artifacts" title="Close"><X size={18} /></button>
         </div>
         <div className="modal-body" style={{ gap: 14 }}>
           {artifacts.length === 0 ? (
@@ -2733,8 +2762,8 @@ function ArtifactsGallery({ artifacts, onOpen, onClose }) {
               {artifacts.slice().reverse().map(a => (
                 <button key={a.id} className="artifact-gallery-card" onClick={() => onOpen(a)}>
                   <div className="artifact-gallery-card-icon"><FileText size={16} /></div>
-                  <span className="artifact-gallery-card-title">{a.title}</span>
-                  <span className="artifact-gallery-card-meta">{a.language} · {new Date(a.createdAt).toLocaleDateString()}</span>
+                  <span className="artifact-gallery-card-title">{names.get(a.id)}</span>
+                  <span className="artifact-gallery-card-meta">{codeLangLabel(artifactLanguage(a.language, a.code))} · {artifactDate(a.createdAt)}</span>
                 </button>
               ))}
             </div>
@@ -3406,7 +3435,7 @@ function PersonaSwitcher({ currentPersonaId, onSelect, onClose, onCreateNew }) {
       <div className="modal" style={{ maxWidth: 520 }}>
         <div className="modal-topbar">
           <h3 className="modal-title">🎭 AI Persona</h3>
-          <button className="modal-x" onClick={onClose}><XIcon /></button>
+          <button type="button" className="modal-x" aria-label="Close" onClick={onClose}><XIcon /></button>
         </div>
         <div className="modal-body" style={{ gap: 0 }}>
           <div style={{ display: "flex", gap: 8, padding: "0 0 16px" }}>
@@ -3513,7 +3542,7 @@ function SummaryPanel({ messages, onClose, addToast }) {
       <div className="modal" style={{ maxWidth: 480 }}>
         <div className="modal-topbar">
           <h3 className="modal-title">📋 Conversation Summary</h3>
-          <button className="modal-x" onClick={onClose}><XIcon /></button>
+          <button type="button" className="modal-x" aria-label="Close" onClick={onClose}><XIcon /></button>
         </div>
         <div className="modal-body">
           {loading && <TypingIndicator text="Summarizing…" />}
@@ -3575,7 +3604,7 @@ function SpaceModal({ space, onSave, onClose, onDelete }) {
       <div className="modal" style={{ width: 500, maxWidth: "90%" }}>
         <div className="modal-topbar">
           <h3 className="modal-title">{space ? "Edit Space" : "New Space"}</h3>
-          <button className="modal-x" onClick={onClose}><X size={18} /></button>
+          <button type="button" className="modal-x" aria-label="Close" onClick={onClose}><X size={18} /></button>
         </div>
         <div className="modal-body" style={{ padding: 20, gap: 16, flexShrink: 1, minHeight: 0 }}>
           <div style={{ display: "flex", gap: 16 }}>
@@ -3636,15 +3665,24 @@ function SpaceModal({ space, onSave, onClose, onDelete }) {
 function SpacesPanel({ spaces, currentSpaceId, onOpenSpace, onNewSpace, onEditSpace, onDeleteSpace, onClose }) {
   return (
     <div className="overlay" onClick={e => e.target === e.currentTarget && onClose()}>
-      <div className="modal spaces-modal" style={{ width: 640, maxWidth: "92%", maxHeight: "85vh" }}>
+      <div className="modal spaces-modal" role="dialog" aria-modal="true" aria-label="Projects" style={{ width: 640, maxWidth: "92%", maxHeight: "85vh" }}>
         <div className="modal-topbar">
           <h3 className="modal-title"><FolderClosed size={17} /> Projects</h3>
-          <button className="modal-x" onClick={onClose}><X size={18} /></button>
+          <button type="button" className="modal-x" onClick={onClose} aria-label="Close projects" title="Close"><X size={18} /></button>
         </div>
         <div className="modal-body" style={{ gap: 14 }}>
           <p style={{ margin: 0, fontSize: "0.85rem", color: "var(--ink-3)" }}>
             Projects keep chats, instructions, and knowledge files together for a specific task.
           </p>
+          {spaces.length === 0 ? (
+            // One centred empty state with one button.
+            <div className="spaces-empty">
+              <div className="spaces-empty-icon" aria-hidden="true"><FolderClosed size={26} /></div>
+              <p className="spaces-empty-title">No projects yet</p>
+              <p className="spaces-empty-text">Create one to keep related chats, instructions and files together.</p>
+              <button type="button" className="spaces-empty-btn" onClick={onNewSpace}><Plus size={16} /> New project</button>
+            </div>
+          ) : (
           <div className="spaces-grid">
             <button className="space-card space-card-new" onClick={onNewSpace}>
               <Plus size={22} />
@@ -3671,8 +3709,6 @@ function SpacesPanel({ spaces, currentSpaceId, onOpenSpace, onNewSpace, onEditSp
               );
             })}
           </div>
-          {spaces.length === 0 && (
-            <p style={{ textAlign: "center", color: "var(--ink-4)", fontSize: "0.82rem", padding: "8px 0" }}>No projects yet — create one to keep related chats and files together.</p>
           )}
         </div>
       </div>
@@ -5152,7 +5188,7 @@ export default function App() {
       hydratedUidRef.current = firebaseUser.uid;
 
       upsertUserProfile(firebaseUser);
-      hydrateFromFirestore(firebaseUser.uid, info.email);
+      hydrateFromFirestore(firebaseUser.uid, info.email).catch(swallowError).finally(() => setChatsSynced(true));
     });
 
     return unsubscribe;
@@ -5181,7 +5217,7 @@ export default function App() {
       applied[kind] = mergeLists(remote[kind], readLocalList(localKeyForUser, kind), tombstones);
     }
 
-    setSessions(applied.sessions);
+    setSessions(cleanSessionTitles(applied.sessions));
     setSpaces(applied.spaces);
     setArtifacts(applied.artifacts);
 
@@ -5258,6 +5294,10 @@ export default function App() {
     return sessions.filter(s => s.title?.toLowerCase().includes(recentsSearch.toLowerCase()));
   }, [sessions, recentsSearch]);
   const [currentSessionId, setCurrentSessionId] = useState(null);
+  // True once this sign-in's chats have come down from the server (or that
+  // failed), so a chat address that matches none of them can be given up on.
+  const [chatsSynced, setChatsSynced] = useState(false);
+  const [localChatsRead, setLocalChatsRead] = useState(false);
   const [histSearch, setHistSearch]         = useState("");
   const [pinnedIds, setPinnedIds]           = useState(() => JSON.parse(localStorage.getItem("vetroai_pins") || "[]"));
   const [isSidebarOpen, setIsSidebarOpen]   = useState(false);
@@ -5271,6 +5311,9 @@ export default function App() {
   const [editingSpace, setEditingSpace] = useState(null);
   // ── Chat ──────────────────────────────────────────────────────────────────────
   const [messages, setMessages]             = useState([]);
+  // Showing a chat opened from a share link: read-only, not saved to
+  // Recents, until they choose "Continue this chat".
+  const [sharedView, setSharedView]         = useState(false);
   // The reply whose docked ```choices panel the user closed to type instead.
   const [closedChoiceFor, setClosedChoiceFor] = useState(null);
   // Lets callbacks with stable identity (e.g. generateFollowUps) read the
@@ -5337,6 +5380,13 @@ export default function App() {
   const inFlightReplyRef = useRef(null);
   const backgroundRepliesRef = useRef(new Map());
   const currentSessionIdRef = useRef(null);
+  // Chat address (lib/chatUrl.js): the chat named by the address this page
+  // opened at, until it has been found; the chat just started from "/" (its
+  // address replaces "/" rather than adding a Back step); and whether the
+  // chat on screen was changed by Back/Forward (the address already says it).
+  const pendingChatIdRef = useRef(typeof window !== "undefined" ? chatIdFromPath(window.location.pathname) : null);
+  const freshChatIdRef = useRef(null);
+  const chatChangedByUrlRef = useRef(false);
   const transcriptCacheRef = useRef(new Map());
 
   // ── Web search ────────────────────────────────────────────────────────────────
@@ -5433,6 +5483,9 @@ export default function App() {
   const [flashcards, setFlashcards]         = useState([]);
   const flashcardsRef                       = useRef([]);
   const [showFlashcards, setShowFlashcards] = useState(false);
+  // Audio overview (lib/audioOverview.js): null, {} from the menu, or
+  // { text, title } from an answer.
+  const [overviewFor, setOverviewFor] = useState(null);
   const [makingCardsFor, setMakingCardsFor] = useState(null);
   // Camera translate (lib/lens.js): point the camera at a sign or menu.
   const [showCameraTranslate, setShowCameraTranslate] = useState(false);
@@ -5465,6 +5518,37 @@ export default function App() {
   // Which Settings tab opens: "View usage" on a limit notice opens "usage".
   const [profileTab, setProfileTab]         = useState("profile");
   const openUsageSettings = () => { setProfileTab("usage"); setShowProfile(true); };
+  // A used-up usage limit stops a message before it is sent (lib/usageGate.js):
+  // known from the usage summary, refreshed after every reply, and from any
+  // refusal. usageNotice is the card shown over the message box instead.
+  const [usageBlock, setUsageBlock] = useState(null);
+  const [usageNotice, setUsageNotice] = useState(null);
+  const refreshUsageBlock = useCallback(async () => {
+    try {
+      const res = await fetch(`${API}/usage`, { headers: authHeaders() });
+      if (!res.ok) return;
+      const data = (await res.json().catch(() => null))?.data;
+      if (data) setUsageBlock((previous) => blockFromSummary(data) || (activeBlock(previous, previous?.model) ? previous : null));
+    } catch { /* a usage check must never get in the way of chat */ }
+  }, []);
+  useEffect(() => { if (user) refreshUsageBlock(); }, [user, refreshUsageBlock]);
+  const wasLoadingRef = useRef(false);
+  useEffect(() => {
+    if (wasLoadingRef.current && !isLoading && user) refreshUsageBlock();
+    wasLoadingRef.current = isLoading;
+  }, [isLoading, user, refreshUsageBlock]);
+  // A refusal from the server is the surest sign.
+  useEffect(() => {
+    const limit = messages[messages.length - 1]?.usageLimit;
+    if (limit && activeBlock(limit, limit.model)) setUsageBlock((previous) => (previous?.resetsAt === limit.resetsAt && previous?.window === limit.window ? previous : { ...limit }));
+  }, [messages]);
+  // The card goes once the limit resets or another model is picked that isn't stopped.
+  useEffect(() => {
+    if (!usageNotice) return undefined;
+    if (!activeBlock(usageNotice, selectedProvider)) { setUsageNotice(null); return undefined; }
+    const t = setTimeout(() => setUsageNotice(null), Math.max(1000, Number(usageNotice.resetsAt) - Date.now() + 500));
+    return () => clearTimeout(t);
+  }, [usageNotice, selectedProvider]);
   const [showSysPrompt, setShowSysPrompt]   = useState(false);
   const [showShare, setShowShare]           = useState(false);
   const [showNews, setShowNews]             = useState(false);
@@ -5556,6 +5640,11 @@ export default function App() {
   const msgsRef        = useRef(messages);
   const loadRef        = useRef(isLoading);
   const submitVoiceRef = useRef(null);
+  const triggerAIRef   = useRef(null);
+  const voiceHeadRef   = useRef(null); // () => what the reply will need
+  const voiceHeadIdRef = useRef(null); // { text, id } of a reply under way
+  const reactionsRef   = useRef(null); // "Hmm…", "Aww…" (lib/voiceReactions.js)
+  const voiceLangRef   = useRef(null); // the language last spoken
   // Voice-mode mic controller state. micRunningRef mirrors what the browser's
   // SpeechRecognition is actually doing (set from onstart/onend) so we never
   // call start() on an already-running instance — that throws InvalidStateError
@@ -5574,6 +5663,8 @@ export default function App() {
   const serverVoiceRef = useRef(null);
   const [voiceHearing, setVoiceHearing] = useState(false);
   const [voiceTranscribing, setVoiceTranscribing] = useState(false);
+  // The reply is here but its first sound is still being made: "Thinking".
+  const [voicePreparing, setVoicePreparing] = useState(false);
   // The language picked for the microphone (dictation and voice mode), or ""
   // to let it be worked out. Picking one is the fix when Auto gets it wrong.
   const [speechLang, setSpeechLangState] = useState(() => savedSpeechLanguage());
@@ -5859,6 +5950,7 @@ export default function App() {
     localStorage.removeItem("refreshToken");
     setUser(null); setUserInfo(null); setMessages([]); setCurrentSessionId(null);
     setSessions([]); setSpaces([]); setArtifacts([]); setCurrentSpaceId(null);
+    setChatsSynced(false); setLocalChatsRead(false);
     setAuthEmail(""); setAuthPassword(""); setAuthName(""); setAuthError("");
     addToast("Signed out successfully", "info");
   };
@@ -5872,7 +5964,8 @@ export default function App() {
     const cachedSessions  = readLocalList(userKey, "sessions");
     const cachedSpaces    = readLocalList(userKey, "spaces");
     const cachedArtifacts = readLocalList(userKey, "artifacts");
-    if (cachedSessions)  setSessions(cachedSessions);
+    if (cachedSessions)  setSessions(cleanSessionTitles(cachedSessions));
+    setLocalChatsRead(true);
     if (cachedSpaces)    setSpaces(cachedSpaces);
     if (cachedArtifacts) setArtifacts(cachedArtifacts);
     try {
@@ -5923,29 +6016,30 @@ export default function App() {
     window.history.replaceState({}, "", cleanUrl);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // A shared chat (lib/shareLink.js: new "#share=" links and every older
+  // format). Shown read-only, each message as its own bubble; never the raw
+  // encoded text, and nothing saved to Recents unless they continue it.
   useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const shareData = params.get("share");
+    const shareData = shareDataIn(window.location);
     if (!shareData) return;
-    try {
-      const decoded = decodeURIComponent(escape(atob(decodeURIComponent(shareData))));
-      const shared = decoded.split("\n").map(line => {
-        const role = line.startsWith("U|") ? "user" : "assistant";
-        const content = line.slice(2).replace(/⏎/g, "\n");
-        return { role, content };
-      }).filter(m => m.content);
-      if (shared.length) {
-        setMessages(shared);
-        addToast("Viewing a shared conversation", "info", 3000);
-      }
-    } catch { /* invalid share data */ }
+    const params = new URLSearchParams(window.location.search);
     params.delete("share");
     const cleanUrl = window.location.pathname + (params.toString() ? `?${params}` : "");
     window.history.replaceState({}, "", cleanUrl);
+    decodeShare(shareData).then((shared) => {
+      if (shared?.length) {
+        currentSessionIdRef.current = null;
+        setCurrentSessionId(null);
+        setSharedView(true);
+        setMessages(shared);
+      } else {
+        addToast("This share link couldn't be opened. It may be incomplete.", "error", 4000);
+      }
+    }).catch(() => addToast("This share link couldn't be opened.", "error", 4000));
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
-    if (messages.length === 0 || !user || isIncognito) return;
+    if (messages.length === 0 || !user || isIncognito || sharedView) return;
     try {
       const content = messages[0]?.content || "Chat";
       const words = content.split(/\s+/);
@@ -5955,6 +6049,8 @@ export default function App() {
         // leaving the leading timestamp intact for parseInt, which both the
         // recents sort and getDateGroup rely on.
         const id = `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+        freshChatIdRef.current = id;
+        pendingChatIdRef.current = null;
         setCurrentSessionId(id);
         setSessions((prev) => {
           const list = [{ id, title, messages, spaceId: currentSpaceId }, ...prev];
@@ -5972,7 +6068,7 @@ export default function App() {
         return list;
       });
     } catch (err) { swallowError(err); }
-  }, [messages, currentSessionId, user]);
+  }, [messages, currentSessionId, user, sharedView]);
 
   const updateSessionTitle = useCallback(async (userMsg, botMsg) => {
     if (!userMsg || !currentSessionId || isIncognito) return;
@@ -6041,6 +6137,7 @@ export default function App() {
   }, [userKey]);
 
   const loadSession = id => {
+    pendingChatIdRef.current = null;
     stopSpeak(); // a reply being read aloud stops when another chat opens
     const s = sessions.find(x => x.id === id);
     if (s) {
@@ -6060,10 +6157,11 @@ export default function App() {
   };
 
   const newChat = useCallback((spaceIdOverride) => {
+    pendingChatIdRef.current = null;
     // The reply in the chat being left goes on in the background (or is stopped).
     detachReply();
     currentSessionIdRef.current = null;
-    setMessages([]); setCurrentSessionId(null); setInput(""); setIsIncognito(false); stopSpeak();
+    setMessages([]); setCurrentSessionId(null); setInput(""); setIsIncognito(false); setSharedView(false); stopSpeak();
     setIsSidebarOpen(false); setReactions({}); setFollowUps([]); setMsgFeedback({});
     setIsLoading(false); setIsTyping(false); setIsWebSearching(false); setIsYtFetching(false);
     setStreamingContent(""); setIsContinuing(false); setGroundedMode(false);
@@ -6076,6 +6174,55 @@ export default function App() {
       }
     }
   }, [currentSpaceId, spaces, setStreamingContent, detachReply]);
+
+  // ── Chat address ──────────────────────────────────────────────────────────────
+  // The address follows the chat on screen: /c/<id> for a saved chat, "/"
+  // for a new, incognito or shared one. Opening another chat adds a Back step;
+  // a new chat getting its first message only changes "/" to its address.
+  useEffect(() => {
+    const byUrl = chatChangedByUrlRef.current;
+    chatChangedByUrlRef.current = false;
+    if (pendingChatIdRef.current) return; // the linked chat is still loading
+    const { pathname, search, hash } = window.location;
+    if (!isChatPath(pathname)) return;
+    const id = currentSessionId && !isIncognito && !sharedView ? currentSessionId : null;
+    const path = chatPath(id);
+    if (pathname === path) return;
+    const fresh = id && freshChatIdRef.current === id && pathname === "/";
+    if (byUrl || fresh) window.history.replaceState(window.history.state, "", path + search + hash);
+    else window.history.pushState(null, "", path + search + hash);
+  }, [currentSessionId, isIncognito, sharedView]);
+
+  // Back/Forward (and an address opened at start-up): show the chat it names.
+  const openChatFromUrlRef = useRef(null);
+  openChatFromUrlRef.current = () => {
+    const id = chatIdFromPath(window.location.pathname);
+    if (!isChatPath(window.location.pathname) || id === (currentSessionIdRef.current || null)) return;
+    if (!id) { chatChangedByUrlRef.current = true; newChat(); return; }
+    if (sessions.some((x) => x.id === id)) { chatChangedByUrlRef.current = true; loadSession(id); return; }
+    pendingChatIdRef.current = id; // opened once the chats have loaded
+  };
+  useEffect(() => {
+    const onPop = () => openChatFromUrlRef.current?.();
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, []);
+  useEffect(() => {
+    const id = pendingChatIdRef.current;
+    if (!id || !user) return;
+    if (sessions.some((x) => x.id === id)) {
+      if (currentSessionIdRef.current !== id) loadSession(id);
+      pendingChatIdRef.current = null;
+      return;
+    }
+    // Every chat of this account is here and none is this one: it was
+    // deleted, or belongs to another account.
+    if (localChatsRead && (chatsSynced || !isFirebaseConfigured)) {
+      pendingChatIdRef.current = null;
+      if (chatIdFromPath(window.location.pathname) === id) window.history.replaceState(null, "", "/" + window.location.search);
+      addToast("That chat isn't in this account — it may have been deleted.", "info", 4000);
+    }
+  }, [sessions, user, chatsSynced, localChatsRead]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleSwitchSpace = (spaceId) => {
     setCurrentSpaceId(spaceId);
@@ -6113,14 +6260,22 @@ export default function App() {
   // artifact was saved would re-render every message in the feed.
   const artifactsRef = useRef(artifacts);
   useEffect(() => { artifactsRef.current = artifacts; }, [artifacts]);
+  // Search finds artifacts by the name they're shown under.
+  const namedArtifacts = useMemo(() => {
+    const names = artifactNames(artifacts);
+    return artifacts.map(a => ({ ...a, title: names.get(a.id) }));
+  }, [artifacts]);
 
-  const saveArtifact = useCallback((code, language, title) => {
-    const existing = artifactsRef.current.find(a => a.code === code && a.language === (language || "text"));
+  const saveArtifact = useCallback((code, rawLanguage, title) => {
+    const language = artifactLanguage(rawLanguage, code);
+    const existing = artifactsRef.current.find(a => a.code === code && artifactLanguage(a.language, a.code) === language);
     if (existing) {
       setActiveArtifact(existing);
       return existing;
     }
-    const artifact = { id: `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`, code, language: language || "text", title: title || "Untitled artifact", createdAt: Date.now() };
+    // Named from what's inside (a page's title, the top comment, the main
+    // function), never twice the same name.
+    const artifact = { id: `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`, code, language, title: newArtifactTitle(code, language, title, artifactsRef.current), createdAt: Date.now() };
     setArtifacts(prev => {
       const list = [...prev, artifact].slice(-50);
       try { persistList(userKey, "artifacts", list); } catch (err) { swallowError(err); }
@@ -6371,7 +6526,9 @@ export default function App() {
   }, [rxnFor]);
 
   // ── Voice helpers ─────────────────────────────────────────────────────────────────────────────
-  const stopSpeak = () => {
+  // keepReaction: a voice turn being sent, whose "Aww…" is still to come.
+  const stopSpeak = ({ keepReaction = false } = {}) => {
+    if (!keepReaction) reactionsRef.current?.stop();
     stopActiveSpeaker();
     if (window.currentAudio) {
       window.currentAudio.pause();
@@ -6392,6 +6549,17 @@ export default function App() {
   // again, or opening/starting another chat, stops it. While it reads, a bar
   // under the reply pauses it, moves a sentence back or forward and changes
   // the speed, and the sentence being heard is highlighted in the reply.
+  const closeOverview = useCallback(() => setOverviewFor(null), []);
+  // "Audio overview" under an answer: two hosts talk about it. Code, charts
+  // and other drawn blocks are left out of what they read.
+  const openOverview = (idx, content) => {
+    const asked = messages[idx - 1]?.role === "user" && typeof messages[idx - 1].content === "string" ? messages[idx - 1].content : "";
+    const text = String(content || "").replace(/```[\s\S]*?(?:```|$)/g, " ").replace(/\n{3,}/g, "\n\n").trim();
+    if (text.length < 80) { addToast("This answer is too short for an audio overview.", "info"); return; }
+    stopSpeak();
+    setOverviewFor({ text, title: asked.replace(/\s+/g, " ").trim().slice(0, 120) });
+  };
+
   // "Flashcards" under an answer: the server turns it into study cards
   // (POST /api/flashcards), added to a deck named for the topic. Code,
   // charts and other drawn blocks are left out of what it reads.
@@ -6557,6 +6725,14 @@ export default function App() {
     stopSpeak();
   }, [stopMic]);
 
+  // Leaving the page: the microphone, the voice and its requests stop, also
+  // when the browser keeps the page to go back to.
+  useEffect(() => {
+    const leave = () => { if (voiceRef.current) { closeVoice(); abortRef.current?.abort(); } };
+    window.addEventListener("pagehide", leave);
+    return () => window.removeEventListener("pagehide", leave);
+  }, [closeVoice]);
+
   // ── Keyboard shortcuts ────────────────────────────────────────────────────────
   useEffect(() => {
     const h = e => {
@@ -6568,7 +6744,9 @@ export default function App() {
         if (showSysPrompt)  { setShowSysPrompt(false); return; }
         if (showShare)      { setShowShare(false); return; }
         if (showBookmarks)  { setShowBookmarks(false); return; }
+        if (showSpaceModal) { setShowSpaceModal(false); setEditingSpace(null); return; }
         if (showSpaces)     { setShowSpaces(false); return; }
+        if (showJobs)       { setShowJobs(false); return; }
         if (showArtifactsGallery) { setShowArtifactsGallery(false); return; }
         if (isSidebarOpen)  { setIsSidebarOpen(false); return; }
         if (isVoiceOpen)    { closeVoice(); return; }
@@ -6583,7 +6761,7 @@ export default function App() {
     };
     window.addEventListener("keydown", h);
     return () => window.removeEventListener("keydown", h);
-  }, [chatSearchOpen, closeVoice, confirmDelete, isSidebarOpen, isVoiceOpen, newChat, showBookmarks, showCalc, showProfile, showShare, showSysPrompt]);
+  }, [chatSearchOpen, closeVoice, confirmDelete, isSidebarOpen, isVoiceOpen, newChat, showArtifactsGallery, showBookmarks, showCalc, showJobs, showProfile, showShare, showSpaceModal, showSpaces, showSysPrompt]);
 
   // ── Scroll ────────────────────────────────────────────────────────────────────
   // Auto-follow of a streaming answer stops the moment the user scrolls up,
@@ -6831,12 +7009,27 @@ export default function App() {
   // ── Voice mode's open microphone ─────────────────────────────────────────
   // The person started talking: if VetroAI is speaking, turn it down until
   // it's clear they're really talking to it.
+  // The person cut in: VetroAI goes quiet, stops writing, and the reply is
+  // kept as far as it got, marked as interrupted. A reply with nothing in it
+  // yet is left to arrive as text, in case it was only a noise; anything they
+  // really say replaces it.
+  const cutReplyShort = () => {
+    stopSpeak();
+    const last = msgsRef.current[msgsRef.current.length - 1];
+    if (last?.role !== "assistant" || !last.content) return;
+    if (loadRef.current) stopGeneration();
+    setMessages((prev) => {
+      const at = prev.length - 1;
+      if (prev[at]?.role !== "assistant" || !prev[at].content) return prev;
+      return [...prev.slice(0, at), { ...prev[at], interrupted: true }];
+    });
+  };
   // What VetroAI was saying when the person cut in (see onSpeechSustained).
   const cutInRef = useRef(null);
   const duckReply = (down) => {
     duckActiveSpeaker(down);
     const audio = window.currentAudio;
-    if (audio) { try { audio.volume = down ? 0.18 : 1; } catch (err) { swallowError(err); } }
+    if (audio) { try { audio.volume = down ? voiceConfig.duckedVolume : 1; } catch (err) { swallowError(err); } }
   };
   // Back to the browser's own speech recognition, when the server can't
   // write speech down.
@@ -6860,14 +7053,64 @@ export default function App() {
   // Something the person said, as audio: write it down, then answer it. Said
   // over VetroAI, it's a new turn (VetroAI stops), unless it was VetroAI's
   // own voice coming back from the speaker.
-  const handleVoiceUtterance = async (wav) => {
+  const earlyTextRef = useRef(null);
+  const earlyText = () => (earlyTextRef.current ||= createEarlyTranscript((wav, signal) => compactAudio(wav).then((audio) => transcribeRecording(API, audio, {
+    language: speechLangRef.current || undefined, hints: speechHints(), timeoutMs: voiceConfig.transcribeTimeoutMs, voice: true,
+    // Without AbortSignal.any (older Safari) the time limit matters more.
+    signal: typeof AbortSignal.any === "function" ? signal : undefined,
+    head: voiceHeadRef.current?.(),
+  }))));
+  // The quick reaction that fits, asked for alongside: { kind, drop() }.
+  const reactionAskRef = useRef(null);
+  const askReaction = (wav) => {
+    reactionAskRef.current?.abort.abort();
+    const abort = new AbortController();
+    const kind = compactAudio(wav).then((audio) => reactionTo(API, audio, { signal: abort.signal })).catch(() => null);
+    reactionAskRef.current = { abort, kind };
+    return kind;
+  };
+  // Its clips are made when voice mode opens, in the voice and language in use.
+  const openReactions = () => {
+    const voice = ttsVoiceRef.current;
+    reactionsRef.current?.stop();
+    const marks = ["hum", "react"];
+    reactionsRef.current = createReactions({
+      fetchClip: (text) => fetchShortClip(API, text, { voice, rate: VOICE_MODE_RATE }),
+      playClip: (clip) => { voiceMark(marks[Math.min(1, reactionCountRef.current++)]); return playShortClip(clip); },
+    });
+    // The language in use first, then the other one they're likely to speak.
+    const likely = [speechLangRef.current, ...speechHints(), "en"].filter(Boolean);
+    voiceLangRef.current ||= likely[0];
+    const { load } = reactionsRef.current;
+    const other = likely.find((code) => code !== voiceLangRef.current);
+    load(voiceLangRef.current).then(() => other && load(other));
+  };
+  const reactionCountRef = useRef(0);
+  useEffect(() => { if (voiceRef.current) openReactions(); /* a new voice says them itself */ }, [ttsVoice]); // eslint-disable-line react-hooks/exhaustive-deps
+  const handleVoiceUtterance = async (wav, early) => {
     setVoiceHearing(false);
     setVoiceTranscribing(true);
     let heard = "";
+    const written = earlyText().take(wav, early);
+    // Not over VetroAI, nor after a word or two ("Hi" needs no "Hmm…").
+    const speechMs = wav.size / 32 - voiceConfig.prerollMs - voiceConfig.endOfSpeechMs;
+    if (!isTTSActive() && !cutInRef.current && speechMs >= voiceConfig.reactAfterMs) {
+      reactionCountRef.current = 0;
+      reactionsRef.current?.begin({
+        language: voiceLangRef.current,
+        kind: early && reactionAskRef.current ? reactionAskRef.current.kind : askReaction(wav),
+        heard: written,
+      });
+    }
     try {
-      const result = await transcribeRecording(API, wav, { language: speechLangRef.current || undefined, hints: speechHints(), timeoutMs: 30000 });
+      const result = await written;
       heard = result.text;
-      if (heard) rememberLanguage(result.language);
+      voiceMark("stt");
+      voiceHeadIdRef.current = result.head ? { text: heard, id: result.head } : null;
+      if (heard) {
+        rememberLanguage(result.language);
+        if (result.language) { voiceLangRef.current = result.language; reactionsRef.current?.load(result.language); }
+      }
     } catch (err) {
       setVoiceTranscribing(false);
       duckReply(false);
@@ -6886,13 +7129,15 @@ export default function App() {
     cutInRef.current = null;
     if (cutIn && (!words || !interruptsReply(words, speakableText(cutIn)))) return;
     if (!words) { duckReply(false); return; }
+    // Its own "Hmm…" coming back from the speaker.
+    if (!isTTSActive() && reactionsRef.current?.isOwn(words)) return;
     if (isTTSActive()) {
       // Heard while VetroAI talks: only the person really cutting in stops
       // it (lib/voiceListener.js interruptsReply). A stray word, a "yeah",
       // the TV, or its own voice from the speaker lets it carry on.
       const beingSaid = [...msgsRef.current].reverse().find((m) => m?.role === "assistant")?.content || "";
       if (!interruptsReply(words, speakableText(beingSaid))) { duckReply(false); return; }
-      stopSpeak();
+      cutReplyShort();
     }
     submitVoiceRef.current?.(words);
   };
@@ -6901,6 +7146,8 @@ export default function App() {
       onSpeechStart: () => {
         if (voiceMutedRef.current) return;
         setVoiceHearing(true);
+        // They're going on: no "Hmm…" over them.
+        reactionsRef.current?.stop();
         if (isTTSActive()) duckReply(true);
       },
       onSpeechCancel: () => { setVoiceHearing(false); duckReply(false); },
@@ -6908,11 +7155,15 @@ export default function App() {
       onSpeechSustained: () => {
         if (voiceMutedRef.current || !isTTSActive()) return;
         cutInRef.current = [...msgsRef.current].reverse().find((m) => m?.role === "assistant")?.content || "";
-        stopSpeak();
+        cutReplyShort();
       },
-      onUtterance: (wav) => { if (!voiceMutedRef.current) handleVoiceUtterance(wav); },
+      onUtterance: (wav, info) => { if (!voiceMutedRef.current) { startVoiceTurn(info); handleVoiceUtterance(wav, info?.early); } },
+      // They've paused: start writing it down while the rest of the pause is
+      // waited for (lib/earlyTranscript.js).
+      onEarlyPause: (wav) => { if (!voiceMutedRef.current && serverVoiceRef.current !== false) { earlyText().start(wav); askReaction(wav); } },
+      onEarlyDropped: () => { earlyTextRef.current?.drop(); reactionAskRef.current?.abort.abort(); reactionAskRef.current = null; },
       onError: (err) => voiceMicFailedRef.current?.(err),
-      isAssistantSpeaking: () => isTTSActive(),
+      isAssistantSpeaking: () => isTTSActive() || Boolean(reactionsRef.current?.playing),
     });
     listenerRef.current = listener;
     micWantedRef.current = true;
@@ -6949,7 +7200,7 @@ export default function App() {
     setMuted(false);
     setIsVoiceOpen(true);
     voiceRef.current = true;
-    if (listen) openListener();
+    if (listen) { openReactions(); openListener(); }
     else startMic({ unmute: true });
   };
 
@@ -6970,7 +7221,7 @@ export default function App() {
       // The microphone is always open: a tap unmutes, cuts VetroAI off, or
       // sends what has been said so far without waiting for a pause.
       if (voiceMutedRef.current) { setMuted(false); startMic({ unmute: true }); return; }
-      if (isTTSActive()) { stopSpeak(); startMic(); return; }
+      if (isTTSActive()) { cutReplyShort(); startMic(); return; }
       if (listener.hearing) listener.flush();
       return;
     }
@@ -6979,7 +7230,7 @@ export default function App() {
     if (voiceMutedRef.current) setMuted(false);
     if (isTTSActive()) {
       // Tap to interrupt: stop the assistant mid-sentence and listen again.
-      stopSpeak();
+      cutReplyShort();
       startMic();
     } else if (micRunningRef.current) {
       // Tap to submit what has been said so far; onend picks it up.
@@ -7337,6 +7588,34 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
   });
   const answerLocationAsk = useCallback((choice) => { locationAskRef.current?.(choice); }, []);
 
+  // The system prompt every turn starts from: the user's instructions, the
+  // effort, voice mode's rules and the open Space. Voice mode's head start
+  // sends the same one with the recording (voiceHeadRef).
+  const baseSystemPrompt = (turnEffort, voiceTurn) => {
+    let finalSystemPrompt = systemPromptRef.current || "";
+    finalSystemPrompt = `${finalSystemPrompt}\n\n[REASONING EFFORT: ${turnEffort.toUpperCase()}]\n${EFFORT_INSTRUCTIONS[turnEffort] || EFFORT_INSTRUCTIONS.balanced}`.trim();
+    // Voice mode: a spoken conversation, the way two friends talk.
+    if (voiceTurn) finalSystemPrompt += `\n\n${VOICE_MODE_PROMPT}`;
+    if (currentSpaceId) {
+      const space = spaces.find(s => s.id === currentSpaceId);
+      if (space) {
+        if (space.systemPrompt) {
+          finalSystemPrompt = `[SPACE INSTRUCTIONS]\n${space.systemPrompt}\n\n` + finalSystemPrompt;
+        }
+        if (space.files && space.files.length > 0) {
+          // Capped to leave room in the backend's 30000-character limit for
+          // the notes appended after it (nearby places, medical mode).
+          const filesContext = space.files.map(f => `--- FILE: ${f.name} ---\n${f.content}\n`).join("\n");
+          const capped = filesContext.length > SPACE_KNOWLEDGE_LIMIT
+            ? `${filesContext.slice(0, SPACE_KNOWLEDGE_LIMIT)}\n[…the rest of the knowledge files was cut to fit. If the answer may be in the missing part, say so.]`
+            : filesContext;
+          finalSystemPrompt += `\n\n[SPACE KNOWLEDGE FILES]\n${capped}`;
+        }
+      }
+    }
+    return finalSystemPrompt;
+  };
+
   const triggerAI = async (hist, filesData = null, ytContext = null) => {
     // No Mode menu: the workflow for this message is picked from what it asks
     // (lib/autoMode.js). The web search toggle still forces a search.
@@ -7391,7 +7670,7 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
       addToast: onScreen(addToast),
     };
 
-    ui.setIsLoading(true); ui.setIsTyping(true); ui.setStreamStatus("Understanding your request"); ui.scrollToBottom(); stopSpeak();
+    ui.setIsLoading(true); ui.setIsTyping(true); ui.setStreamStatus("Understanding your request"); ui.scrollToBottom(); stopSpeak({ keepReaction: voiceTurn });
     ui.setRequestActivity(describeRequest({ query: hist[hist.length - 1]?.content, files: filesData, mode: selectedMode }));
     ui.setFollowUps([]); ui.setIsContinuing(false);
 
@@ -7464,7 +7743,9 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
     // it forgot. 50 matches the backend's own window (chatController.js).
     // Files attached on earlier turns are sent again as their text, so a
     // follow-up about them ("now fill it in") still has them.
-    fd.append("messages", JSON.stringify(historyForServer(sendHist.slice(-50))));
+    // A voice turn sends the last 20 (the backend keeps 20 for voice too):
+    // less for the model to read before it starts talking.
+    fd.append("messages", JSON.stringify(historyForServer(sendHist.slice(voiceTurn ? -20 : -50))));
     fd.append("mode", selectedMode);
     fd.append(
       "provider",
@@ -7484,7 +7765,12 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
     fd.append("temperature", String(temperature));
     fd.append("maxTokens", String(effectiveMaxTokens));
     fd.append("effort", turnEffort);
-    if (voiceTurn) fd.append("voiceMode", "true");
+    if (voiceTurn) {
+      fd.append("voiceMode", "true");
+      // This reply is already under way on the server (backend voiceHead.js).
+      if (voiceHeadIdRef.current?.text === userQuery) fd.append("voiceHead", voiceHeadIdRef.current.id);
+      voiceHeadIdRef.current = null;
+    }
     fd.append("reqId", reqId);
     fd.append("memories", JSON.stringify(isMemoryEnabled() ? toPromptList(memories) : []));
     fd.append("plugins", JSON.stringify(requestPlugins));
@@ -7492,27 +7778,7 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
     // prompt and fetches live data for the live ones (config/plugins.js).
     if (requestPlugins.length) fd.append("pluginContext", JSON.stringify(pluginContext(requestPlugins, userQuery)));
 
-    let finalSystemPrompt = systemPromptRef.current || "";
-    finalSystemPrompt = `${finalSystemPrompt}\n\n[REASONING EFFORT: ${turnEffort.toUpperCase()}]\n${EFFORT_INSTRUCTIONS[turnEffort] || EFFORT_INSTRUCTIONS.balanced}`.trim();
-    // Voice mode: a spoken conversation, the way two friends talk.
-    if (voiceTurn) finalSystemPrompt += `\n\n${VOICE_MODE_PROMPT}`;
-    if (currentSpaceId) {
-      const space = spaces.find(s => s.id === currentSpaceId);
-      if (space) {
-        if (space.systemPrompt) {
-          finalSystemPrompt = `[SPACE INSTRUCTIONS]\n${space.systemPrompt}\n\n` + finalSystemPrompt;
-        }
-        if (space.files && space.files.length > 0) {
-          // Capped to leave room in the backend's 30000-character limit for
-          // the notes appended after it (nearby places, medical mode).
-          const filesContext = space.files.map(f => `--- FILE: ${f.name} ---\n${f.content}\n`).join("\n");
-          const capped = filesContext.length > SPACE_KNOWLEDGE_LIMIT
-            ? `${filesContext.slice(0, SPACE_KNOWLEDGE_LIMIT)}\n[…the rest of the knowledge files was cut to fit. If the answer may be in the missing part, say so.]`
-            : filesContext;
-          finalSystemPrompt += `\n\n[SPACE KNOWLEDGE FILES]\n${capped}`;
-        }
-      }
-    }
+    let finalSystemPrompt = baseSystemPrompt(turnEffort, voiceTurn);
     // First, so it survives if the backend has to cut a very long prompt.
     // Asked for in words ("as an Excel sheet"), or by a plugin whose answer
     // is a file (Sheets → Excel, Docs → Word).
@@ -8283,7 +8549,7 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
       // backend doesn't know them — it used to answer with its own top-weighted
       // model instead of the one the user picked. So search here via
       // the backend, then let the chosen model answer from those results.
-      const canSearchFirst = puterModelId && !humanizing && !researchWriterFailed && fileCount === 0 && !puterOutOfCredits && !puterCreditsExhaustedRef.current.has(effectivePuterProvider);
+      const canSearchFirst = puterModelId && !ytContext && !humanizing && !researchWriterFailed && fileCount === 0 && !puterOutOfCredits && !puterCreditsExhaustedRef.current.has(effectivePuterProvider);
       const browserSearch = canSearchFirst && !notALookup && (explicitSearch || (autoSearch && await askSearchIntent(API, {
         query: userQuery, history: hist.slice(0, -1).map(withReplyText), mode: selectedMode, timeZone: userTimeZone(),
       }, { fallback: () => needsLiveInfo(userQuery, { mode: selectedMode }) })));
@@ -8326,7 +8592,8 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
 
       // An automatic search that failed still lets the chosen model answer; an
       // explicit web search falls through to the backend, which can search.
-      if (puterModelId && !explicitSearch && !puterOutOfCredits && !puterCreditsExhaustedRef.current.has(effectivePuterProvider)) {
+      // (A YouTube video is read on the server: a browser model only sees the link.)
+      if (puterModelId && !ytContext && !explicitSearch && !puterOutOfCredits && !puterCreditsExhaustedRef.current.has(effectivePuterProvider)) {
         // Browser models read text documents here (they used to refuse every
         // attachment). A file whose text can't be read goes to the backend.
         const puterDocs = fileCount > 0 ? newDocs : null;
@@ -8374,21 +8641,35 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
           apiBase: API,
           voice: ttsVoiceRef.current,
           rate: voiceTurn ? VOICE_MODE_RATE : undefined,
-          onStart: () => { stopMic({ keepWanted: true }); ui.setIsSpeaking(true); },
-          onDone: () => { ui.setIsSpeaking(false); if (voiceRef.current) startMic(); },
-          onStop: () => ui.setIsSpeaking(false),
+          onReady: () => { if (voiceTurn) voiceMark("firstSentence"); },
+          // A quick reaction still being said finishes first; no new one starts.
+          beforeStart: async () => { reactionsRef.current?.settle(); await reactionsRef.current?.quiet(); },
+          onStart: () => { if (voiceTurn) voiceMark("firstAudio"); setVoicePreparing(false); stopMic({ keepWanted: true }); ui.setIsSpeaking(true); },
+          onDone: ({ spoken } = {}) => {
+            setVoicePreparing(false);
+            ui.setIsSpeaking(false);
+            // The reply is still there as text, on this screen and in the chat.
+            if (voiceTurn && spoken === false) addToast("The voice isn't available right now. Here's the reply as text.", "error");
+            if (voiceRef.current) startMic();
+          },
+          onStop: () => { setVoicePreparing(false); ui.setIsSpeaking(false); },
         });
+        setVoicePreparing(voiceTurn);
       }
       // An empty reply or a dropped connection is usually momentary (a provider
       // closing early, the server waking up), so one quiet retry of the same
       // request is cheaper for the user than an error they have to retry by hand.
-      for (let backendAttempt = 0; backendAttempt < 2; backendAttempt++) {
+      // Waiting for a sleeping server doesn't use that retry up (at most three
+      // sends in all).
+      let wokeServer = false;
+      for (let backendAttempt = 0; backendAttempt < 3; backendAttempt++) {
         if (backendAttempt > 0) replySpeaker?.restart();
         backendFailure = null;
         streamError = "";
         streamErrorCode = "";
         bot = "";
         try {
+          if (voiceTurn) voiceMark("sent");
           const res = await fetch(API + "/chat", { headers: authHeaders(),
             method: "POST",
             body: fd,
@@ -8411,6 +8692,7 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
             reader,
             (acc) => {
               if (!isActive()) return;
+              if (voiceTurn && acc) voiceMark("firstToken");
               replySpeaker?.push(acc);
               putMessages(prev => {
                 const u = [...prev]; u[u.length - 1] = { ...u[u.length - 1], content: acc }; return u;
@@ -8471,7 +8753,9 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
                 if (metaType === "decider") last.decider = { ...(last.decider || {}), ...metaData };
                 if (metaType === "realtime_notice") last.realtimeNotice = metaData;
                 if (metaType === "council") last.council = metaData;
+                if (metaType === "agents") last.agents = metaData;
                 if (metaType === "plugin_live") last.pluginLive = metaData;
+                if (metaType === "code_check") last.codeCheck = metaData;
                 if (metaType === "research") last.research = metaData;
                 if (metaType === "research_reset") last.research = null;
                 u[u.length - 1] = last;
@@ -8479,6 +8763,7 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
               });
             }
           );
+          if (voiceTurn) voiceMark("replyDone");
 
           if (!isActive()) return;
 
@@ -8492,8 +8777,9 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
         }
         const emptyReply = backendFailure && !streamError && !bot.trim();
         const droppedConnection = backendFailure instanceof TypeError
-          || /Server error: 50[234]\b/.test(backendFailure?.message || "");
-        if (!backendFailure || backendAttempt > 0 || !(emptyReply || droppedConnection)) break;
+          // The host's own error page (the app's errors carry a message).
+          || /Server error: (?:429|50[234])\b/.test(backendFailure?.message || "");
+        if (!backendFailure || backendAttempt > (wokeServer ? 1 : 0) || !(emptyReply || droppedConnection)) break;
         addDebugLog("Backend.retry", { reqId, error: backendFailure.message });
         putMessages((previous) => {
           const next = [...previous];
@@ -8502,7 +8788,26 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
         });
         ui.setStreamingContent("");
         ui.setStreamStatus("Retrying…");
-        await new Promise((resolve) => setTimeout(resolve, 800));
+        if (droppedConnection) {
+          // Usually the server is asleep and starting: wait until it answers,
+          // then send the message again, instead of failing after a second.
+          const awake = await waitForBackend(API, {
+            signal: ctrl.signal,
+            onWaiting: (ms) => {
+              wokeServer = true;
+              if (isActive()) ui.setStreamStatus(ms < 30000 ? "Waking up the server…" : "Still waking up the server, almost there…");
+            },
+          });
+          if (!isActive()) return;
+          addDebugLog("Backend.awake", { reqId, awake });
+          if (!awake) {
+            backendFailure = new Error("VetroAI's server isn't answering right now. Check your internet connection and try again in a minute.");
+            break;
+          }
+          ui.setStreamStatus("Retrying…");
+        } else {
+          await new Promise((resolve) => setTimeout(resolve, 800));
+        }
         if (!isActive()) return;
       }
 
@@ -8555,6 +8860,8 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
         // Files only reach a model through the backend, so an attachment turn
         // has nowhere left to go. A plain text turn does: retry it on a browser
         // model that hasn't already been tried this turn.
+        // (Puter loads on first use: wait for it before asking if it's there.)
+        if (PUTER_MODEL_IDS[requestProvider]) await window.whenPuter?.();
         const browserRetry = pickBrowserRetryProvider({
           attempted: [...puterAttempted],
           preferCodex: shouldUseCodex(userQuery, selectedMode),
@@ -8685,10 +8992,27 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
     transcriptRef.current = "";
     const ts   = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
     const hist = [...msgsRef.current, { role: "user", content: txt, timestamp: ts, sentAt: Date.now() }];
-    setMessages(hist); setInput(""); triggerAI(hist);
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+    setMessages(hist); setInput(""); triggerAIRef.current(hist);
   }, []);
   useEffect(() => { submitVoiceRef.current = submitVoice; }, [submitVoice]);
+  // Voice mode's callbacks live as long as it's open: they get this render's
+  // triggerAI, with the memories, Space and settings of now. (They had the
+  // first render's, so a Space opened later was ignored.)
+  useEffect(() => {
+    triggerAIRef.current = triggerAI;
+    // What the server needs to begin the reply while the words are still on
+    // their way back: the same things triggerAI sends for a voice turn.
+    voiceHeadRef.current = () => {
+      const turnEffort = effortForTurn({ selected: selectedEffort, voice: true, documentTurn: false });
+      return {
+        messages: historyForServer([...msgsRef.current.slice(-19), { role: "user", content: "" }]).slice(0, -1).map(({ role, content, files }) => ({ role, content, ...(files ? { files } : {}) })),
+        systemPrompt: baseSystemPrompt(turnEffort, true).trim(),
+        memories: isMemoryEnabled() ? toPromptList(memories) : [],
+        effort: turnEffort, temperature, clientTimeZone: userTimeZone(),
+        voice: ttsVoiceRef.current, rate: VOICE_MODE_RATE,
+      };
+    };
+  });
   useEffect(() => { stopMicRef.current = stopMic; }, [stopMic]);
 
   // + → Create image: starts the request in the message box ("Create an
@@ -8857,6 +9181,14 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
     const slash = prefill ? null : expandSlashCommand(typed, pluginState);
     const text = slash ? slash.text : typed;
     if (!text && !selFiles.length) return;
+    // A usage limit that's used up: say so now and keep the message in the
+    // box, instead of sending it to be refused after "Thinking… Done".
+    const stopped = activeBlock(usageBlock, selectedProvider);
+    if (stopped) {
+      setUsageNotice({ ...stopped, model: stopped.model || selectedProvider });
+      return;
+    }
+    if (usageNotice) setUsageNotice(null);
     // The plugins this message uses by name: the chips in the box, and the
     // command's plugin. Kept on the user message, so a retry uses them too.
     const draftPlugins = [...new Set([...(prefill ? [] : composerPlugins), ...(slash ? [slash.pluginId] : [])])];
@@ -9095,7 +9427,7 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
         if (transcript) transcriptCacheRef.current.set(videoId, transcript);
       }
       setIsYtFetching(false);
-      const ytContext = { videoId, title: info?.title || "YouTube Video", author: info?.author || "", transcript: transcript ? transcript.slice(0, 8000) : null, wantsNotes };
+      const ytContext = { videoId, title: info?.title || "YouTube Video", author: info?.author || "", transcript: transcript ? transcript.slice(0, 60000) : null, wantsNotes };
       if (hist.length === 1) updateSessionTitle(text);
       triggerAI(hist, null, ytContext);
       return;
@@ -9270,6 +9602,12 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
   const renderInputBox = () => {
     return (
       <>
+        {usageNotice && (
+          <div className="vc-usage-notice">
+            <UsageLimitNotice limit={usageNotice} onOpenUsage={openUsageSettings} />
+            <button type="button" className="vc-usage-notice-x" onClick={() => setUsageNotice(null)} aria-label="Dismiss"><X size={14} /></button>
+          </div>
+        )}
         {renderChoicePanel()}
         {quizSetupOpen && selFiles.length > 0 && !isLoading && (
           <QuizSetupPanel initialType={askedType(input) || "both"} onMake={(settings) => sendMessage(null, undefined, settings)} onClose={() => { quizSetupSkipRef.current = true; setQuizSetupOpen(false); }} />
@@ -9484,6 +9822,15 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [sidebarMobileOpen, setSidebarMobileOpen] = useState(false);
   const [activeNav, setActiveNav] = useState('chats');
+  // A side-menu item stays highlighted only while its panel is open: closing
+  // Artifacts (X, Escape or a tap outside) puts the highlight back on Chats.
+  const navPanelOpen = {
+    projects: showSpaces, artifacts: showArtifactsGallery, customize: showSysPrompt,
+    plugins: showPlugins, code: showPlayground, design: showDesign, computer: showComputer,
+  }[activeNav];
+  useEffect(() => {
+    if (navPanelOpen === false) setActiveNav("chats");
+  }, [navPanelOpen]);
   // Set when Computer was opened from the header switch, so shrinking the
   // window to phone/tablet width can return to Chat. Computer opened from a
   // Dispatch pairing (a phone that scanned a QR code) is left alone.
@@ -9854,7 +10201,8 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
     </div>
   );
 
-  if (!user) return (
+  // A shared chat can be read without signing in (read-only).
+  if (!user && !sharedView) return (
     <div className="auth-page-v3">
       {/* Hero side: an interactive dawn horizon under the content */}
       <div className="auth-hero-side auth-hero-sunrise">
@@ -10003,7 +10351,7 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
           <GlobalSearch
             sessions={sessions}
             spaces={spaces}
-            artifacts={artifacts}
+            artifacts={namedArtifacts}
             onOpenChat={(id) => { loadSession(id); setActiveNav("chats"); setSidebarMobileOpen(false); }}
             onOpenSpace={(id) => { handleSwitchSpace(id); setSidebarMobileOpen(false); }}
             onOpenArtifact={(artifact) => setActiveArtifact(artifact)}
@@ -10147,11 +10495,11 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
         {/* Products section */}
         <div className="px-1 flex flex-col gap-0.5" style={{ marginTop: 12 }}>
           <p className="claude-sb-group-label text-[11.5px] font-medium px-3 py-1" style={{ color: 'var(--ink-4)' }}>Products</p>
-          {/* Code and Design are desktop-only; the phone/tablet rows below are hidden on desktop (styles/polish.css). */}
+          {/* Code and Design are for a computer, Camera translate for a phone (styles/polish.css). */}
           <button onClick={() => { setActiveNav('code'); setShowPlayground(true); }} className={`claude-sb-item sb-product-desktop flex items-center gap-3 w-full px-3 py-2 text-[13.5px] rounded-lg transition-colors ${activeNav === 'code' ? 'active' : ''}`}>
             <Code size={17} /> Code
           </button>
-          <button onClick={() => { setSidebarMobileOpen(false); setShowFlashcards(true); }} className="claude-sb-item sb-product-mobile flex items-center justify-between gap-3 w-full px-3 py-2 text-[13.5px] rounded-lg transition-colors">
+          <button onClick={() => { setSidebarMobileOpen(false); setShowFlashcards(true); }} className="claude-sb-item flex items-center justify-between gap-3 w-full px-3 py-2 text-[13.5px] rounded-lg transition-colors">
             <span className="flex items-center gap-3"><Layers size={17} /> Flashcards</span>
             {flashcardsDue > 0 && <span className="plugin-toolbar-count" title={`${flashcardsDue} to review`}>{flashcardsDue}</span>}
           </button>
@@ -10162,7 +10510,10 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
           <button onClick={() => { setSidebarMobileOpen(false); setShowCameraTranslate(true); }} className="claude-sb-item sb-product-mobile flex items-center gap-3 w-full px-3 py-2 text-[13.5px] rounded-lg transition-colors">
             <ScanText size={17} /> Camera translate
           </button>
-          <button onClick={() => { setSidebarMobileOpen(false); setShowDoodle(true); }} className="claude-sb-item sb-product-mobile flex items-center gap-3 w-full px-3 py-2 text-[13.5px] rounded-lg transition-colors">
+          <button onClick={() => { setSidebarMobileOpen(false); setOverviewFor({}); }} className="claude-sb-item flex items-center gap-3 w-full px-3 py-2 text-[13.5px] rounded-lg transition-colors">
+            <AudioLines size={17} /> Audio overview
+          </button>
+          <button onClick={() => { setSidebarMobileOpen(false); setShowDoodle(true); }} className="claude-sb-item flex items-center gap-3 w-full px-3 py-2 text-[13.5px] rounded-lg transition-colors">
             <Paintbrush size={17} /> Doodle to picture
           </button>
           <button onClick={() => { setActiveNav('design'); setShowDesign(true); }} className={`claude-sb-item sb-product-desktop flex items-center justify-between gap-3 w-full px-3 py-2 text-[13.5px] rounded-lg transition-colors ${activeNav === 'design' ? 'active' : ''}`}>
@@ -10326,7 +10677,7 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
 
         <header className="chat-header">
           <div className="ch-left" style={{ position: "relative" }}>
-            <button type="button" onClick={() => setSidebarMobileOpen(true)} title="Open menu" className="claude-sb-item claude-sb-icon-btn flex md:hidden items-center justify-center rounded-md" style={{ marginRight: 4, width: 30, height: 30 }}>
+            <button type="button" onClick={() => setSidebarMobileOpen(true)} title="Open menu" aria-label="Open menu" className="claude-sb-item claude-sb-icon-btn flex md:hidden items-center justify-center rounded-md" style={{ marginRight: 4, width: 30, height: 30 }}>
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
             </button>
             {sidebarCollapsed && (
@@ -10379,7 +10730,7 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
             <button type="button" className="claude-sb-item claude-sb-icon-btn flex items-center justify-center rounded-md ch-incognito" onClick={() => { setMessages([]); setCurrentSessionId(null); setIsIncognito(true); addToast("Incognito mode — this chat won't be saved.", "info", 2500); }} title="Incognito chat" style={isIncognito ? { color: "var(--accent)" } : undefined}>
               <Ghost size={18} />
             </button>
-            {messages.length > 0 && (
+            {messages.length > 0 && !sharedView && (
               <button type="button" className="share-btn" onClick={() => setShowShare(true)} title="Share chat">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>
                 <span>Share</span>
@@ -10410,6 +10761,18 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
               apiBase={API}
               onClose={() => setShowCameraTranslate(false)}
               onAsk={(prompt) => { setShowCameraTranslate(false); sendMessage(null, prompt); }}
+            />
+          </Suspense>
+        )}
+        {overviewFor && (
+          <Suspense fallback={<ScreenLoader />}>
+            <AudioOverview
+              apiBase={API}
+              initial={overviewFor.text ? overviewFor : null}
+              timeZone={userTimeZone()}
+              readFile={knowledgeFileText}
+              accept={KNOWLEDGE_ACCEPT}
+              onClose={closeOverview}
             />
           </Suspense>
         )}
@@ -10570,14 +10933,16 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
                                <div className="chat-user-bubble">{m.content}</div>
                                <div className="user-msg-acts">
                                  <MessageTime ts={m.sentAt} fallback={m.timestamp} />
-                                 {!isLoading && (
+                                 {!isLoading && !sharedView && (
                                    <button className="msg-action-btn user-msg-icon" onClick={() => submitEdit(i, m.content)} title="Retry" aria-label="Retry this message">
                                      <RotateCcw size={14} />
                                    </button>
                                  )}
-                                 <button className="msg-action-btn user-msg-icon" onClick={() => { setEditIdx(i); setEditInput(m.content); }} title="Edit" aria-label="Edit message">
-                                   <Pencil size={14} strokeWidth={1.8} />
-                                 </button>
+                                 {!sharedView && (
+                                   <button className="msg-action-btn user-msg-icon" onClick={() => { setEditIdx(i); setEditInput(m.content); }} title="Edit" aria-label="Edit message">
+                                     <Pencil size={14} strokeWidth={1.8} />
+                                   </button>
+                                 )}
                                  <button className="msg-action-btn user-msg-icon" onClick={() => copyUserMsg(i, m.content)} title={copiedUserIdx === i ? "Copied" : "Copy"} aria-label="Copy message">
                                    {copiedUserIdx === i ? <Check size={14} /> : <CopyIcon />}
                                  </button>
@@ -10612,9 +10977,10 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
                                )}
                              </div>
                            )}
-                           {((m.content && !m.research) || m.reasoning || m.isThinking || m.searchQuery || m.sources?.length > 0 || m.council?.members?.length > 0 || (isLoading && i === messages.length - 1 && !m.research)) && (
+                           {!m.usageLimit && ((m.content && !m.research) || m.reasoning || m.isThinking || m.searchQuery || m.sources?.length > 0 || m.council?.members?.length > 0 || m.agents?.agents?.length > 0 || (isLoading && i === messages.length - 1 && !m.research)) && (
                              <ResponseProcess
                                council={m.council}
+                               agents={m.agents}
                                writer={m.answeredBy}
                                completed={Boolean(m.content) && !(isLoading && i === messages.length - 1) && !m.research}
                                status={isLoading && i === messages.length - 1 && !m.research ? streamStatus : ""}
@@ -10791,6 +11157,19 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
                                ))}
                              </div>
                            )}
+                           {m.content && m.interrupted && (
+                             <div className="vai-live-source"><span>You interrupted this reply</span></div>
+                           )}
+                           {m.content && (m.codeCheck?.status === "passed" || m.codeCheck?.status === "fixed") && (
+                             <div className="vai-live-source vai-code-check" aria-label="How the code was tested">
+                               <span title={m.codeCheck.bug ? `Fixed: ${m.codeCheck.bug}` : undefined}>
+                                 <CheckIcon />
+                                 {m.codeCheck.status === "fixed"
+                                   ? <>Code tested · a bug was found and fixed{m.codeCheck.bug ? `: ${m.codeCheck.bug.replace(/\.$/, "")}` : ""}</>
+                                   : <>Code tested · {m.codeCheck.checks} {m.codeCheck.checks === 1 ? "check" : "checks"} passed</>}
+                               </span>
+                             </div>
+                           )}
                            {m.content && !isLoading && messages[i - 1]?.role === "user" && filesAskedBy(messages[i - 1]).length > 0 && (
                              <DocumentDownloads variant="card" content={m.content} requested={filesAskedBy(messages[i - 1])} />
                            )}
@@ -10805,13 +11184,16 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
                                onStop={stopSpeak}
                              />
                            )}
-                           {m.content && !isLoading && (
+                           {m.content && !isLoading && !sharedView && (
                              <div className="msg-action-row">
                                <button className="msg-action-btn" onClick={() => copyAiMsg(i, m.content)} title={copiedAiIdx === i ? "Copied" : "Copy"} aria-label="Copy response">
                                  {copiedAiIdx === i ? <CheckIcon /> : <CopyIcon />}
                                </button>
                                <button className={`msg-action-btn${readingIdx === i ? ' is-reading' : ''}`} onClick={() => readAloud(i, m.content)} title={readingIdx === i ? "Stop reading" : "Read aloud"} aria-label={readingIdx === i ? "Stop reading" : "Read aloud"} aria-pressed={readingIdx === i}>
                                  {readingIdx === i ? <Square size={14} fill="currentColor" /> : <Volume2 size={16} />}
+                               </button>
+                               <button className="msg-action-btn" onClick={() => openOverview(i, m.content)} title="Audio overview" aria-label="Make an audio overview of this answer">
+                                 <AudioLines size={16} />
                                </button>
                                <button className="msg-action-btn" onClick={() => makeFlashcards(i, m.content)} title="Make flashcards" aria-label="Make flashcards from this answer" disabled={makingCardsFor !== null}>
                                  {makingCardsFor === i ? <Loader2 size={16} className="animate-spin" /> : <Layers size={16} />}
@@ -10883,7 +11265,19 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
                  )}
                  <div ref={composerOverlayRef} style={{ position: 'absolute', bottom: 0, left: 0, right: 0, paddingTop: 0, paddingBottom: 'max(12px, env(safe-area-inset-bottom, 12px))', background: 'none', pointerEvents: 'none' }} className="px-4 sm:px-6 vc-composer-dock">
                    <div style={{ maxWidth: 720, margin: '0 auto', pointerEvents: 'auto' }}>
-                    {renderInputBox()}
+                    {sharedView ? (
+                      <div className="vc-shared-banner" role="status">
+                        <span className="vc-shared-banner-text">Viewing a shared conversation</span>
+                        <div className="vc-shared-banner-actions">
+                          <button type="button" className="vc-shared-btn" onClick={() => newChat()}>New chat</button>
+                          {user ? (
+                            <button type="button" className="vc-shared-btn primary" onClick={() => { setSharedView(false); addToast("Saved to your chats. Reply to carry on.", "info", 2500); }}>Continue this chat</button>
+                          ) : (
+                            <button type="button" className="vc-shared-btn primary" onClick={() => { setSharedView(false); setMessages([]); }}>Sign in to chat</button>
+                          )}
+                        </div>
+                      </div>
+                    ) : renderInputBox()}
                   </div>
                  </div>
                </div>
@@ -10896,7 +11290,8 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
             listening={isListening && !voiceTranscribing}
             hearing={voiceHearing}
             speaking={isSpeaking}
-            thinking={(isLoading || voiceTranscribing) && !isSpeaking}
+            thinking={(isLoading || voiceTranscribing || voicePreparing) && !isSpeaking}
+            canInterrupt={voicePreparing && !isLoading}
             muted={voiceMuted}
             voice={ttsVoice}
             onVoiceChange={setTtsVoice}
@@ -10904,7 +11299,7 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
             onMute={toggleVoiceMute}
             onClose={closeVoice}
             caption={[...messages].reverse().find((m) => m?.role === "assistant" && !m.isThinking)?.content || ""}
-            onTutor={(ask) => { stopSpeak(); submitVoiceRef.current?.(ask); }}
+            onTutor={(ask) => { if (isTTSActive()) cutReplyShort(); submitVoiceRef.current?.(ask); }}
           />
         </Suspense>
       )}

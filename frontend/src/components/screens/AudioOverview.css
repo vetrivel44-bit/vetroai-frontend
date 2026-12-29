@@ -1,0 +1,76 @@
+/* Audio overview (AudioOverview.jsx): builds on Flashcards.css's .fc-screen,
+   .fc-bar and .fc-body. Theme colours, so it follows light and dark. */
+.ao-screen { display: flex; flex-direction: column; }
+.ao-bar-spacer { width: 38px; }
+.ao-body { flex: 1; min-height: 0; overflow-y: auto; }
+.ao-form { display: flex; flex-direction: column; gap: 10px; }
+.ao-lead { margin: 0 0 8px; color: var(--ink-3, #6b6a66); font-size: 15px; line-height: 1.5; }
+.ao-label { font-size: 13px; font-weight: 600; color: var(--ink-2, var(--ink)); margin-top: 8px; }
+.ao-input {
+  width: 100%; min-height: 46px; padding: 11px 13px; border-radius: 12px;
+  border: 1px solid var(--border-med, rgba(127, 127, 127, .28));
+  background: var(--bg-elevated, transparent); color: var(--ink, #1f1e1d);
+  font: inherit; font-size: 16px; line-height: 1.45; resize: vertical;
+}
+.ao-input option { background: var(--bg, #fff); color: var(--ink, #1f1e1d); }
+.ao-input:focus-visible, .ao-screen button:focus-visible { outline: 2px solid #146b80; outline-offset: 2px; }
+.ao-from, .ao-files li {
+  display: flex; align-items: center; gap: 9px; padding: 11px 13px; border-radius: 12px; font-size: 14px;
+  background: var(--bg-hover, rgba(127, 127, 127, .08)); color: var(--ink, #1f1e1d);
+}
+.ao-from span, .ao-files span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ao-from svg, .ao-files svg { flex: none; }
+.ao-files { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.ao-files button { border: 0; background: none; color: inherit; width: 32px; height: 32px; margin: -6px -6px -6px 0; display: grid; place-items: center; cursor: pointer; }
+.ao-ghost {
+  align-self: flex-start; display: inline-flex; align-items: center; gap: 7px; min-height: 40px; padding: 8px 14px; border-radius: 999px;
+  border: 1px solid var(--border-med, rgba(127, 127, 127, .28)); background: none; color: var(--ink, #1f1e1d); font: inherit; font-size: 14px; cursor: pointer;
+}
+.ao-ghost:hover { background: var(--bg-hover, rgba(127, 127, 127, .08)); }
+.ao-lengths { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.ao-lengths button {
+  display: flex; flex-direction: column; align-items: center; gap: 2px; min-height: 54px; padding: 8px; border-radius: 12px;
+  border: 1px solid var(--border-med, rgba(127, 127, 127, .28)); background: none; color: var(--ink, #1f1e1d); font: inherit; font-size: 14px; font-weight: 550; cursor: pointer;
+}
+.ao-lengths small { font-size: 12px; font-weight: 400; color: var(--ink-3, #6b6a66); }
+.ao-lengths .is-on { border-color: #146b80; box-shadow: inset 0 0 0 1px #146b80; }
+.ao-main {
+  margin-top: 14px; min-height: 50px; border: 0; border-radius: 14px; background: #146b80; color: #fff;
+  font: inherit; font-size: 15.5px; font-weight: 600; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 9px;
+}
+.ao-main:disabled { opacity: .55; cursor: default; }
+.ao-error { margin: 6px 0 0; color: #c2553b; font-size: 14px; line-height: 1.45; }
+.ao-spin { animation: ao-spin 1s linear infinite; }
+@keyframes ao-spin { to { transform: rotate(360deg); } }
+
+.ao-head h2 { margin: 0 0 4px; font-size: 21px; line-height: 1.3; font-weight: 650; letter-spacing: -.01em; }
+.ao-head p { margin: 0 0 14px; font-size: 13px; color: var(--ink-3, #6b6a66); }
+.ao-lines { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.ao-line button {
+  width: 100%; text-align: start; border: 0; border-inline-start: 3px solid transparent; background: none; cursor: pointer;
+  padding: 9px 12px; border-radius: 4px 10px 10px 4px; color: var(--ink-3, #6b6a66); font: inherit; font-size: 15.5px; line-height: 1.55;
+}
+.ao-line button:hover { background: var(--bg-hover, rgba(127, 127, 127, .06)); }
+.ao-line.is-a button { border-inline-start-color: #146b80; }
+.ao-line.is-b button { border-inline-start-color: #d07a45; }
+.ao-line.is-now button { color: var(--ink, #1f1e1d); background: var(--bg-hover, rgba(127, 127, 127, .1)); }
+.ao-sources { display: flex; flex-direction: column; gap: 6px; margin-top: 18px; }
+.ao-sources a { display: flex; align-items: center; gap: 7px; min-width: 0; color: var(--ink-2, var(--ink)); font-size: 13.5px; }
+.ao-sources a span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ao-sources svg { flex: none; }
+.ao-again { margin: 20px 0 8px; }
+
+.ao-player {
+  flex: none; padding: 10px 16px calc(12px + env(safe-area-inset-bottom)); border-top: 1px solid var(--border-light, rgba(127, 127, 127, .16));
+  background: var(--bg, #fff);
+}
+.ao-player > * { max-width: 640px; margin-inline: auto; }
+.ao-bar { height: 4px; border-radius: 4px; background: var(--bg-hover, rgba(127, 127, 127, .16)); overflow: hidden; margin-bottom: 10px; }
+.ao-bar span { display: block; height: 100%; background: #146b80; transition: width .3s ease; }
+.ao-controls { display: flex; align-items: center; justify-content: space-between; }
+.ao-controls button { border: 0; background: none; color: var(--ink, #1f1e1d); cursor: pointer; display: grid; place-items: center; font: inherit; }
+.ao-controls button:disabled { opacity: .35; cursor: default; }
+.ao-speed { min-width: 50px; height: 44px; font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.ao-round { width: 48px; height: 48px; border-radius: 50%; }
+.ao-controls .ao-play { width: 60px; height: 60px; border-radius: 50%; background: var(--ink, #1f1e1d); color: var(--bg, #fff); }
+@media (prefers-reduced-motion: reduce) { .ao-spin { animation-duration: 3s; } .ao-bar span { transition: none; } }

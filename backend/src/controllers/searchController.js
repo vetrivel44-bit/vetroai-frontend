@@ -7,8 +7,10 @@ const logger = require("../utils/logger");
 const { config } = require("../config/env");
 const { describeClock } = require("../services/clockService");
 const { webSearchProfile } = require("../services/searchEffort");
+const { relevantPassages } = require("../services/searchPassages");
+const { relevantResults, dropUnrelated, rankResults, resultDate, wordMatch } = require("../services/searchRelevance");
 const {
-  detectFreshness, sortByRecency, GOOGLE_NEWS_WHEN, DDG_TIME, BING_FRESHNESS,
+  detectFreshness, asksForNow, openTopic, withThisMonth, GOOGLE_NEWS_WHEN, DDG_TIME, BING_FRESHNESS,
 } = require("../services/searchFreshness");
 
 // The one wider window to retry with when a strict one comes back nearly
@@ -16,23 +18,33 @@ const {
 // day → week → month → year one after another made searches very slow.
 const WIDER = { day: "month", week: "year", month: null, year: null };
 
+// Tavily refuses a query over 400 characters, so a long question got no
+// Tavily results at all.
+const MAX_QUERY_CHARS = 380;
+function clipQuery(query) {
+  const q = String(query || "").replace(/\s+/g, " ").trim();
+  if (q.length <= MAX_QUERY_CHARS) return q;
+  return q.slice(0, MAX_QUERY_CHARS).replace(/\s+\S*$/, "");
+}
+
 /**
- * One Tavily search that respects how recent the query needs its results.
+ * One search that respects how recent the query needs its results.
  * A time-sensitive query is searched inside its window (and as news when it
- * reads like news); if that finds fewer than three results it is retried
- * once with a wider window, all within one time budget.
+ * reads like news); if that finds fewer than three results that are really
+ * about the question, it is searched once more with a wider window and both
+ * are used, all within one time budget. Results about something else are
+ * left out (searchRelevance.js), so `results` can be empty.
+ * `search(query, options)` runs the provider.
  */
-async function tavilySearch(query, baseOptions, timeoutMs) {
-  const apiKey = config.tavilyApiKey || process.env.TAVILY_API_KEY;
-  if (!apiKey) return null;
-  const client = tavily({ apiKey });
-  const freshness = detectFreshness(query);
+async function searchInWindows(search, query, baseOptions, timeoutMs) {
+  const q = clipQuery(query);
+  const freshness = detectFreshness(q);
   const deadline = Date.now() + timeoutMs;
 
   let timeRange = freshness.timeRange;
   let last = null;
-  let tried = 0;
-  for (;;) {
+  let found = [];
+  for (let tried = 0; tried < 2; tried++) {
     const options = { ...baseOptions };
     if (timeRange) {
       options.timeRange = timeRange;
@@ -40,20 +52,31 @@ async function tavilySearch(query, baseOptions, timeoutMs) {
     }
     const remaining = deadline - Date.now();
     if (remaining <= 500) break;
+    let timer;
     const attempt = await Promise.race([
-      client.search(query, options),
-      new Promise((_, reject) => setTimeout(() => reject(new Error("Tavily timeout")), remaining)),
-    ]).catch((err) => { if (!last) throw err; return null; });
-    // A narrower attempt that found something beats a failed wider one.
-    if (attempt && ((attempt.results?.length || 0) >= (last?.results?.length || 0) || attempt.answer)) last = attempt;
-    if (!timeRange || tried >= 1 || (last?.results?.length || 0) >= 3) break;
+      search(q, options),
+      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error("Tavily timeout")), remaining); }),
+    ]).catch((err) => { if (!last) throw err; return null; }).finally(() => clearTimeout(timer));
+    if (attempt) {
+      const seen = new Set(found.map((r) => r.url));
+      const added = relevantResults(attempt.results, q).filter((r) => !seen.has(r.url));
+      // The search engine's summary goes with the results it was written from.
+      if (!last || (added.length && !found.length)) last = attempt;
+      found = [...found, ...added];
+    }
+    if (!timeRange || found.length >= 3) break;
     timeRange = WIDER[timeRange];
-    tried++;
   }
-  if (last && freshness.recent && Array.isArray(last.results)) {
-    last = { ...last, results: sortByRecency(last.results) };
-  }
-  return last;
+  if (!last) return null;
+  const results = rankResults(found, q, freshness.timeRange).slice(0, baseOptions.maxResults || found.length);
+  return { ...last, answer: results.length ? last.answer : "", results };
+}
+
+async function tavilySearch(query, baseOptions, timeoutMs) {
+  const apiKey = config.tavilyApiKey || process.env.TAVILY_API_KEY;
+  if (!apiKey) return null;
+  const client = tavily({ apiKey });
+  return searchInWindows((q, options) => client.search(q, options), query, baseOptions, timeoutMs);
 }
 
 // ── Primary: Tavily (best real-time AI search) ────────────────────────────────
@@ -64,7 +87,10 @@ async function searchTavily(query, profile = webSearchProfile("balanced")) {
       searchDepth: profile.depth,
       maxResults: profile.maxResults,
       includeAnswer: profile.depth === "advanced" ? "advanced" : true,
-      includeRawContent: false,
+      // Each page's text, so the passages that answer the question can be
+      // picked out (searchPassages.js). Tavily charges by search depth, not
+      // for this.
+      includeRawContent: "text",
     }, profile.timeoutMs - 1000);
   } catch (err) {
     logger.warn("Tavily search failed", { error: err.message });
@@ -154,14 +180,15 @@ const searchGoogleNewsRss = (query, freshness = detectFreshness(query)) => {
 
 // Keyless search — first non-empty provider wins. Time-sensitive queries go
 // to Google News first: it is dated, sorted, and restricted to the window.
-async function searchKeyless(query) {
+async function searchKeyless(question) {
+  const query = clipQuery(question);
   const freshness = detectFreshness(query);
   const order = freshness.recent
     ? [["google-news", searchGoogleNewsRss], ["duckduckgo", searchDDG], ["bing", searchBingRss]]
     : [["duckduckgo", searchDDG], ["bing", searchBingRss], ["google-news", searchGoogleNewsRss]];
   for (const [name, run] of order) {
-    const results = await run(query, freshness);
-    if (results.length) return { provider: name, results: freshness.recent ? sortByRecency(results) : results };
+    const results = dropUnrelated(await run(query, freshness), query);
+    if (results.length) return { provider: name, results: freshness.recent ? rankResults(results, query, freshness.timeRange) : results };
   }
   return { provider: null, results: [] };
 }
@@ -200,84 +227,149 @@ function searchImages(query, limit = 4) {
 }
 
 // " (published 23 Sep 2026)" when a result carries a date, so the answering
-// model can tell a fresh report from an old one.
+// model can tell a fresh report from an old one; without one, the newest day
+// the page mentions.
 function datedLabel(r) {
-  const t = Date.parse(r?.published_date || r?.publishedDate || r?.published || "");
-  if (Number.isNaN(t)) return "";
-  return ` (published ${new Date(t).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })})`;
+  const date = resultDate(r);
+  if (!date) return "";
+  const day = new Date(date.at).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+  return date.published ? ` (published ${day})` : ` (newest date on the page: ${day})`;
 }
 
-async function searchWeb(query, { clock, effort } = {}) {
+// Searches of one question: at most this many, so it stays quick and cheap.
+const MAX_QUERIES = 4;
+// Sources given to the model and shown; the numbers are the same in both.
+const MAX_SOURCES = 12;
+
+/**
+ * For an open question ("tell about the ai wedding"): what the news has on
+ * the same words, or null. Only reports that have all of them, and at least
+ * two, so a topic that isn't in the news stays an ordinary topic.
+ */
+async function newsOnTopic(query, now, find) {
+  const topic = openTopic(query, now);
+  if (!topic) return null;
+  const q = `${topic} news`;
+  const res = await Promise.resolve(find(q)).catch(() => null);
+  const results = (res?.results || []).filter((r) => (wordMatch(r, topic) ?? 0) === 1);
+  return results.length >= 2 ? { topic, q, res: { ...res, results } } : null;
+}
+
+const newsNote = (topic, numbers) => `**"${topic}" is in the news** (${numbers.map((n) => `[${n}]`).join(", ")}). If these reports are about one particular event or thing that the user's words name, that is what they are asking about: explain it (what happened, who, when, what came of it, why people talk about it), and give the general meaning of the words in one line at most, at the end. If the words name something well known by itself (a place, a person, a concept), answer about that, and use these reports only for something important; leave out small news, videos and social posts.`;
+
+/** The first of each list, then the second of each…, one per page. */
+function takeTurns(lists, limit) {
+  const seen = new Set();
+  const out = [];
+  for (let i = 0; i < Math.max(0, ...lists.map((l) => l.length)); i++) {
+    for (const list of lists) {
+      const item = list[i];
+      if (!item || seen.has(item.r.url)) continue;
+      seen.add(item.r.url);
+      out.push(item);
+    }
+  }
+  return out.slice(0, limit);
+}
+
+/**
+ * Searches the web for a question. `queries` are the searches it needs when
+ * it asks for several things (searchIntentService), `question` the message as
+ * typed, which says whether it wants what is true now. `numberFor(result, i)`
+ * gives a source its citation number, when several searches share one list
+ * (agentTeam.js).
+ */
+async function searchWeb(query, { clock, effort, queries = [], question = "", numberFor = (_r, i) => i + 1 } = {}) {
   if (!query) throw new Error("Query is required");
   const profile = webSearchProfile(effort);
+  const deadline = Date.now() + profile.timeoutMs;
 
   // The user's date, not the server's (UTC) — see clockService.
   const todayStr = describeClock(clock || {}).date;
+  const today = clock?.now || new Date();
+  const wantsNow = asksForNow(question || query, today);
+  const searches = [...new Set((queries.length ? queries : [query]).map((q) => (
+    wantsNow && asksForNow(q, today) ? withThisMonth(q, today, clock?.timeZone) : q)))].slice(0, MAX_QUERIES);
 
   const snippets = [];
-  snippets.push(`**Search Date**: ${todayStr} | **Query**: "${query}"`);
-  if (detectFreshness(query).recent) {
-    snippets.push("This question is time-sensitive: rely on the most recently published sources below.");
+  snippets.push(`**Search Date**: ${todayStr} | **Searched**: ${searches.map((q) => `"${q}"`).join(", ")}`);
+  if (wantsNow) {
+    snippets.push("This question is about what is true now: for the current value, use the source with the newest date. A page from an earlier month that says \"current\" was right only then.");
   }
 
   // ── Try Tavily first ──────────────────────────────────────────────────────
-  const tavilyRes = await searchTavily(query, profile);
+  const [plain, news] = await Promise.all([
+    Promise.all(searches.map(async (q) => ({ q, res: await searchTavily(q, profile) }))),
+    // Always a light search, whatever the effort: it only has to find the event.
+    queries.length ? null : newsOnTopic(query, today, (q) => searchTavily(q, { ...profile, depth: "basic", maxResults: 5 })),
+  ]);
+  const found = [...(news ? [news] : []), ...plain].filter(({ res }) => res?.results?.length);
 
-  if (tavilyRes) {
-    // Tavily provides a direct AI answer
-    if (tavilyRes.answer) {
-      snippets.push(`**Quick Answer**: ${tavilyRes.answer}`);
+  if (found.length) {
+    // Tavily's own one-line answer is a machine summary, sometimes wrong or
+    // out of date: it is shown as that, to be checked against the pages.
+    for (const { q, res } of found) {
+      if (res.answer) snippets.push(`**Search engine's short summary for "${q}"** (automatic; it can be wrong, so check it against the results below): ${res.answer}`);
     }
 
-    if (tavilyRes.results?.length) {
-      const orgText = tavilyRes.results.map((r, i) =>
-        `[${i + 1}] **${r.title}**${datedLabel(r)}\n${r.snippet || r.content?.slice(0, 300) || "(no snippet)"}\n${r.url}`
-      ).join("\n\n");
-      snippets.push(`**Web Results for "${query}"**:\n\n${orgText}`);
+    const picked = takeTurns(found.map(({ q, res }) => res.results.map((r) => ({ r, q }))), found.length > 1 ? MAX_SOURCES : profile.maxResults);
+    const number = picked.map(({ r }, i) => numberFor(r, i));
+    if (news) snippets.push(newsNote(news.topic, number.filter((_n, i) => news.res.results.some((r) => r.url === picked[i].r.url))));
+    const orgText = picked.map(({ r }, i) =>
+      `[${number[i]}] **${r.title}**${datedLabel(r)}\n${r.snippet || r.content?.slice(0, 300) || "(no snippet)"}\n${r.url}`
+    ).join("\n\n");
+    snippets.push(`**Web Results**:\n\n${orgText}`);
 
-      // Include raw content from top results if available
-      const fullContent = tavilyRes.results
-        .slice(0, profile.fullPages)
-        .filter(r => r.content && r.content.length > 200)
-        .map((r, i) => `**Full Content [${i + 1}] — "${r.title}"**:\n${r.content.slice(0, profile.pageChars)}`);
-      fullContent.forEach(c => snippets.push(c));
-    }
+    // From the top pages, the passages that answer the question (not the
+    // page's first few thousand characters, which are mostly its menu). Every
+    // search gets two pages, within the same total size.
+    const pages = Math.max(profile.fullPages, found.length > 1 ? found.length * 2 : 0);
+    const pageChars = Math.floor((profile.fullPages * profile.pageChars) / pages);
+    picked.slice(0, pages).forEach(({ r, q }, i) => {
+      const text = relevantPassages(r.rawContent || r.raw_content || r.content || "", q, Math.max(1200, pageChars));
+      if (text.length > 40) snippets.push(`**From result [${number[i]}] — "${r.title}"${datedLabel(r)}**:\n${text}`);
+    });
 
-    return { context: snippets.join("\n\n---\n\n"), results: tavilyRes.results || [] };
+    // The page text stays here: only the passages above go on.
+    const results = picked.map(({ r: { rawContent, raw_content, ...r } }) => r);
+    return { context: snippets.join("\n\n---\n\n"), results };
   }
 
   // ── Fallback: keyless search (DuckDuckGo → Bing → Google News) ───────────
-  logger.info("Tavily unavailable, falling back to keyless search...");
-  const { results } = await searchKeyless(query);
+  logger.info("Tavily unavailable or found nothing on the subject, falling back to keyless search...");
+  const { results } = await searchKeyless(searches[0]);
 
   if (results.length === 0) {
-    snippets.push(`No live web results found. Answer based on training knowledge and note the info may not be real-time.`);
+    snippets.push(`No live web results were found for this question. There are no sources: write no [1]-style citation numbers.`);
     return { context: snippets.join("\n\n"), results: [] };
   }
 
+  const number = results.map((r, i) => numberFor(r, i));
   const orgText = results.map((r, i) =>
-    `[${i + 1}] **${r.title}**${datedLabel(r)}\n${r.description || "(no snippet)"}\n${r.url}`
+    `[${number[i]}] **${r.title}**${datedLabel(r)}\n${r.description || "(no snippet)"}\n${r.url}`
   ).join("\n\n");
   snippets.push(`**Web Results for "${query}"**:\n\n${orgText}`);
 
   // The keyless engines give snippets only: at Deep and Max effort the top
   // pages are read too, so the answer rests on more than a line per result.
-  for (const page of await readTopPages(results, profile)) snippets.push(page);
+  for (const page of await readTopPages(results, profile, query, deadline - Date.now() - 500, number)) snippets.push(page);
 
   return { context: snippets.join("\n\n---\n\n"), results };
 }
 
-async function readTopPages(results, profile) {
-  if (!profile.readPages) return [];
+async function readTopPages(results, profile, query = "", timeLeftMs = 6000, number = results.map((_r, i) => i + 1)) {
+  // Only within the search's own time: a late page is skipped, never waited for.
+  const waitMs = Math.min(6000, timeLeftMs);
+  if (!profile.readPages || waitMs < 1500) return [];
   const { readPage } = require("../services/pageReader");
   const top = results.slice(0, profile.readPages);
   const pages = await Promise.all(top.map((r) => Promise.race([
     readPage(r.url).catch(() => null),
-    new Promise((resolve) => setTimeout(() => resolve(null), 6000)),
+    new Promise((resolve) => setTimeout(() => resolve(null), waitMs)),
   ])));
   return pages
     .map((page, i) => (page?.status === "read" && page.text && page.text.length > 200
-      ? `**Full Content [${i + 1}] — "${top[i].title}"**:\n${page.text.slice(0, profile.pageChars)}`
+      ? `**From result [${number[i]}] — "${top[i].title}"**:\n${relevantPassages(page.text, query, profile.pageChars)}`
       : null))
     .filter(Boolean);
 }
@@ -333,4 +425,4 @@ async function performSearch(req, res) {
   }
 }
 
-module.exports = { performSearch, searchWeb, searchForResearch, searchImages, tavilyImages, searchTavily, tavilySearch, searchDDG, searchBingRss, searchKeyless, parseRssItems };
+module.exports = { performSearch, searchWeb, searchForResearch, searchImages, tavilyImages, searchTavily, tavilySearch, searchInWindows, clipQuery, takeTurns, newsOnTopic, newsNote, searchDDG, searchBingRss, searchKeyless, parseRssItems };

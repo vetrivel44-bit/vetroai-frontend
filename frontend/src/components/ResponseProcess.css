@@ -165,6 +165,7 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+.vrp-team-task { margin: 0 0 6px; white-space: normal; color: var(--ink-2, inherit); }
 .vrp-council-note { margin: 4px 0 0; color: var(--ink-3, #78746e); font-size: 12.5px; line-height: 1.5; }
 
 .vrp-think {

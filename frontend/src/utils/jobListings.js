@@ -65,21 +65,94 @@ const PERIOD_SUFFIX = { HOUR: "/hr", DAY: "/day", WEEK: "/wk", MONTH: "/mo", YEA
 /** "/mo" etc. for a pay period, or "". */
 export const payPeriodSuffix = (period) => PERIOD_SUFFIX[String(period || "").toUpperCase()] || "";
 
+// Pay the listings API gets wrong. Some listings carry a figure in the wrong
+// unit ("$8 – $9/hr" for a Java Software Engineer: really a yearly figure in
+// thousands, or lakhs). A wrong number is worse than none, so pay that is far
+// below what the job could pay, counted over a year, is not shown.
+const HOURS_A_YEAR = { HOUR: 2080, DAY: 260, WEEK: 52, MONTH: 12, YEAR: 1 };
+// The least a full-time job pays in a year, per currency (about the legal
+// minimum wage). Skilled roles are held to twice that.
+const YEARLY_FLOOR = { USD: 15000, CAD: 25000, GBP: 18000, EUR: 15000, AUD: 45000, NZD: 40000, SGD: 18000, AED: 24000, INR: 100000 };
+const SKILLED_ROLE = /\b(engineer|developer|programmer|software|architect|scientist|analyst|manager|consultant|designer|devops|sre|data|lawyer|attorney|physician|doctor|nurse|pharmacist|accountant|director|lead)\b/i;
+
+/** The listing's pay, or null when it's missing or can't be right. */
+export function plausibleSalary(salary, job = {}) {
+  if (!salary || !(salary.min > 0)) return null;
+  let { min, max } = salary;
+  if (!(max > 0)) max = min;
+  if (max < min) [min, max] = [max, min];
+  const fixed = { ...salary, min, max };
+  // Internships, part-time and temporary work can pay little.
+  if (job.experienceLevel === "Internship" || /intern|part|temp/i.test(job.type || "")) return fixed;
+  const code = String(salary.code || "").toUpperCase();
+  const floor = YEARLY_FLOOR[code];
+  const perYear = HOURS_A_YEAR[String(salary.period || "").toUpperCase()];
+  if (!floor || !perYear) return fixed;
+  const needed = SKILLED_ROLE.test(job.title || "") ? floor * 2 : floor;
+  return max * perYear < needed ? null : fixed;
+}
+
+// "Arlington, Virginia, US", not "Arlington Virginia US".
+export function placeOf(j) {
+  const parts = [];
+  for (const part of [j.job_city, j.job_state, j.job_country]) {
+    const text = String(part || "").trim();
+    if (text && !parts.some((p) => p.toLowerCase() === text.toLowerCase())) parts.push(text);
+  }
+  return parts.join(", ") || String(j.job_location || "").trim() || "Unknown";
+}
+
+// The country a search without a place looks in. The listings API looks in
+// the US when it isn't told, so someone in India searching "Anywhere" got
+// jobs around Washington DC, paid in dollars. The time zone says the
+// country better than the browser's language (many set English (US)).
+const ZONE_COUNTRY = {
+  "Asia/Kolkata": "in", "Asia/Calcutta": "in", "Asia/Dubai": "ae", "Asia/Singapore": "sg", "Asia/Tokyo": "jp",
+  "Asia/Shanghai": "cn", "Asia/Hong_Kong": "hk", "Asia/Karachi": "pk", "Asia/Dhaka": "bd", "Asia/Colombo": "lk",
+  "Asia/Kathmandu": "np", "Asia/Manila": "ph", "Asia/Jakarta": "id", "Asia/Kuala_Lumpur": "my", "Asia/Bangkok": "th",
+  "Asia/Seoul": "kr", "Asia/Riyadh": "sa", "Asia/Qatar": "qa", "Asia/Ho_Chi_Minh": "vn", "Asia/Jerusalem": "il",
+  "Europe/London": "gb", "Europe/Dublin": "ie", "Europe/Paris": "fr", "Europe/Berlin": "de", "Europe/Madrid": "es",
+  "Europe/Rome": "it", "Europe/Amsterdam": "nl", "Europe/Brussels": "be", "Europe/Zurich": "ch", "Europe/Vienna": "at",
+  "Europe/Stockholm": "se", "Europe/Oslo": "no", "Europe/Copenhagen": "dk", "Europe/Helsinki": "fi", "Europe/Warsaw": "pl",
+  "Europe/Lisbon": "pt", "Europe/Prague": "cz", "Europe/Athens": "gr", "Europe/Istanbul": "tr", "Europe/Bucharest": "ro",
+  "Africa/Lagos": "ng", "Africa/Nairobi": "ke", "Africa/Johannesburg": "za", "Africa/Cairo": "eg",
+  "Australia/Sydney": "au", "Australia/Melbourne": "au", "Australia/Brisbane": "au", "Australia/Perth": "au", "Australia/Adelaide": "au",
+  "Pacific/Auckland": "nz", "America/Toronto": "ca", "America/Vancouver": "ca", "America/Edmonton": "ca", "America/Winnipeg": "ca", "America/Halifax": "ca",
+  "America/New_York": "us", "America/Chicago": "us", "America/Denver": "us", "America/Los_Angeles": "us", "America/Phoenix": "us",
+  "America/Anchorage": "us", "Pacific/Honolulu": "us", "America/Sao_Paulo": "br", "America/Mexico_City": "mx",
+  "America/Argentina/Buenos_Aires": "ar", "America/Bogota": "co", "America/Lima": "pe", "America/Santiago": "cl",
+};
+export function homeCountry({ timeZone, language } = {}) {
+  const zone = timeZone ?? (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone; } catch { return ""; } })();
+  if (ZONE_COUNTRY[zone]) return ZONE_COUNTRY[zone];
+  const lang = language ?? (typeof navigator !== "undefined" ? navigator.language : "");
+  const region = /^[a-z]{2,3}[-_]([A-Za-z]{2})\b/.exec(String(lang || ""))?.[1];
+  return region ? region.toLowerCase() : "";
+}
+export function countryName(code) {
+  if (!code) return "";
+  try { return new Intl.DisplayNames(["en"], { type: "region" }).of(code.toUpperCase()) || code.toUpperCase(); } catch { return code.toUpperCase(); }
+}
+// Does the search already say where ("java developer in Pune", "… London")?
+export const namesAPlace = (query = "") => /\b(?:in|near|around)\s+\S+/i.test(query) || /,\s*\S/.test(query);
+
 /** What to call the pay line when there is none: interns get a stipend. */
 export const missingPayLabel = (job) => (job.experienceLevel === "Internship" || job.type === "Internship" ? "Stipend TBD" : "Salary TBD");
 
 export function normalizeJob(j, i = 0) {
   const title = j.job_title || "Untitled role";
+  const type = typeLabel(j.job_employment_type, title);
+  const experienceLevel = experienceFor(j);
   return {
     id: j.job_id || String(i),
     title,
     company: j.employer_name || "Company",
-    location: `${j.job_city || ""} ${j.job_state || ""} ${j.job_country || ""}`.trim() || j.job_location || "Unknown",
+    location: placeOf(j),
     description: j.job_description || "",
     remote: !!j.job_is_remote,
-    type: typeLabel(j.job_employment_type, title),
-    experienceLevel: experienceFor(j),
-    salary: j.job_min_salary ? { min: j.job_min_salary, max: j.job_max_salary || j.job_min_salary, currency: currencySymbol(j.job_salary_currency), period: j.job_salary_period || null } : null,
+    type,
+    experienceLevel,
+    salary: plausibleSalary(j.job_min_salary ? { min: j.job_min_salary, max: j.job_max_salary || j.job_min_salary, currency: currencySymbol(j.job_salary_currency), code: j.job_salary_currency || "USD", period: j.job_salary_period || null } : null, { title, type, experienceLevel }),
     // No date means we don't know it — not "posted just now".
     postedAt: (() => { const t = toTime(j.job_posted_at_datetime_utc, j.job_posted_at_timestamp); return t ? new Date(t).toISOString() : null; })(),
     expiresAt: (() => { const t = toTime(j.job_offer_expiration_datetime_utc, j.job_offer_expiration_timestamp); return t ? new Date(t).toISOString() : null; })(),

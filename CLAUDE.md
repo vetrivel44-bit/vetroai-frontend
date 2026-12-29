@@ -31,7 +31,9 @@ streaming) must keep these rules:
    continues from there with `LOOP_CONTINUE_PROMPT`. A drawing restarted
    inside its unfinished block replaces it (`frontend/src/lib/fences.js`), and
    a broken drawing is never shown as code. Tested in `backend/test/loopGuard.test.js`.
-7. Current limits: reply start 90s (vision 150s, AI Router 180s, Sarvam 75s),
+7. **Thinking without an answer isn't an answer.** When a model stops after its
+   thinking, the same one is asked once more to write it (`WRITE_IT_PROMPT`).
+8. Current limits: reply start 90s (vision 150s, AI Router 180s, Sarvam 75s),
    retry budget for a picked model 10 min, council member 45s / council 75s.
    Raise them if needed; don't lower them without the owner asking.
 
@@ -39,6 +41,107 @@ Tests that guard this: `backend/test/sarvamAdapter.test.js` ("continued until
 it's finished", "continued by the next model, not erased"),
 `backend/test/council.test.js`, `backend/test/airouterAdapter.test.js`.
 Run `cd backend && npm install && node --test`.
+
+## "Blocked by CORS policy" means the server is asleep
+
+The backend allows every origin. When the browser reports a CORS error or
+"Failed to fetch" on every route at once, Render is answering for a sleeping
+or starting instance (HTTP 429/502 without CORS headers). Don't touch the CORS
+settings. The app waits for the server and sends the message again
+(`frontend/src/lib/wakeBackend.js`), and the server pings itself every 10
+minutes (`backend/src/utils/keepAwake.js`).
+
+## Web search: search only when asked something, answer only from what matches
+
+- **Whether to search:** a time word alone isn't enough. The user's own talk
+  and writing requests (`isPersonalOrCreative` / `isOwnTalk` in
+  `liveInfoIntent.js`, same in backend and frontend) always go to the judge.
+- **What to search:** a long or chatty message is rewritten into its question;
+  a rewrite that changes the subject is refused (`staysOnSubject`).
+- **How recent:** questions about the past get no date window (`searchFreshness.js`).
+- **Which results:** pages about something else are left out before the model
+  or the source cards see them, and newness only decides between equally good
+  matches (`searchRelevance.js`).
+- **The answer:** settled facts may be completed from memory; a changing or
+  specific detail the results don't give is never guessed (`GROUNDING_RULE`).
+  Answers from search are written at temperature 0.3.
+- **Now and dates:** a question about now is searched with this month and year
+  ("RBI repo rate December 2026"), one search per part of the question (four
+  at most; "who is the governor?" always gets its own, `withHolders`), and every page is labelled with its date or the newest date on it.
+- **Figures are checked** (`answerCheck.js`): on Auto, a percentage, amount,
+  large number or date that isn't in the results, or a rise that doesn't add up, or someone said to hold a post whom no result names, is corrected
+  once from the same results (`content_replace`). Nothing wrong: no wait.
+- **"The ai wedding" may be news:** an open question ("tell about X", "the X")
+  is also searched as "X news" (`openTopic`, `newsOnTopic`). When the reports
+  are about one event those words name, that event is the answer.
+Tested in `backend/test/searchRelevance.test.js`, `answerCheck.test.js`,
+`answerCheckChat.test.js` and `newsTopic.test.js`.
+
+## Agents work together on a big request, only when needed (owner's request)
+
+On Auto, a request with several real parts (a trip plan with a budget, three
+products compared) is split between 2 to 5 agents (`agentTeam.js`): each has
+its own task and web search, may search once more and use a calculator
+(`utils/calc.js`, never the code runner: agents read web pages), and an agent
+that needs others' results waits for them. The writer joins the results.
+- **Not always:** `mayNeedTeam` (words only) keeps everyday messages away from
+  the planner, and the planner may still say no. The list of everyday messages
+  in `backend/test/agentTeam.test.js` must never start a team.
+- Totals come from the calculator: a result with money and a total in it is
+  sent back to it, then once more when a check finds a wrong sum or figure.
+- An unfinished agent's part is never made up; names with prices that no
+  result mentions and sums that don't add up are corrected (`answerCheck.js`).
+- A job in several parts goes to the agents even when the mode picker calls it
+  research (`isTeamJob`); a report or in-depth analysis stays with DeepSearch,
+  whose own sums and totals are checked too.
+- **The plan must arrive:** GPT-OSS needs 6 to 11 s to plan. A second, quick
+  model starts at 6 s and is used when the first fails or passes 11 s
+  (`planTeam`). An agent that needs facts always gets a search, and a model
+  that hangs is left for the next after 28 s.
+- Business sums: a month's orders told as a day's, a break-even from the setup
+  cost or without the food are found (`sumProblems`). A long answer is
+  corrected in place (`edits`), not written out again.
+- Shown live in the thinking panel (`agents` event, `ResponseProcess.jsx`).
+  `AGENT_TEAM=off` turns it off.
+
+## A YouTube link is read, not refused
+
+`videoReader.js`: a video linked in a message (or earlier in the chat) is put
+in the prompt. Free ways first: the transcript the app fetched (`ytContext`),
+then YouTube's captions; else a Gemini model on AI Router watches the video
+(`AIROUTER_VIDEO_MODEL`, about $0.025 for 13 minutes, sent as a `file` part
+with `media_type: "video/mp4"`; no other shape works). An answer that used too
+few tokens to have seen the video is thrown away. The reply is in the language
+of the user's words, not the video's. Notes are kept a day; each
+new watch counts as a premium message. Tested in `backend/test/videoReader.test.js`.
+
+## Audio overview: two hosts, real feeling (owner's request)
+
+`audioOverview.js` writes the talk (moods in [brackets], laughs and pauses as
+tags) and speaks it a few lines at a time; `AudioOverview.jsx` plays it.
+- **AI Router only, or free** (owner's rule); Sarvam is allowed for Indian
+  languages. AI Router has no Gemini speech model.
+- Voices by ear-test: English Fish Audio S2.1 Pro with fixed voices; Tamil and
+  Hindi Voxtral `gb_jane_…`/`gb_oliver_…` with `[laughs]`. An English voice
+  reading Tamil has a strong accent, so never give Fish's fixed voices another
+  language. Only tags a model was heard to act out are sent; others are cut.
+- No robotic fallback: if no natural voice works, say so.
+Tested in `backend/test/audioOverview.test.js`, `frontend/test/audioOverview.test.js`.
+
+## Voice Cover runs on its own worker, never on Hugging Face (owner's rule)
+
+`modal/voice_cover.py`: on CPU without a payment method on Modal, on a T4 with
+one; the deploy workflow picks, then makes one real cover as a test. When the
+worker can't be used the panel says why (`workerProblem`). Its image must keep
+protobuf 5 (installed last): with descript-audio-codec's old one Modal can't
+start the containers, and retries for ever. Don't bring back
+the Hugging Face Spaces.
+
+## Phone and PC show different tools (owner's choice)
+
+Phone (under 1024px): no Code or Design; the + menu has only files and Camera
+translate. PC: no Camera translate; + has files, Create image and Doodle
+(`polish.css`, `PlusMenu.jsx`). Everything else is on both.
 
 ## Maths is solved with a program, fast (owner's request)
 
@@ -48,6 +151,18 @@ moment that block closes (`stopAtCode` in `pipeStream`), the code runs
 (`codeRunner.js`, 30s limit, JavaScript if the server has no Python), a
 failed program gets one fixed try, and the answer is written from the output
 (`CODE_ANSWER_PROMPT`). Tested in `backend/test/mathFast.test.js`.
+
+## Code in an answer is tested (owner's request)
+
+On Auto, a coding answer's main program (plain JavaScript or Python that
+defines a function or class and needs no input, files, network, page or
+outside library: `testableBlock` in `backend/src/services/codeCheck.js`) is
+tested after the answer is on screen: Auto's first model writes a test
+("Reasoning: low" for GPT-OSS), the sandbox runs it, and a failing program
+gets one fix that must pass the same test before it replaces the code
+(`content_replace` event). The app shows "Code tested · …" under the reply
+(`code_check`). A test that can't be trusted changes nothing. Tested in
+`backend/test/codeCheck.test.js`.
 
 ## Replies are shown the way Claude shows them (owner's standing request)
 
@@ -71,6 +186,61 @@ failed program gets one fixed try, and the answer is written from the output
   `frontend/src/styles/replyProse.css` (loaded last). The reply box is
   near-solid with a blur, and its dock fades the chat out under it
   (`styles/composer.css`).
+
+## Voice Mode answers fast (owner's request)
+
+Goal: start speaking about a second after the user stops. Keep:
+- **AI Router only** (owner's rule): speech-to-text, model and voice. In voice
+  mode `/api/transcribe` gets `voice=1`: a quick failure is asked once more on
+  AI Router, never Groq's Whisper or Sarvam (typing by voice keeps those).
+- Every number is in `frontend/src/lib/voiceConfig.js`. Mic stops listening
+  after 600 ms of silence (700 ms after a word or two).
+- **Steps overlap:** 250 ms into that silence the recording is already sent to
+  be written down (`earlyTranscript.js`); it's dropped if they go on talking.
+- **Head start** (`backend/src/services/voiceHead.js`): the recording carries what
+  the next chat request will need (`voiceHeadRef` in App.jsx). Once it's written
+  down the server runs that request itself and has its first sentence voiced;
+  `/api/chat` is then given that reply. If anything differs, it's dropped and
+  the log says what (`voiceHead.dropped`). Something new sent with a voice turn
+  has to be in both, or every head start is lost.
+- **Quick reactions** (`frontend/src/lib/voiceReactions.js`): "Hmm…" at once,
+  then "அச்சோ…", "Oh wow!" or "Okay, so…", picked from the recording by
+  `voiceReaction.js`. The prompts tell the model not to open with one itself.
+- The recording is sent as Ogg Opus (`opusOgg.js`), WAV where the browser can't.
+- `/tts` is asked for as a plain form (no CORS preflight, a whole trip per
+  clip), and lines up to 60 characters are kept in the server's memory.
+- **Cutting in** (talking for 600 ms, or a tap) stops the voice, cancels the AI
+  request and marks the reply `interrupted` (`cutReplyShort` in App.jsx). A
+  reply with no text yet isn't cancelled: it may only have been a noise.
+- Measured with the real AI Router (Dec 2026): "Hmm…" 0.6 s, reaction ~1.9 s,
+  reply ~4.5 s after they stop (was ~6 s of silence). AI Router has no live
+  (speech-to-speech) connection; that's what a faster reply would need. Sending
+  the recording straight to Gemini for the reply was tried: it often answered
+  Tamil in English, so it only picks the reaction.
+- Voice searches the web only for clearly live questions (weather, news,
+  scores, prices, "current"): `decideSearch({ fast: true })`.
+- Voice gets its own short system prompt (`VOICE_CORE_PROMPT` /
+  `buildVoicePrompt` in AIOrchestrator.js, ~1k tokens, not the ~5–13k
+  typed-chat one), the last 20 messages, and at most 300 reply tokens
+  (still continued if cut off).
+- Model: AI Router `AIROUTER_VOICE_MODEL` (Gemini 3.5 Flash Lite: as fast as 2.5,
+  and it keeps to each language's own script).
+- **Natural in every language** (owner's request): everyday spoken style, each
+  language in its own script. Tamil in English letters is read with a foreign
+  accent. The prompt names the language just spoken (`voiceLanguageNote`); an
+  example in one language made Telugu and Malayalam replies mix Tamil in.
+- Reply is spoken sentence by sentence while it streams (`voiceStream.js`).
+- Speech keeps its feeling: `speakableText` keeps "..." pauses and turns a
+  sentence-ending happy emoji into "!" and a sad one into "..."; the voice
+  prompt asks for expressive wording; `gpt-4o-mini-tts` (only) gets a
+  speaking-style `instructions` note (`airouterTtsService.js`). The voice is Grok's Eve
+  (`AIROUTER_SPEECH_MODEL`), chosen by the owner by ear; tts-1 can't be
+  understood in Tamil or Hindi. Don't switch it without the owner asking.
+- Timing: the browser console prints `[voice timing] …` per turn
+  (`lib/voiceTiming.js`); the server logs `AIOrchestrator.voiceTiming`.
+Tested in `backend/test/voiceSpeed.test.js`, `frontend/test/voiceTiming.test.js`,
+`frontend/test/voiceListener.test.js`, `frontend/test/earlyTranscript.test.js`, `frontend/test/voiceReactions.test.js`,
+`frontend/test/opusOgg.test.js`, `backend/test/voiceHead.test.js`.
 
 ## Plugins
 

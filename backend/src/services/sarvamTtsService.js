@@ -1,166 +1,195 @@
 "use strict";
 
-const { Readable } = require("stream");
+// Sarvam AI's Bulbul voices (sarvam.ai), for the audio overview's two hosts in
+// Indian languages (audioOverview.js). Bulbul is made for Indian voices:
+// Indian English, Hindi, Tamil, Telugu, Kannada, Malayalam, Bengali, Marathi,
+// Gujarati, Punjabi and Odia. Needs SARVAM_API_KEY. Voice Mode and Read aloud
+// don't use it (airouterTtsService.js).
+//
+// API: POST https://api.sarvam.ai/text-to-speech, header api-subscription-key,
+// JSON { text, language_code, model, speaker, pace, output_audio_codec } →
+// { audios: [base64] }. Up to 2500 characters a request.
+//
+// Two Bulbul models. bulbul:v4-flash speaks as "personas", each recorded
+// in a delivery style (companion, conversational, narration…): warm and
+// expressive, like a person talking rather than reading. v3 has plain
+// speakers whose expressiveness comes from `temperature`. A Premium voice
+// uses its v4 persona where Sarvam has one for the language (English, Hindi,
+// male Tamil), and v3 otherwise (Malayalam, Odia, female Tamil…) or if
+// Sarvam turns the persona down.
+
 const { config } = require("../config/env");
 const logger = require("../utils/logger");
-const { startTimeout } = require("../utils/withTimeout");
 
-const ENDPOINT = "https://api.sarvam.ai/text-to-speech/stream";
-const MAX_CHARS = 3500;
-const SUPPORTED = new Set(["bn", "en", "gu", "hi", "kn", "ml", "mr", "od", "or", "pa", "ta", "te"]);
-const LANGUAGE_CODE = {
-  bn: "bn-IN", en: "en-IN", gu: "gu-IN", hi: "hi-IN", kn: "kn-IN",
-  ml: "ml-IN", mr: "mr-IN", od: "od-IN", or: "od-IN", pa: "pa-IN",
-  ta: "ta-IN", te: "te-IN",
+const ENDPOINT = "https://api.sarvam.ai/text-to-speech";
+const PERSONA_MODEL = "bulbul:v4-flash";
+const DEFAULT_MODEL = "bulbul:v3";
+// v3's default is 0.6; higher reads with more feeling. v3 only speaks where
+// no persona does (female Tamil, Malayalam, Odia), so it leans expressive.
+const V3_TEMPERATURE = 0.85;
+const MAX_CHARS = 2500;
+
+// Two women and two men. personas: language → the v4 persona of the
+// same gender that talks most naturally in it (conversational or companion
+// styles first, narration where a language has nothing else); v3: the plain
+// speaker for the rest. Sarvam has no female Tamil persona, and none in
+// Malayalam or Odia yet.
+const VOICES = {
+  "sarvam-aparna": { gender: "female", v3: "ishita", personas: {
+    en: "aparna_en_companion", hi: "roopa_hi_conversational", te: "kavitha_te_conversation", kn: "chaitra_kn_conversation",
+    bn: "roopa_bn_conversational", mr: "ishita_mr_conversational", gu: "pooja_gu_conversational", pa: "harpreet_pa_narration",
+  } },
+  "sarvam-sanchita": { gender: "female", v3: "priya", personas: {
+    en: "sanchita_en_companion", hi: "kavya_hi_conversational", te: "pooja_te_conversation", kn: "chaitra_kn_conversation",
+    bn: "roopa_bn_conversational", mr: "ritu_mr_narration", gu: "pooja_gu_conversational", pa: "harpreet_pa_narration",
+  } },
+  "sarvam-dev": { gender: "male", v3: "ratan", personas: {
+    en: "dev_en_conversational", hi: "tarun_hi_conversational", ta: "gokul_ta_narration", te: "tarun_te_narration", kn: "chetan_kn_conversation",
+    bn: "arnab_bn_conversation", mr: "nilesh_mr_conversation", gu: "bhavik_gu_conversation", pa: "anand_pa_conversation",
+  } },
+  "sarvam-shubh": { gender: "male", v3: "shubh", personas: {
+    en: "shubh_en_narration_gentle", hi: "mani_hi_conversational", ta: "vijay_ta_narration", te: "tarun_te_narration", kn: "chetan_kn_conversation",
+    bn: "arnab_bn_conversation", mr: "soham_mr_narration", gu: "bhavik_gu_conversation", pa: "anand_pa_conversation",
+  } },
 };
-const PERSONAS = {
-  bn: "arnab_bn_conversation",
-  en: "simran_en_conversation",
-  gu: "bhavik_gu_conversation",
-  hi: "roopa_hi_conversational",
-  kn: "chaitra_kn_conversation",
-  ml: "anagha_ml_companion",
-  mr: "ishita_mr_conversational",
-  od: "rashmita_or_companion",
-  pa: "anand_pa_conversation",
-  ta: "nila_ta_customer",
-  te: "kavitha_te_conversation",
+// v3 speakers Sarvam rates best per language, for a female voice reading
+// a language with no female persona.
+const V3_FEMALE = { ta: "ritu", ml: "pooja", od: "ritu", bn: "roopa", pa: "roopa", te: "neha", kn: "neha", mr: "priya", gu: "priya" };
+
+/** "sarvam-dev" → its voice; an unknown id gets Aparna. */
+const sarvamVoice = (voice) => VOICES[String(voice || "")] || VOICES["sarvam-aparna"];
+
+/** The v4 persona for `voice` in `code` ("en", "ta"…), or null to use v3. */
+const personaFor = (voice, code) => sarvamVoice(voice).personas[code] || null;
+
+/** The v3 speaker for `voice` in `code`. */
+function v3SpeakerFor(voice, code) {
+  const picked = sarvamVoice(voice);
+  return picked.gender === "female" && V3_FEMALE[code] && picked.v3 === "priya" ? V3_FEMALE[code] : picked.v3;
+}
+
+// Bulbul's languages: the app's code → Sarvam's. ("or" is Odia's ISO code;
+// Sarvam writes it "od".)
+const LANGUAGES = {
+  en: "en-IN", hi: "hi-IN", bn: "bn-IN", ta: "ta-IN", te: "te-IN", kn: "kn-IN",
+  ml: "ml-IN", mr: "mr-IN", gu: "gu-IN", pa: "pa-IN", od: "od-IN", or: "od-IN",
 };
-const FORMATS = {
-  mp3: "audio/mpeg",
-  wav: "audio/wav",
-  aac: "audio/aac",
-  flac: "audio/flac",
-  opus: "audio/opus",
-};
 
-class SpeechError extends Error {
-  constructor(status, message) {
-    super(message);
-    this.name = "SpeechError";
-    this.status = status;
-  }
+// The script a reply is written in tells its language when the app didn't say.
+const SCRIPTS = [
+  [/[஀-௿]/, "ta"], [/[ఀ-౿]/, "te"], [/[ಀ-೿]/, "kn"],
+  [/[ഀ-ൿ]/, "ml"], [/[ঀ-৿]/, "bn"], [/[઀-૿]/, "gu"],
+  [/[਀-੿]/, "pa"], [/[଀-୿]/, "od"], [/[ऀ-ॿ]/, "hi"],
+];
+
+/**
+ * Sarvam's language code for `text` in `lang` ("ta", "hi"…), or null when
+ * Bulbul doesn't speak it. Without a language the script decides, and plain
+ * Latin text is Indian English. (Devanagari is read as Hindi; Bulbul's
+ * Marathi voice is only used when the app says "mr".)
+ */
+function sarvamLanguage(lang, text = "") {
+  const code = String(lang || "").trim().toLowerCase().split(/[-_]/)[0];
+  if (code) return LANGUAGES[code] || null;
+  const script = SCRIPTS.find(([pattern]) => pattern.test(text));
+  return LANGUAGES[script ? script[1] : "en"];
 }
 
-function available() {
-  return Boolean(String(config.sarvamApiKey || "").trim());
-}
-
-function supportsLanguage(languageCode = "") {
-  const lang = String(languageCode || "").toLowerCase().split(/[-_]/)[0];
-  return SUPPORTED.has(lang);
-}
-
-function languageFor(languageCode = "") {
-  const lang = String(languageCode || "").toLowerCase().split(/[-_]/)[0];
-  return LANGUAGE_CODE[lang] || "en-IN";
-}
-
+/** Edge's speaking speed ("+6%", "-10%") as Bulbul's pace (1.06, 0.9), within 0.5–2. */
 function paceFor(rate) {
-  const match = /^([+-]\d{1,2})%$/.exec(String(rate || ""));
-  const factor = match ? 1 + Number(match[1]) / 100 : 1;
-  return Math.min(2, Math.max(0.5, Math.round(factor * 100) / 100));
+  const match = String(rate || "").match(/^([+-]\d{1,3})%$/);
+  if (!match) return 1;
+  return Math.min(2, Math.max(0.5, Math.round((1 + Number(match[1]) / 100) * 100) / 100));
 }
 
-function expressiveSettings(text, languageCode) {
-  const clean = String(text || "");
-  const excited = /!{1,}|(?:\b(?:amazing|awesome|excited|fantastic|great|wonderful|woohoo)\b)/i.test(clean);
-  const caring = /(?:\b(?:sorry|understand|care|here for you|take your time|it's okay|you can)\b)/i.test(clean);
-  const question = /\?$/.test(clean.trim());
-  const lang = String(languageCode || "").toLowerCase().split(/[-_]/)[0];
-  return {
-    speaker: config.sarvamTtsVoice || PERSONAS[lang] || PERSONAS.en,
-    pace: excited ? 1.08 : caring ? 0.94 : question ? 0.98 : 1.02,
-    pitch: excited ? 0.05 : caring ? -0.03 : question ? 0.02 : 0,
-    loudness: excited ? 1.08 : caring ? 0.98 : 1,
-    temperature: excited ? 0.78 : caring ? 0.68 : 0.72,
-  };
+/** What the audio is, from its first bytes: Sarvam's MP3 or, if it ignores the codec, WAV. */
+function audioType(buffer) {
+  const head = buffer.subarray(0, 4).toString("latin1");
+  if (head === "RIFF") return "audio/wav";
+  if (head.startsWith("ID3") || (buffer[0] === 0xff && (buffer[1] & 0xe0) === 0xe0)) return "audio/mpeg";
+  if (head === "fLaC") return "audio/flac";
+  return "audio/mpeg";
 }
 
-async function requestSpeech({ text, rate, languageCode }) {
-  const input = String(text ?? "").trim();
-  if (!input) throw new SpeechError(400, "Nothing to speak.");
-  if (!available()) throw new SpeechError(503, "Sarvam voice isn't configured.");
-  const format = String(config.sarvamTtsFormat || "mp3").toLowerCase();
-  const outputFormat = FORMATS[format] ? format : "mp3";
-  const settings = expressiveSettings(input, languageCode);
-  const requestedPace = paceFor(rate);
-  const pace = requestedPace === 1 ? settings.pace : Math.min(2, Math.max(0.5, settings.pace * requestedPace));
-  const body = {
-    text: input.slice(0, MAX_CHARS),
-    language_code: languageFor(languageCode),
-    model: config.sarvamTtsModel || "bulbul:v4-flash",
-    speaker: settings.speaker,
-    output_audio_codec: outputFormat,
-    speech_sample_rate: outputFormat === "opus" ? 24000 : 22050,
-    output_audio_bitrate: "128k",
-    pace,
-    pitch: settings.pitch,
-    loudness: settings.loudness,
-    temperature: settings.temperature,
-    enable_preprocessing: true,
-  };
-  const wait = startTimeout(Number(config.sarvamTtsStartTimeoutMs) || 15000);
-  let res;
-  try {
-    res = await fetch(ENDPOINT, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "api-subscription-key": String(config.sarvamApiKey).trim(),
-      },
-      body: JSON.stringify(body),
-      signal: wait.signal,
-    });
-  } catch (err) {
-    logger.warn("tts.sarvam.failed", { error: err?.message });
-    throw new SpeechError(502, `Sarvam voice couldn't be reached: ${err?.message || "network error"}`);
-  } finally {
-    wait.started();
-  }
-  if (!res.ok) {
-    const detail = typeof res.text === "function" ? (await res.text().catch(() => "")).slice(0, 200) : "";
-    logger.warn("tts.sarvam.status", { status: res.status, detail });
-    if (res.status === 429) throw new SpeechError(429, "Voice is busy right now. Try again in a moment.");
-    throw new SpeechError(502, `Sarvam voice returned ${res.status}${detail ? `: ${detail}` : ""}`);
-  }
-  return { res, body };
-}
-
-async function streamSpeech({ text, rate, languageCode }, res) {
-  const { res: upstream, body } = await requestSpeech({ text, rate, languageCode });
-  const contentType = String(upstream.headers?.get?.("content-type") || "").startsWith("audio/")
-    ? upstream.headers.get("content-type")
-    : FORMATS[body.output_audio_codec];
-  res.status(200);
-  res.setHeader("Content-Type", contentType);
-  res.setHeader("Cache-Control", "no-store");
-  res.setHeader("X-TTS-Provider", "sarvam");
-  res.setHeader("X-TTS-Model", body.model);
-  res.setHeader("X-TTS-Voice", body.speaker);
-  res.setHeader("X-TTS-Honors-Rate", "true");
-  res.flushHeaders?.();
-  if (!upstream.body) {
-    const buffer = Buffer.from(await upstream.arrayBuffer());
-    if (!buffer.length) throw new SpeechError(502, "Sarvam voice returned no audio.");
-    res.end(buffer);
-    return;
-  }
-  const audio = Readable.fromWeb(upstream.body);
-  audio.on("error", (err) => {
-    logger.warn("tts.sarvam.streamError", { error: err?.message });
-    try { res.end(); } catch { /* client went away */ }
+/** Sends one request to Sarvam; resolves to its JSON reply. Tests replace it. */
+let request = async (body, { timeoutMs = 20000 } = {}) => {
+  const res = await fetch(ENDPOINT, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "api-subscription-key": config.sarvamApiKey },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(timeoutMs),
   });
-  audio.pipe(res);
+  if (!res.ok) {
+    const detail = (await res.text().catch(() => "")).slice(0, 200);
+    const err = new Error(`Sarvam TTS returned ${res.status}${detail ? `: ${detail}` : ""}`);
+    err.status = res.status;
+    throw err;
+  }
+  return res.json();
+};
+
+const available = () => Boolean(config.sarvamApiKey);
+
+/**
+ * Speak `text` with one of the voices above.
+ * @param {string} text
+ * @param {{ voice?: string, lang?: string, rate?: string }} options
+ * @returns {Promise<{ buffer: Buffer, contentType: string, provider: string }>}
+ */
+async function synthesize(text, { voice, lang, rate } = {}) {
+  if (!available()) throw new Error("Sarvam isn't set up on this server (SARVAM_API_KEY).");
+  const words = String(text || "").replace(/\s+/g, " ").trim().slice(0, MAX_CHARS);
+  if (!words) throw new Error("Nothing to speak.");
+  const languageCode = sarvamLanguage(lang, words);
+  if (!languageCode) throw new Error(`Sarvam doesn't speak "${lang}".`);
+  const code = languageCode.slice(0, 2);
+  const common = {
+    text: words,
+    language_code: languageCode,
+    pace: paceFor(rate),
+    speech_sample_rate: 24000,
+    // MP3 plays everywhere and is a tenth the size of Bulbul's default WAV.
+    output_audio_codec: "mp3",
+  };
+  const v3 = { ...common, model: DEFAULT_MODEL, speaker: v3SpeakerFor(voice, code), temperature: V3_TEMPERATURE };
+  const persona = personaFor(voice, code);
+  const rejected = (err) => err?.status === 400 || err?.status === 422;
+  let reply;
+  let used = persona ? `${PERSONA_MODEL}/${persona}` : `${v3.model}/${v3.speaker}`;
+  try {
+    reply = await request(persona ? { ...common, model: PERSONA_MODEL, speaker: persona } : v3);
+  } catch (err) {
+    if (!rejected(err)) throw err;
+    used = `${v3.model}/${v3.speaker}`;
+    try {
+      // A persona Sarvam turned down: the same voice on v3.
+      if (persona) logger.warn("tts.sarvam.personaRejected", { persona, error: err?.message });
+      reply = await request(v3);
+    } catch (again) {
+      // Older API versions named the language "target_language_code".
+      if (!rejected(again)) throw again;
+      const { language_code: target, ...rest } = v3;
+      reply = await request({ ...rest, target_language_code: target });
+    }
+  }
+  const encoded = Array.isArray(reply?.audios) ? reply.audios[0] : null;
+  if (!encoded) throw new Error("Sarvam TTS returned no audio");
+  const buffer = Buffer.from(encoded, "base64");
+  if (buffer.length < 200) throw new Error("Sarvam TTS returned no audio");
+  // voice: the model and speaker that read it ("bulbul:v4-flash/aparna_en_companion").
+  return { buffer, contentType: audioType(buffer), provider: "sarvam", voice: used };
 }
 
 module.exports = {
-  available,
-  supportsLanguage,
-  languageFor,
+  synthesize,
+  sarvamVoice,
+  personaFor,
+  v3SpeakerFor,
+  sarvamLanguage,
   paceFor,
-  expressiveSettings,
-  streamSpeech,
-  SpeechError,
-  MAX_CHARS,
+  audioType,
+  available,
+  VOICES,
+  // Tests stand in for Sarvam; returns the one it replaced.
+  setRequester: (fn) => { const previous = request; request = fn; return previous; },
 };

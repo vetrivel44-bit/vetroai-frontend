@@ -1,5 +1,6 @@
 // Trigger sync 2026-05-15 18:28
 const logger = require("../utils/logger");
+const { languageOfText, LANGUAGES } = require("./dictationService");
 const { letterFacts } = require("./letterFacts");
 const { VISUALS_PROMPT, FLASHCARDS_PROMPT, FLASHCARDS_REQUEST, pluginFormatPrompt } = require("./visualsPrompt");
 const providerManager = require("./ProviderManager");
@@ -8,10 +9,10 @@ const { performAgenticSearch } = require("./agenticSearchService");
 const { browseWeb, browseQuery, BROWSE_RULES } = require("./browseService");
 const { searchWeb, searchImages } = require("../controllers/searchController");
 const { webSearchProfile, researchProfile, smartEffort } = require("./searchEffort");
-const { clockLine, describeClock, detectClockQuestion, timeZoneForPlace } = require("./clockService");
+const { clockLine, describeClock, detectClockQuestion, timeZoneForPlace, weekdayNote } = require("./clockService");
 const { buildAstrologyContext } = require("./astrologyContext");
 const { LIVE_INFO_PATTERNS, needsLiveInfo, isAboutSelf, isSmallTalk, isFollowUpRequest, plainReading } = require("./liveInfoIntent");
-const { decideSearch, searchQueryForTurn } = require("./searchIntentService");
+const { decideSearch, searchQueryForTurn, isCodeRequest } = require("./searchIntentService");
 const { GROUNDING_RULE, SEARCH_ANSWER_STYLE, SEARCH_ANSWER_STYLE_SHORT, FOLLOW_UP_NOTE, leansOnContext, searchQueryFor, stripGalleryBlocks, withLocalTerms } = require("./searchGrounding");
 const { ABOUT_VETROAI } = require("../config/aboutVetroAI");
 const { READING_THE_USER, thisMessageNote } = require("../config/readingTheUser");
@@ -22,9 +23,13 @@ const { buildPluginPrompt } = require("../config/plugins");
 const pluginLive = require("./pluginLiveService");
 const responseCache = require("./responseCache");
 const codeRunner = require("./codeRunner");
+const codeCheck = require("./codeCheck");
+const answerCheck = require("./answerCheck");
 const { withTimeout } = require("../utils/withTimeout");
 const { loopCut, openSketchAt, asksForRepeats } = require("../utils/loopGuard");
 const council = require("./councilService");
+const agentTeam = require("./agentTeam");
+const videoReader = require("./videoReader");
 const { PICTURES_IN_CHAT, ABOUT_PICTURES } = require("../config/aboutVetroAI");
 
 // Adapters that read a message's `images` field, so they can be handed a
@@ -37,6 +42,7 @@ const { PICTURES_IN_CHAT, ABOUT_PICTURES } = require("../config/aboutVetroAI");
 // Kept in one place because the primary pick, the retry budget and the
 // fallback walk all read it — letting them drift silently shrinks the budget
 // below the chain length, so the loop exits before trying the last provider.
+const { asksForVideoLinks, videoSearchQuery, imageTopic, VIDEO_LINKS_NOTE } = require("./videoLinks");
 const VISION_PROVIDERS = ["gemini", "airouter", "mistral", "groq"];
 // Ceiling on provider hops for one request. See where it's used for why it
 // isn't simply the configured-provider count.
@@ -103,6 +109,9 @@ Paragraphs by default. Advice and personal topics: prose only; never chop reason
 // the answer is written from its output.
 const MATH_FAST_PROMPT = `[MATHS PROBLEM — SOLVE IT WITH CODE, FAST]
 Don't work this out at length in your head. Think only long enough to choose the method (a short derivation that narrows the search is worth it), then at once write ONE \`\`\`run_code(python) block that finds, counts or checks the answer and prints it. Plain Python only (no numpy or sympy): integers, math, itertools, fractions. It must finish within 25 seconds: reduce the search mathematically first (bounds, divisors, substitutions) instead of looping over huge ranges, and verify each solution it prints. Write nothing after the block; the result comes back to you. A proof or explanation that needs no computing is answered directly instead.`;
+// One step of testing an answer's code (writing the test, or a fix): a
+// side request after the answer is on screen, not the reply itself.
+const CODE_CHECK_STEP_MS = 90000;
 const CODE_ANSWER_PROMPT = "Write the answer now from these results: in a few lines how it was solved (the key step of the method), then the results themselves, clearly. Don't redo the working in your head, and don't doubt numbers the program computed and checked.";
 const CODE_FIX_PROMPT = "The program failed or ran out of time (see above). Don't switch to working it out by hand: write ONE corrected, faster \`\`\`run_code(python) block (narrow the search mathematically first) and nothing after it.";
 
@@ -140,6 +149,8 @@ Code must run without errors the first time: every import and name defined, neve
 
 # CODE: OPTIMAL TIME COMPLEXITY
 Use the lowest time complexity known for the problem (hash maps, two pointers, binary search, heaps, DP...), never brute force when faster exists; correctness first. After algorithmic code add "Time: O(..) · Space: O(..)".`;
+// GPT-OSS sometimes thinks its answer through and stops without writing it.
+const WRITE_IT_PROMPT = "You thought about this but wrote no answer. Write the complete answer to my message above now, as your reply to me.";
 const CONTINUE_PROMPT = "Your previous reply was cut off. Continue it exactly from where it stopped: do not repeat anything already written, do not restart or summarise, and keep any open code block or ```sketch block going.";
 
 // A whole document for download (the app's [FILE REQUEST], a question
@@ -251,6 +262,9 @@ const galleryEligibleModeFor = (mode) => !["design", "code_exec", "data_analysis
 const TIGHT_BUDGET_PROVIDERS = new Set(["groq"]);
 // The app's quiz brief (frontend lib/quizSetup.js CARD_RULE) in a message.
 const isQuizBrief = (text) => /```quiz block of strict JSON/.test(String(text || ""));
+const isAgenticModeOf = (mode) => mode === "deep_search" || mode === "research";
+// An agent's thinking and its result.
+const AGENT_MAX_TOKENS = 5000;
 const lastUserText = (history) => {
   const last = [...(history || [])].reverse().find((m) => m?.role === "user");
   return typeof last?.content === "string" ? last.content : "";
@@ -267,6 +281,36 @@ function quizWriterPrompt(clock) {
 // Voice Mode's model: fast to start, no thinking first (config/env.js
 // AIROUTER_VOICE_MODEL; Gemini 2.5 Flash Lite by default).
 const VOICE_MODE_AIROUTER_MODEL = config.airouterVoiceModel || airouterAdapter.modelFor("Grok 4.20 Non-Reasoning");
+// Voice Mode's whole system prompt, before the per-user tail (clock, memories,
+// the app's voice instructions, search results). The model reads all of its
+// prompt before the first word, and the typed-chat one (~4.6k tokens, ~13k
+// with search results) is about tables, code and charts that are never
+// spoken. Kept short on purpose.
+// A spoken reply is one to three sentences (~30-60 tokens). The cap is a
+// guard against a reply that rambles on; one that does reach it is still
+// continued, never cut off (wasCutOff, like every mode).
+const VOICE_MAX_TOKENS = 300;
+// Voice sends only the recent conversation: less to read before the first word.
+const VOICE_HISTORY_MESSAGES = 20;
+const VOICE_CORE_PROMPT = `You are VetroAI, a warm, friendly AI assistant on a live voice call with the user. Everything you write is read aloud to them.
+- Answer in one to three short spoken sentences: the main thing first, then offer more instead of reading out everything.
+- Plain spoken words only: no markdown, lists, bullet points, headings, tables, code, links, emojis or citation numbers. Say numbers, dates, money and units the way a person says them out loud.
+- Talk like a friend: casual, warm, contractions. Never "Certainly!", "Great question!" or "As an AI".
+- The voice reads your feeling from your words and punctuation, so let it show: "That's amazing!" when excited, "That sounds really hard..." when sad, "Haha!" when it's funny. Don't open with "Oh", "Aww", "Hmm", "Oh wow" or the like in any language: a sound like that of yours is played just before each reply. Mix short and longer sentences, the way people talk.
+- Never make up live facts (scores, prices, news, who holds a role now). If you weren't given them, say you can't check that right now.
+- If asked who you are or what powers you, you're VetroAI; never name the underlying model or company.
+- Reply in the language of their latest message, the way people really talk to a friend, never bookish or newsreader language. Mix in the English words people really use.
+- Write each language in its own script: Tamil words in Tamil script, Hindi words in Devanagari, and so on, never in English letters. The voice reads your letters, so Tamil or Hindi in English letters comes out with a foreign accent. Only English words are in English letters.`;
+// The language of the message just heard, said outright: with only "reply in
+// their language", a Telugu or Malayalam turn came back partly in Tamil.
+function voiceLanguageNote(text) {
+  const code = languageOfText(text);
+  if (!code || /^en$/.test(code)) return "";
+  // Hindi, Marathi and Nepali share a script, so the script can't say which.
+  if (code === "hi") return "\n\n# THIS MESSAGE\nTheir latest message is in Devanagari script: Hindi, Marathi or another language written in it. Work out which, and reply in everyday spoken form of exactly that language, in Devanagari. English words are fine; no other language.";
+  const name = LANGUAGES[code].replace(/\b\w/, (c) => c.toUpperCase());
+  return `\n\n# THIS MESSAGE\nTheir latest message is in ${name}. Reply in everyday spoken ${name}, in its own script. English words are fine; no other language.`;
+}
 // Providers that get the lean prompt (no ~7k-token inline-visuals guide) on a
 // light turn — a greeting, "who are you", a few words — where there is nothing
 // to chart. AI Router's models read the whole prompt before the first word, so
@@ -279,6 +323,10 @@ const LEAN_WHEN_LIGHT_PROVIDERS = new Set(["airouter"]);
 // tokens actually written are billed.
 const DRAWING_MIN_TOKENS = 4096;
 const DRAWING_MAX_TOKENS = 6000;
+// How freely a model writes when it answers from search results.
+const SEARCH_TEMPERATURE = 0.3;
+// Correcting a wrong figure in an answer already on screen: not waited for longer.
+const ANSWER_CHECK_MS = 40000;
 // A research report runs long; this is the least room the writer gets.
 const RESEARCH_MIN_TOKENS = 8192;
 
@@ -398,12 +446,28 @@ Before your answer, write your reasoning inside a single <think>...</think> bloc
     return this.IMAGE_TRIGGERS.some(rx => rx.test(q));
   }
 
+  /** Voice Mode's short system prompt (VOICE_CORE_PROMPT and the user's tail). */
+  buildVoicePrompt({ webContext, followUp = false, personaPrompt, customInstructions, memories = [], clock, userQuery = "" } = {}) {
+    let sys = `${VOICE_CORE_PROMPT}\n\n${ABOUT_VETROAI}`;
+    sys += `\n\n# NOW\n${clockLine(clock || {})} When the user asks for the date, day or time, say exactly these values.`;
+    if (memories.length) {
+      sys += `\n\n# WHAT YOU REMEMBER ABOUT THIS USER\nFacts from their earlier conversations; use them naturally when relevant, and answer from them if asked what you remember:\n${memories.slice(-20).map((m) => `- ${String(m).slice(0, 200)}`).join("\n")}`;
+    }
+    if (personaPrompt) sys += `\n${personaPrompt}`;
+    if (customInstructions) sys += `\n\nUser instructions: ${customInstructions}`;
+    if (webContext) {
+      sys += `\n\nLIVE SEARCH RESULTS (just looked up for this question):\n${webContext}\nAnswer from these when they're relevant, in a sentence or two, without naming websites or source numbers. ${GROUNDING_RULE}${followUp ? ` ${FOLLOW_UP_NOTE}` : ""}`;
+    }
+    return sys + voiceLanguageNote(userQuery);
+  }
+
   async buildSystemPrompt(mode, context = {}) {
     // `lean` leaves out the visual-block instructions (about two thirds of the
     // prompt) for a writer with a small request budget. `inlineVisuals: false`
     // leaves out only the long ```chartjs/```mermaid/… guide (VISUALS_PROMPT,
     // ~7k tokens) and keeps the structured chart/map/timeline blocks.
-    const { userQuery, webContext, followUp = false, personaPrompt, customInstructions, memories = [], clock, lean = false, researched = false, inlineVisuals = true } = context;
+    const { userQuery, webContext, followUp = false, personaPrompt, customInstructions, memories = [], clock, lean = false, researched = false, inlineVisuals = true, voice = false } = context;
+    if (voice) return this.buildVoicePrompt(context);
 
     // ── Core system prompt ──
     // PROMPT CACHING: providers bill a repeated prompt *prefix* at a fraction
@@ -842,6 +906,7 @@ How to use them:
   }
 
   async processRequest(reqId, params, res) {
+    const requestStartedAt = Date.now();
     const { messages, mode, provider: preferredProvider, memories } = params;
     let { options } = params;
     // Auto answers only from AI Router, walking config.airouterAutoModels in
@@ -924,6 +989,7 @@ How to use them:
     let attempts = 0;
     let continuations = 0;
     let roomRetries = 0;
+    let writeItNow = false;
     const attemptedProviders = new Set();
     // A model picked in the model picker answers alone: a timeout, a busy
     // moment or an empty reply is tried again on the same model, never handed
@@ -1029,8 +1095,39 @@ How to use them:
     // (searchIntentService) — the same judge for every model, here and for
     // browser models via /api/search-intent. A word list used to decide, and
     // "I am happy" was searched and answered with facts about a song.
-    const searchAllowed = !isGreeting && !isIdentityQuestion && !isRedo && !answeredByClock && !params.hasAttachments;
-    let shouldSearch = searchAllowed && (params.forceSearch || isExplicitSearchMode);
+    // Asking for a video to learn from ("give me a yt link in Tamil") is a
+    // request for real links, so it is searched even with a picture attached.
+    const videoAsk = asksForVideoLinks(userQuery) && !voiceMode;
+    // A YouTube video linked in this message, or earlier in the chat.
+    const linkedVideo = isAgenticModeOf(mode) || isComputerUse || params.browse === true ? null : videoReader.videoIn(userQuery);
+    const saidBefore = messages.slice(0, -1).filter((m) => m?.role === "user" && typeof m.content === "string").reverse().slice(0, 8);
+    const videoAgo = linkedVideo || voiceMode ? -1 : saidBefore.findIndex((m) => videoReader.videoIn(m.content));
+    const earlierVideo = videoAgo >= 0 ? videoReader.videoIn(saidBefore[videoAgo].content) : null;
+    // Right after it, "what did he say about…" is about the video; later, only
+    // when the message says so.
+    const aboutEarlierVideo = Boolean(earlierVideo) && (/\b(?:video|clip|speaker|youtuber)\b/i.test(userQuery)
+      || (videoAgo <= 1 && (isRedo || leansOnContext(userQuery) || /\b(?:he|she|they|him|her|them)\b/i.test(userQuery))));
+    const searchAllowed = !linkedVideo && !aboutEarlierVideo && !isGreeting && !isIdentityQuestion && !isRedo && !answeredByClock && (!params.hasAttachments || videoAsk);
+    let shouldSearch = searchAllowed && (params.forceSearch || isExplicitSearchMode || videoAsk);
+    // A request with several parts may be worth a team of agents
+    // (agentTeam.js). Planned while the search judge decides, on Auto only.
+    const teamPossible = autoOnRouter && !linkedVideo && !aboutEarlierVideo && !voiceMode && !needsVision && !options?.drawing && !isAgenticModeOf(mode) && params.browse !== true
+      && !isGreeting && !isIdentityQuestion && !isRedo && !answeredByClock && !videoAsk
+      && !params.hasAttachments && !(params.fileNames || []).length && !(params.activePlugins || []).length
+      && !params.forceSearch && !params._codeRounds && !isQuizBrief(userQuery) && !FLASHCARDS_REQUEST.test(userQuery)
+      && !isDocumentRequest(params.systemPrompt) && !isCodeRequest(userQuery)
+      && agentTeam.mayNeedTeam({ query: userQuery, mode, effort: params.effort, enabled: config.agentTeamEnabled });
+    // Auto's first model, then its lightest: agents have seconds, and the
+    // middle one (GLM) often takes most of a minute.
+    const agentModels = [autoModels[0], ...autoModels.slice(1).reverse()];
+    const askAgentModel = async (agentMessages, { try: n = 0, signal } = {}) => {
+      const model = agentModels[n % agentModels.length];
+      const brief = /gpt-oss/i.test(model) ? [{ role: "system", content: "Reasoning: low" }] : [];
+      return this.askQuietly("airouter", [...brief, ...agentMessages], { airouterModel: model, temperature: 0.2, maxTokens: AGENT_MAX_TOKENS, signal });
+    };
+    const teamPlanning = teamPossible
+      ? agentTeam.planTeam({ query: userQuery, history: messages.slice(0, -1), clockText: clockLine(params.clock || {}), ask: askAgentModel, signal: params.signal })
+      : null;
     if (searchAllowed && !shouldSearch && autoSearchRequested) {
       // Voice can't wait a second for the search judge: it decides from the
       // words (fast: services/searchIntentService.js).
@@ -1038,6 +1135,16 @@ How to use them:
       shouldSearch = decision.search;
       logger.info("AIOrchestrator.searchDecision", { reqId, search: decision.search, by: decision.by, ...(decision.reason ? { reason: decision.reason } : {}) });
     }
+    let team = teamPlanning ? await teamPlanning : [];
+    if (teamPlanning) logger.info("AIOrchestrator.teamPlan", { reqId, agents: team.map((a) => `${a.name}${a.after.length ? ` (after ${a.after.join(",")})` : ""}`) });
+    // A searched price, exchange rate or weather question also gets the figure
+    // from its own source (CoinGecko, Frankfurter, Open-Meteo), fetched while
+    // the web is searched: web pages are often hours or days out of date.
+    const pluginBringsLive = (params.activePlugins || []).some((id) => pluginLive.LIVE_KIND_BY_PLUGIN[id]);
+    const autoLiveKinds = shouldSearch && !pluginBringsLive ? pluginLive.autoLiveKinds(userQuery) : [];
+    const autoLive = autoLiveKinds.length
+      ? Promise.all(autoLiveKinds.map((kind) => pluginLive.fetchLive(kind, userQuery, { timezone: params.clock?.known ? params.clock.timeZone : "" })))
+      : null;
     let webContext = null;
     // A document for download (PDF/Word) is its own figures and text: a gallery
     // of web photos appended to it only landed as stray data in the file.
@@ -1047,11 +1154,23 @@ How to use them:
     // conversation (searchIntentService); searched on its own words it found
     // another film's reviews. In plain words: "ipl score 2day" as "ipl score today".
     let searchQuery = searchQueryFor(plainReading(userQuery), messages.slice(0, -1));
+    // A question with several parts has a search for each (searchQueryForTurn).
+    let searchQueries = [];
     const isAgenticMode = mode === "deep_search" || mode === "research";
-    if ((shouldSearch && params.browse !== true) || shouldFetchImages) {
+    if ((shouldSearch && !team.length && params.browse !== true) || shouldFetchImages) {
       const turn = await searchQueryForTurn({ query: plainReading(userQuery), history: messages.slice(0, -1), clock: params.clock });
       searchQuery = turn.query;
+      searchQueries = turn.queries || [];
       if (searchQuery !== userQuery) logger.info("AIOrchestrator.searchQuery", { reqId, query: searchQuery, by: turn.by });
+    }
+    // Video links: searched as the topic (read from the picture when one is
+    // attached) + the language asked for + "youtube".
+    if (shouldSearch && videoAsk) {
+      const images = messages.flatMap((m) => (Array.isArray(m.images) ? m.images : []));
+      const topic = (images.length ? await imageTopic(images, userQuery, { signal: params.signal }) : "") || searchQuery;
+      searchQuery = videoSearchQuery(topic, userQuery);
+      searchQueries = [];
+      logger.info("AIOrchestrator.videoSearch", { reqId, query: searchQuery });
     }
     // Whether this message leans on the conversation for its subject; the
     // answer is then told to read it in that context.
@@ -1086,7 +1205,7 @@ How to use them:
     let browsed = false;
 
     // ── Smart effort: Perplexity Decider picks quick/balanced/deep/max ────
-    if (shouldSearch && !voiceMode) {
+    if (shouldSearch && !team.length && !voiceMode) {
       try {
         const originalEffort = params.effort || "balanced";
         params.effort = await smartEffort(userQuery, params.effort);
@@ -1096,7 +1215,37 @@ How to use them:
       } catch { /* keep the user's default */ }
     }
 
-    if (shouldSearch) {
+    // The team works, each agent with its own searches. Nobody finished:
+    // the request is searched and answered the usual way.
+    let teamBrief = "";
+    if (team.length && !params.signal?.aborted) {
+      const maySearch = searchAllowed && (autoSearchRequested || shouldSearch);
+      const thorough = ["deep", "max"].includes(String(params.effort || ""));
+      this.sendVetroEvent(res, "status", `${team.length} agents working…`);
+      const result = await agentTeam.runTeam({
+        agents: team,
+        query: userQuery,
+        clockText: clockLine(params.clock || {}),
+        ask: askAgentModel,
+        search: maySearch ? ({ queries, question, numberFor }) => searchWeb(withLocalTerms(queries[0]), {
+          clock: params.clock, effort: thorough ? "balanced" : "quick", queries: queries.map(withLocalTerms), question, numberFor,
+        }) : null,
+        check: thorough,
+        onUpdate: (snapshot) => this.sendVetroEvent(res, "agents", snapshot),
+        signal: params.signal,
+      });
+      teamBrief = agentTeam.teamBrief(result);
+      logger.info("AIOrchestrator.team", { reqId, agents: result.agents.map((a) => `${a.name}:${a.status}`), sources: result.sources.length, problems: result.agents.reduce((n, a) => n + a.flags.length, 0), ms: result.ms });
+      if (teamBrief) {
+        const sources = this.normalizeSources(result.sources, 60);
+        if (sources.length) {
+          webContext = result.context;
+          this.sendVetroEvent(res, "sources", sources);
+        } else if (maySearch && team.some((a) => a.searches.length)) noRealtimeData = true;
+      } else team = [];
+    }
+
+    if (shouldSearch && !teamBrief) {
       // DeepSearch runs the full research (agenticSearchService.js): plan,
       // search every angle, read the pages, fill gaps, cross-check claims.
       // That takes a minute or two, so it has its own budget and streams its
@@ -1109,7 +1258,7 @@ How to use them:
       );
       // The query searched, shown above the answer as it is searched (the
       // app's WebSearchBlock); DeepSearch shows its own activity instead.
-      if (!isAgentic) this.sendVetroEvent(res, "search", { query: String(isBrowse ? browseQuery(userQuery) : searchQuery).slice(0, 200) });
+      if (!isAgentic) this.sendVetroEvent(res, "search", { query: String(isBrowse ? browseQuery(userQuery) : searchQueries.length > 1 ? searchQueries.join(" · ") : searchQuery).slice(0, 200) });
 
       try {
         let searchRes;
@@ -1148,14 +1297,14 @@ How to use them:
           browsed = true;
         } else {
           // Deep and Max search wider and read more pages (searchEffort.js).
-          searchRes = await withTimeout(searchWeb(withLocalTerms(searchQuery), { clock: params.clock, effort: params.effort }), webSearchProfile(params.effort).timeoutMs + 2000, "Search timeout");
+          searchRes = await withTimeout(searchWeb(withLocalTerms(searchQuery), { clock: params.clock, effort: params.effort, queries: searchQueries.map(withLocalTerms), question: plainReading(userQuery) }), webSearchProfile(params.effort).timeoutMs + 2000, "Search timeout");
         }
         webContext = searchRes.context;
         compactContext = searchRes.compactContext || null;
 
         // Every research source goes to the browser, in citation order, so
         // card n is always the [n] the report cites.
-        const sources = this.normalizeSources(searchRes.results, isAgentic ? 40 : 10);
+        const sources = this.normalizeSources(searchRes.results, isAgentic ? 40 : 12);
         if (sources.length) {
           this.sendVetroEvent(res, "sources", sources);
         } else {
@@ -1185,6 +1334,31 @@ How to use them:
     const researched = isAgentic && !!webContext;
     let promptExtras = "";
     if (clockNote) promptExtras += clockNote;
+    // The video: its transcript, or full notes from watching it. Asked about
+    // later in the chat, the notes are still there; read again only when the
+    // question is plainly about it.
+    let videoShared = false;
+    if (linkedVideo || earlierVideo) {
+      const known = videoReader.knownVideo(linkedVideo || earlierVideo);
+      if (linkedVideo || known || aboutEarlierVideo) {
+        if (!known) this.sendVetroEvent(res, "status", "Opening the video…");
+        const video = known || await videoReader.readVideo(linkedVideo || earlierVideo, {
+          given: params.videoGiven, onStatus: (text) => this.sendVetroEvent(res, "status", text),
+        });
+        videoShared = true;
+        // Watching costs real money: counted once, as a premium message.
+        if (!known && video.how === "watched" && res.locals) res.locals.watchedVideo = true;
+        promptExtras += videoReader.videoPrompt(video, {
+          asked: Boolean(linkedVideo) || aboutEarlierVideo,
+          question: videoReader.questionWithoutLink(userQuery),
+          ...(TIGHT_BUDGET_PROVIDERS.has(currentProviderName) ? { maxChars: 5000 } : {}),
+        });
+        logger.info("AIOrchestrator.video", { reqId, id: video.id, how: video.how, chars: video.text?.length || 0 });
+      }
+    }
+    // "What day was 15 August 1947?": the weekday is computed, not guessed.
+    const calendarNote = weekdayNote(userQuery);
+    if (calendarNote) promptExtras += calendarNote;
     // Solved with a program, not minutes of thinking (MATH_FAST_PROMPT).
     const codeRounds = params._codeRounds || 0;
     const mathFast = !voiceMode && !options?.drawing && !params._codeRanAlready && codeRounds === 0 && council.isMathsProblem(userQuery)
@@ -1219,6 +1393,7 @@ How to use them:
       promptExtras += `\n\n[PHOTOS SHOWN]\nReal photos for this message are shown under your answer by the app. Don't say you can't show pictures, and don't add image links; answer in words, and you may say the photos are below.`;
     }
     if (browsed) promptExtras += BROWSE_RULES;
+    if (videoAsk && shouldSearch) promptExtras += VIDEO_LINKS_NOTE;
     // Plugins: their skills' instructions, then real data for the live ones
     // (scores, weather, prices) fetched now, or the "isn't connected yet"
     // notice when a service has no key (services/pluginLiveService.js).
@@ -1240,8 +1415,26 @@ How to use them:
       })));
       logger.info("AIOrchestrator.pluginLive", { reqId, results: live.results.map((r) => `${r.kind}:${r.error ? "error" : r.connected === false ? "not-connected" : "ok"}`) });
     }
+    if (autoLive) {
+      // Only figures that arrived: a source that failed leaves the web results to answer.
+      const live = (await autoLive).filter((r) => r && !r.error && r.connected !== false);
+      if (live.length) {
+        // First in the search results, where the model reads for figures: at
+        // the end of the prompt it was passed over for a stale page's number.
+        const figures = `**LIVE FIGURES — fetched from the source just now (the current values; any web result below that shows a different current value is out of date: don't quote it as the current one)**\n${live.map(pluginLive.liveBlock).join("\n\n")}`;
+        if (webContext) webContext = `${figures}\n\n---\n\n${webContext}`;
+        else promptExtras += `\n\n# ${figures}`;
+        this.sendVetroEvent(res, "plugin_live", live.map((r) => ({
+          kind: r.kind, plugin: pluginLive.PLUGIN_NAME[r.kind] || r.kind, source: r.source || null, fetchedAt: r.fetchedAt || null, connected: true, notice: null, error: null,
+        })));
+      }
+      logger.info("AIOrchestrator.autoLive", { reqId, kinds: autoLiveKinds, used: live.map((r) => r.kind) });
+    }
     if (FLASHCARDS_REQUEST.test(userQuery || "") && !formatGuide.includes("[FLASHCARDS]")) promptExtras += FLASHCARDS_PROMPT;
     const finalSysPrompt = await this.buildSystemPrompt(mode, { userQuery, followUp: isFollowUp, webContext, memories, customInstructions: params.systemPrompt, clock: params.clock, researched }) + promptExtras;
+    const voiceSysPrompt = voiceMode
+      ? await this.buildSystemPrompt(mode, { voice: true, userQuery, followUp: isFollowUp, webContext, memories, customInstructions: params.systemPrompt, clock: params.clock }) + promptExtras
+      : null;
     // A writer whose adapter asks for it (searchResultsWithQuestion — Sarvam)
     // gets the search results with the question instead: inside the system
     // prompt they sit ~14% into ~8K tokens of rules, and Sarvam 105B answered
@@ -1290,7 +1483,10 @@ How to use them:
     // reason about, so models that reason natively (Sarvam) skip it and reply
     // at once.
     const light = voiceMode || isGreeting || isIdentityQuestion || userQuery.trim().length <= 12;
-    options = { ...options, effort: params.effort, light };
+    options = { ...options, effort: params.effort, light, ...(voiceMode ? { maxTokens: Math.min(Number(options?.maxTokens) || VOICE_MAX_TOKENS, VOICE_MAX_TOKENS) } : {}) };
+    // An answer from search results sticks to them: at the usual 0.7 the small
+    // Auto models wandered off and added details the pages don't have.
+    if (webContext) options.temperature = Math.min(Number(options.temperature ?? SEARCH_TEMPERATURE), SEARCH_TEMPERATURE);
     if (isAgentic && webContext) {
       options.maxTokens = Math.max(Number(options.maxTokens) || 0, RESEARCH_MIN_TOKENS);
     }
@@ -1315,7 +1511,7 @@ How to use them:
     // so anything said five exchanges back was forgotten.
     // Earlier replies lose their picture galleries: a model that sees one
     // writes its own, with web-page links that show as blank pictures.
-    const history = historyWithinBudget(messages).map(m => (
+    const history = historyWithinBudget(voiceMode ? messages.slice(-VOICE_HISTORY_MESSAGES) : messages).map(m => (
       m.role === "assistant" && typeof m.content === "string" ? { ...m, content: stripGalleryBlocks(m.content) } : m
     )).filter(m => {
       if (m.role === "assistant" && !m.content && (!m.tool_calls || m.tool_calls.length === 0)) return false;
@@ -1324,6 +1520,7 @@ How to use them:
     const messagesFor = (providerName) => {
       const adapter = providerManager.getAdapter(providerName);
       const thinking = adapter?.reasonsNatively?.() ? "" : thinkingPrompt;
+      if (voiceSysPrompt) return [{ role: "system", content: voiceSysPrompt + astrologyPrompt }, ...history];
       if (drawingSysPrompt) {
         return [{ role: "system", content: drawingSysPrompt + astrologyPrompt }, ...history];
       }
@@ -1370,7 +1567,7 @@ How to use them:
       && !voiceMode && !drawing && !needsVision && !isComputerUse && !isAgentic
       && !params.hasAttachments && !carriesImages && !(params.fileNames || []).length
       && !params.browse && !browsed && !params.forceSearch && !params._codeRanAlready
-      && !shouldSearch && !webContext && !noRealtimeData && !shouldFetchImages
+      && !videoShared && !shouldSearch && !teamBrief && !webContext && !noRealtimeData && !shouldFetchImages
       && !clockQuestion && !clockNote
       && !(memories || []).length && !String(params.systemPrompt || "").trim()
       && !(params.activePlugins || []).length && !params.pluginContext
@@ -1390,9 +1587,11 @@ How to use them:
     let councilBrief = "";
     // A quiz (the app's quiz brief) is written straight away: other models'
     // answers add nothing to it, and asking them only kept the person waiting.
-    if (!voiceMode && !isQuizBrief(userQuery) && council.needsCouncil({
+    // Nor after a team of agents, whose results the writer already has.
+    if (!voiceMode && !teamBrief && !videoShared && !isQuizBrief(userQuery) && council.needsCouncil({
       query: userQuery, effort: params.effort, mode, isGreeting, light, drawing, needsVision,
       hasAttachments: params.hasAttachments, document: isDocumentRequest(params.systemPrompt), enabled: config.councilEnabled,
+      picked: !!pickedAlone,
     }) && !params.signal?.aborted) {
       // AI Router serves several models: a seat names one (pickSeats).
       const airouterModelOf = (seat) => (seat.provider === "airouter" ? airouterAdapter.modelFor(seat.variant || "AI Router") || airouterAdapter.modelFor("AI Router") : "");
@@ -1420,8 +1619,9 @@ How to use them:
     // The writer's messages, with the council's answers in its system prompt.
     const promptFor = (providerName) => {
       const list = messagesFor(providerName);
-      if (!councilBrief || list[0]?.role !== "system") return list;
-      return [{ ...list[0], content: list[0].content + councilBrief }, ...list.slice(1)];
+      const notes = teamBrief + councilBrief;
+      if (!notes || list[0]?.role !== "system") return list;
+      return [{ ...list[0], content: list[0].content + notes }, ...list.slice(1)];
     };
 
     // A picked-alone provider's answer so far, kept across tries that broke off
@@ -1444,7 +1644,8 @@ How to use them:
       }
 
       if (attempts === 1 || !pickedAlone) {
-        this.sendVetroEvent(res, "status", attempts === 1 ? `Consulting ${currentProviderName}...` : `Re-routing to ${currentProviderName}...`);
+        // Never show internal provider names ("airouter", "groq") to the user.
+        this.sendVetroEvent(res, "status", attempts === 1 ? "Thinking…" : "Trying another model…");
       }
       logger.info(`AIOrchestrator: Attempt ${attempts} using ${currentProviderName}`, { reqId });
 
@@ -1456,7 +1657,9 @@ How to use them:
         // adapter's own request kept running.
         const attemptMessages = resumeText
           ? [...promptFor(currentProviderName), { role: "assistant", content: resumeText }, { role: "user", content: afterLoop ? LOOP_CONTINUE_PROMPT : CONTINUE_PROMPT }]
-          : promptFor(currentProviderName);
+          : writeItNow
+            ? [...promptFor(currentProviderName), { role: "user", content: WRITE_IT_PROMPT }]
+            : promptFor(currentProviderName);
         // A model that thinks before it answers (AI Router's DeepSeek, Ling,
         // Qwen) spends the same token budget on the thinking first: at
         // Medium's 4096 it used all of it thinking and wrote no answer. It
@@ -1481,6 +1684,19 @@ How to use them:
         const streamInfo = { allowRepeats: asksForRepeats(userQuery), stopAtCode: !params._codeRanAlready && !voiceMode && !drawing && !isDocumentRequest(params.systemPrompt) };
         const answer = await this.pipeStream(stream, res, currentProviderName, streamInfo);
         afterLoop = false;
+        // Voice: where the wait went (see frontend/src/lib/voiceTiming.js for
+        // the browser's side). From the request arriving, in ms.
+        if (voiceMode) {
+          logger.info("AIOrchestrator.voiceTiming", {
+            reqId,
+            model: VOICE_MODE_AIROUTER_MODEL,
+            beforeModelMs: startTime - requestStartedAt,
+            firstWordMs: streamInfo.firstContentAt ? streamInfo.firstContentAt - requestStartedAt : null,
+            fullReplyMs: Date.now() - requestStartedAt,
+            promptChars: attemptMessages.reduce((n, m) => n + (typeof m.content === "string" ? m.content.length : 0), 0),
+            messages: attemptMessages.length,
+          });
+        }
 
         // The model fell into a loop: what the user saw is replaced by the
         // text up to where the loop began, and the next try continues it.
@@ -1523,6 +1739,17 @@ How to use them:
             attemptedProviders.delete(currentProviderName);
             logger.info("AIOrchestrator.moreRoomToThink", { reqId, provider: currentProviderName, maxTokens: options.maxTokens });
             this.sendVetroEvent(res, "status", "Still thinking it through…");
+            continue;
+          }
+          // It finished thinking and stopped there: asked once more, the same
+          // model writes it in seconds. The next one in Auto's list can take
+          // minutes to start. Doesn't use up a try either.
+          if (streamInfo.reasoningChars > 0 && thinksAlways && !writeItNow && !params.signal?.aborted) {
+            writeItNow = true;
+            attempts--;
+            attemptedProviders.delete(currentProviderName);
+            logger.info("AIOrchestrator.thoughtButDidNotWrite", { reqId, provider: currentProviderName, finish: streamInfo.finishReason || null });
+            this.sendVetroEvent(res, "status", "Writing the answer…");
             continue;
           }
           if (streamInfo.reasoningChars > 0 && !options?.light) {
@@ -1596,6 +1823,83 @@ How to use them:
           return this.processRequest(reqId, { ...params, forceSearch: true }, res);
         }
 
+        // A coding answer on Auto: its program is tested in the sandbox, and
+        // fixed if a test fails, before the reply is finished (codeCheck.js).
+        // The answer is already on screen; a fixed program replaces the code
+        // in it, and the app says under the reply that it was tested.
+        let finalText = soFar;
+        if (autoOnRouter && currentProviderName === "airouter" && !needsVision && !voiceMode && !drawing && !params._codeRanAlready
+          && !params.signal?.aborted && !isDocumentRequest(params.systemPrompt) && isCodeRequest(userQuery)) {
+          const block = codeCheck.testableBlock(soFar);
+          if (block) {
+            this.sendVetroEvent(res, "status", "Testing the code…");
+            // Auto's first model writes the test and any fix. GPT-OSS is told
+            // to think briefly ("Reasoning: low"): the same test in about half
+            // the time. Thinking counts against max_tokens on AI Router.
+            const model = autoModels[0];
+            const brief = /gpt-oss/i.test(model) ? [{ role: "system", content: "Reasoning: low" }] : [];
+            const ask = (prompt) => airouterAdapter.complete([...brief, { role: "user", content: prompt }], { temperature: 0.2, maxTokens: 16000, timeoutMs: CODE_CHECK_STEP_MS, model });
+            const checkStarted = Date.now();
+            try {
+              const result = await codeCheck.checkCode({ question: userQuery, block, ask, signal: params.signal });
+              if (result.status === "fixed") {
+                const fixed = codeCheck.withFixedCode(soFar, block, result.code);
+                if (fixed) {
+                  this.sendVetroEvent(res, "content_replace", { find: block.code, replace: result.code });
+                  finalText = fixed;
+                } else result.status = "unverified";
+              }
+              logger.info("AIOrchestrator.codeCheck", { reqId, status: result.status, lang: result.lang, checks: result.checks || 0, ms: Date.now() - checkStarted });
+              if (result.status === "passed" || result.status === "fixed") {
+                this.sendVetroEvent(res, "code_check", { status: result.status, lang: result.lang, checks: result.checks, bug: result.bug || "" });
+              }
+            } catch (err) {
+              // Couldn't test it (the model or the sandbox didn't answer): the
+              // answer stands as written.
+              logger.warn("AIOrchestrator.codeCheckFailed", { reqId, error: err.message });
+            }
+          }
+        }
+
+        // An answer from search results on Auto: a figure or date that isn't
+        // in the results, or a rise that doesn't add up, is corrected from
+        // the same results (answerCheck.js). Nothing wrong found: no wait.
+        if (autoOnRouter && currentProviderName === "airouter" && webContext && !needsVision && !voiceMode && !drawing
+          && !params.signal?.aborted && !isDocumentRequest(params.systemPrompt)) {
+          const checkStarted = Date.now();
+          const model = autoModels[0];
+          const brief = /gpt-oss/i.test(model) ? [{ role: "system", content: "Reasoning: low" }] : [];
+          // What the user said counts as known; earlier replies may be wrong.
+          const said = messages.filter((m) => m?.role === "user" && typeof m.content === "string").map((m) => m.content.slice(0, 2000)).join("\n");
+          try {
+            const result = await answerCheck.correctFigures({
+              question: userQuery,
+              answer: finalText,
+              // With a team, its estimates and sums count too: each agent's
+              // figures were checked against its own sources already.
+              evidence: `${webContext}\n${said}\n${teamBrief}`.slice(0, 90000),
+              now: clockLine(params.clock || {}),
+              sums: teamBrief,
+              sumsOnly: researched,
+              // The agents' results come first; every page they read would
+              // take the model longer than there is.
+              ...(teamBrief || researched ? { shown: `${teamBrief}\n${webContext.slice(0, 14000)}\n${said}` } : {}),
+              ask: (prompt) => {
+                this.sendVetroEvent(res, "status", "Checking the figures…");
+                return airouterAdapter.complete([...brief, { role: "user", content: prompt }], { temperature: 0.1, maxTokens: 16000, timeoutMs: ANSWER_CHECK_MS, model });
+              },
+            });
+            if (result.notes.length) logger.info("AIOrchestrator.answerCheck", { reqId, notes: result.notes, corrected: !!result.text, ...(result.error ? { error: result.error } : {}), ms: Date.now() - checkStarted });
+            if (result.text) {
+              this.sendVetroEvent(res, "content_replace", { find: finalText, replace: result.text });
+              finalText = result.text;
+            }
+          } catch (err) {
+            // Couldn't check it: the answer stands as written.
+            logger.warn("AIOrchestrator.answerCheckFailed", { reqId, error: err.message });
+          }
+        }
+
         // Append a real-image gallery if this query warranted one — fetched in parallel
         // above, so it's typically already resolved by the time the text stream finishes.
         const images = await imagesPromise;
@@ -1620,7 +1924,7 @@ How to use them:
         if (res.locals) res.locals.answeredBy = answeredBy;
         this.sendVetroEvent(res, "model", answeredBy);
         if (cacheEligible && !resumeText && images.length === 0 && !params.signal?.aborted) {
-          responseCache.store(userQuery, cacheBucket, soFar, answeredBy);
+          responseCache.store(userQuery, cacheBucket, finalText, answeredBy);
         }
       } catch (err) {
         logger.error(`AIOrchestrator.error [${currentProviderName}]`, { reqId, error: err.message });
@@ -2117,6 +2421,7 @@ How to use them:
       let { content = "", reasoning = "" } = parts;
       content = scrub(content);
       reasoning = scrub(reasoning);
+      if (content && !info.firstContentAt) info.firstContentAt = Date.now();
 
       if (content) {
         const split = this.splitThinkingTags(content, think);

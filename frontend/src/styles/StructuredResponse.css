@@ -608,60 +608,103 @@
 
 /* ─── LIGHTBOX ─── */
 
+/* A photo opened full screen. Drawn on the page itself (lib/fullscreenView.js),
+   so it covers the whole screen, above the header and the reply box. */
 .gallery-lightbox {
   position: fixed;
   inset: 0;
-  background: rgba(0,0,0,0.9);
-  z-index: 9999;
+  z-index: 60000;
+  background: rgba(0, 0, 0, 0.92);
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 40px;
+  padding: max(16px, env(safe-area-inset-top)) 16px max(16px, env(safe-area-inset-bottom));
+  cursor: zoom-out;
+  -webkit-backdrop-filter: blur(8px);
   backdrop-filter: blur(8px);
 }
 
 .lightbox-content {
-  max-width: 1000px;
   width: 100%;
-  position: relative;
+  max-width: 1000px;
+  max-height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
 }
 
 .lightbox-content img {
-  width: 100%;
-  max-height: 80vh;
+  display: block;
+  max-width: 100%;
+  max-height: calc(100vh - 170px);
+  max-height: calc(100dvh - 170px);
+  width: auto;
+  height: auto;
   object-fit: contain;
   border-radius: 12px;
+  cursor: default;
 }
 
+/* Always on screen, big enough to tap: top right of the screen. */
 .lightbox-close {
-  position: absolute;
-  top: -48px;
-  right: 0;
-  background: transparent;
-  color: white;
-  opacity: 0.7;
+  position: fixed;
+  top: max(12px, env(safe-area-inset-top));
+  right: 12px;
+  z-index: 1;
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.14);
+  color: #fff;
+  cursor: pointer;
+  transition: background 0.15s ease;
 }
+.lightbox-close:hover,
+.lightbox-close:focus-visible { background: rgba(255, 255, 255, 0.26); }
 
 .lightbox-footer {
-  margin-top: 20px;
-  color: white;
+  width: 100%;
+  max-width: 720px;
   display: flex;
+  align-items: flex-start;
   justify-content: space-between;
-  align-items: center;
+  gap: 16px;
+  color: #fff;
+  cursor: default;
 }
 
-.lightbox-footer h3 {
-  font-size: 1.25rem;
-  font-weight: 700;
+.lightbox-caption {
+  margin: 0;
+  font: 500 14px/1.45 Inter, system-ui, -apple-system, sans-serif;
+  letter-spacing: 0;
+  color: rgba(255, 255, 255, 0.88);
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 
 .lightbox-footer a {
-  color: white;
-  opacity: 0.8;
-  display: flex;
+  flex-shrink: 0;
+  display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: 0.9rem;
+  padding: 7px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  color: #fff;
+  font: 500 13px/1.2 Inter, system-ui, -apple-system, sans-serif;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.lightbox-footer a:hover { background: rgba(255, 255, 255, 0.12); }
+
+@media (max-width: 600px) {
+  .lightbox-footer { flex-direction: column; gap: 10px; }
 }
 
 /* ─── COLLAPSIBLE DETAILS ─── */

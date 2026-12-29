@@ -5,7 +5,8 @@ name: Scheduled tasks
 # sleeps after 15 idle minutes, and the next chat then waits up to a minute
 # while it starts — even for "hi". Every 10 minutes (GitHub runs schedules a
 # few minutes late, so 15 let it fall asleep) this pings /api/health, which
-# needs no secret, then runs every task that is due. That part needs the same
+# needs no secret (GitHub often runs this only every few hours, so the server
+# also pings itself while it is up: backend/src/utils/keepAwake.js), then runs every task that is due. That part needs the same
 # CRON_SECRET set as a repository secret here and as an environment variable
 # on Render. BACKEND_URL is optional.
 on:
@@ -27,10 +28,11 @@ jobs:
           BACKEND_URL: ${{ secrets.BACKEND_URL }}
         run: |
           url="${BACKEND_URL:-https://ai-chatbot-backend-gvvz.onrender.com}/api/health"
-          for attempt in 1 2 3; do
+          # 429 is Render refusing while the instance starts: give it time.
+          for attempt in 1 2 3 4 5 6; do
             code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 90 "$url" || echo 000)
             if [ "$code" = "200" ]; then echo "Backend awake."; exit 0; fi
-            echo "Attempt $attempt: HTTP $code"; sleep 15
+            echo "Attempt $attempt: HTTP $code"; sleep 30
           done
           # Not fatal: the due tasks below retry on their own.
           echo "::warning::The backend didn't answer its health check (last HTTP $code)."

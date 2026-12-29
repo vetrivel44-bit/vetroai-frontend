@@ -61,11 +61,35 @@ export function editDistance(a, b) {
 
 // A typed answer against a blank: right only when spelt exactly like one of
 // the accepted answers; a few letters off is a spelling mistake (still wrong).
+// A number answer's value: "x = 12", "12", "12.0", "1,200", "1/2", "-3.5".
+// null when it isn't just a number (a word, or a number with words).
+export function numberValue(value) {
+  let s = String(value ?? "").normalize("NFKC").trim()
+    .replace(/^[a-z]\w?\s*=\s*/i, "")   // "x = 12"
+    .replace(/[\s,]/g, "")               // "1 200", "1,200"
+    .replace(/[−–]/g, "-")
+    .replace(/\.$/, "");
+  if (!s) return null;
+  const fraction = /^(-?\d+(?:\.\d+)?)\/(\d+(?:\.\d+)?)$/.exec(s);
+  if (fraction) return Number(fraction[2]) ? Number(fraction[1]) / Number(fraction[2]) : null;
+  return /^[-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?$/i.test(s) ? Number(s) : null;
+}
+
+const sameNumber = (a, b) => Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(a), Math.abs(b));
+
 export function checkBlank(q, typed) {
   const given = normalizeAnswer(typed);
   const accepted = [q.answer, ...(q.accept || [])].map(normalizeAnswer).filter(Boolean);
   if (!given) return { correct: false, spelling: false };
   if (accepted.includes(given)) return { correct: true, spelling: false };
+  // Numbers are compared by value ("x = 12" is 12, "36.0" is 36), and a
+  // wrong number is a wrong answer, never a spelling mistake.
+  const typedNumber = numberValue(typed);
+  const acceptedNumbers = [q.answer, ...(q.accept || [])].map(numberValue).filter((n) => n != null);
+  if (acceptedNumbers.length) {
+    if (typedNumber != null) return { correct: acceptedNumbers.some((n) => sameNumber(n, typedNumber)), spelling: false };
+    if (acceptedNumbers.length === [q.answer, ...(q.accept || [])].length) return { correct: false, spelling: false };
+  }
   const closest = Math.min(...accepted.map((a) => editDistance(given, a)));
   const longest = Math.max(...accepted.map((a) => a.length));
   const allowed = longest <= 4 ? 1 : longest <= 8 ? 2 : 3;
@@ -109,9 +133,18 @@ export function parseQuiz(code) {
   // One broken question (often the last one, when a long quiz was cut off)
   // is left out; the rest are still played. Only a quiz with none fails.
   const questions = [];
+  const seen = new Set();
   let firstError = null;
   list.forEach((q, i) => {
-    try { questions.push(parseQuestion(q, i)); } catch (err) { firstError ??= err; }
+    try {
+      const question = parseQuestion(q, i);
+      // The same question asked twice (models repeated Q1-Q3 as Q4-Q6) is
+      // played once.
+      const key = normalizeAnswer(question.question).replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+      if (seen.has(key)) return;
+      seen.add(key);
+      questions.push(question);
+    } catch (err) { firstError ??= err; }
   });
   if (!questions.length) throw firstError || new Error("no questions");
   return { title: text(Array.isArray(data) ? "" : data.title) || "Quick quiz", questions };

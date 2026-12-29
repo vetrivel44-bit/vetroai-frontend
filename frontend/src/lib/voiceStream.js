@@ -23,28 +23,36 @@
 // before giving up on it, and clips are played back to back with their
 // silence trimmed and a short, natural pause between them.
 import { detectSpeechLanguage } from "./speechLanguage.js";
+import { voiceConfig } from "./voiceConfig.js";
 
-const MAX_SPOKEN_CHARS = 1500; // a spoken reply should not read out an essay
+const MAX_SPOKEN_CHARS = voiceConfig.maxSpokenChars; // a spoken reply should not read out an essay
 // Clips fetched ahead of the one playing. Enough that the next one is always
 // ready; few enough that a long Read aloud doesn't ask for dozens at once.
-const MAX_AHEAD = 3;
+const MAX_AHEAD = voiceConfig.clipsAhead;
 // Times a clip is asked for again after the server was busy or failed.
-const MAX_RETRIES = 2;
+const MAX_RETRIES = voiceConfig.clipRetries;
 const MIN_CHUNK = 24; // very short sentences ride along with the next one
 // The first words are sent as soon as a clause this long is complete, rather
 // than waiting for the end of a long first sentence.
-const FIRST_CLAUSE = 48;
+const FIRST_CLAUSE = voiceConfig.firstPieceMinChars;
 // Characters per clip after the opening sentence: voice mode's replies are
 // short and stream in, Read aloud's are long and already there. The clip after
 // the opening one is kept shorter so it's ready before the opening one ends.
-export const VOICE_CHUNK_CHARS = 180;
+export const VOICE_CHUNK_CHARS = voiceConfig.maxPieceChars;
 export const READ_ALOUD_CHUNK_CHARS = 420;
-const SECOND_CHUNK_CHARS = 220;
+const SECOND_CHUNK_CHARS = voiceConfig.secondPieceChars;
 
 // Emoji and the invisible characters that build them (skin tones, joiners,
 // variation selectors, keycaps, flags). A speech engine reads "😂" out as
 // "face with tears of joy".
 const EMOJI = /(?:\p{Extended_Pictographic}|\p{Regional_Indicator}|[\u{1F3FB}-\u{1F3FF}]|‍|︎|️|⃣)+/gu;
+
+// An emoji carries the tone of the words before it. Dropped, "So happy for
+// you 🥳" was read flat; a happy one becomes "!" (said with excitement) and
+// a sad one "..." (said softly, trailing off), when no punctuation is there.
+const HAPPY_EMOJI = /(?:😂|🤣|😄|😁|😆|😃|😀|😊|🎉|🥳|😍|🤩|🙌|👏|🔥|💯|❤️|❤|💖|✨)/u;
+const SAD_EMOJI = /(?:😢|😭|🥺|😞|😔|💔|😟|😕)/u;
+const toneOf = (emoji) => (SAD_EMOJI.test(emoji) ? "..." : HAPPY_EMOJI.test(emoji) ? "!" : "");
 
 /** Text that can be read aloud: no code, markdown, links, math, emoji or citations. */
 export function speakableText(raw) {
@@ -59,6 +67,8 @@ export function speakableText(raw) {
     .replace(/https?:\/\/\S+/g, "")
     // Source numbers from web answers: "[1]", "[2, 3]", "【4】".
     .replace(/\s*(?:\[\d+(?:\s*[,–-]\s*\d+)*\]|【\d+】)/g, "")
+    // An emoji that ends a sentence (no punctuation) gives its tone: ! or ...
+    .replace(new RegExp(`([\\p{L}\\p{N}])[ \\t]*(${EMOJI.source})(?=[ \\t]*(?:$|\\n|[.!?]|\\p{Lu}))`, "gu"), (all, ch, emoji) => ch + toneOf(emoji) + " ")
     .replace(EMOJI, " ")
     // Emoticons typed as text.
     .replace(/(?:^|\s)(?:[:;=8][-^']?[)(DPpOo3/\\|*]|<3|\^_\^|xD)(?=\s|$|[.,!?])/g, " ")
@@ -79,7 +89,12 @@ export function speakableText(raw) {
     .replace(/\n{2,}/g, ". ")
     .replace(/\n/g, " ")
     .replace(/\s+([.!?,])/g, "$1")
+    // "...", "…" and ". . ." are a pause the voice should make: kept as
+    // "..." (a stray full stop after ! or ? is still dropped).
+    .replace(/…|\.(?:[ \t]*\.){2,}/g, "\u2026")
     .replace(/([.!?])(?:\s*\.)+/g, "$1")
+    .replace(/\u2026(?:\s*[.\u2026])*/g, "...")
+    .replace(/([!?])\.\.\./g, "$1")
     .replace(/\s{2,}/g, " ")
     .trim();
 }
@@ -144,6 +159,8 @@ export function sentencesOf(text) {
   while ((match = re.exec(source))) {
     const end = match.index + match[0].length;
     if (match[0] === "." && end < source.length && SHORT_FORM.test(source.slice(start, end))) continue;
+    // "Well... I think so": a pause inside the sentence, not the end of it.
+    if (/^\.{3}$/.test(match[0]) && /^\s+\p{Ll}/u.test(source.slice(end))) continue;
     const after = end + (/^\s*/.exec(source.slice(end))?.[0].length || 0);
     out.push(source.slice(start, after));
     start = after;
@@ -225,6 +242,43 @@ const decode = (ctx, data) => new Promise((resolve, reject) => {
   if (result && typeof result.then === "function") result.then(resolve, reject);
 });
 
+/** Asks the server for one clip of VetroAI's voice: { blob, buffer } (decoded where it can be). */
+export async function fetchShortClip(apiBase, text, { voice, rate, fetchImpl = globalThis.fetch } = {}) {
+  const res = await fetchImpl(`${apiBase}/tts`, { method: "POST", body: new URLSearchParams({ text, ...(voice ? { voice } : {}), ...(rate ? { rate } : {}) }) });
+  if (!res.ok) throw new Error(`TTS ${res.status}`);
+  const blob = await res.blob();
+  const ctx = audioContext();
+  let buffer = null;
+  if (ctx) { try { buffer = await decode(ctx, await blob.arrayBuffer()); } catch { buffer = null; } }
+  return { blob, buffer };
+}
+
+/** Plays a clip there already, at once. Returns { done, stop() }; `done` always resolves. */
+export function playShortClip({ blob, buffer }) {
+  let finish;
+  let halt = () => {};
+  const done = new Promise((resolve) => { finish = resolve; });
+  const ctx = buffer ? audioContext() : null;
+  if (ctx && ctx.state === "running") {
+    const { start, end } = speechBounds(buffer.getChannelData(0), buffer.sampleRate);
+    const source = ctx.createBufferSource();
+    source.buffer = buffer;
+    source.connect(ctx.destination);
+    source.onended = () => finish();
+    halt = () => { try { source.stop(); } catch { /* over */ } };
+    source.start(0, start, Math.max(0.05, end - start));
+  } else {
+    const url = URL.createObjectURL(blob);
+    const audio = new Audio(url);
+    const over = () => { URL.revokeObjectURL(url); finish(); };
+    audio.onended = over;
+    audio.onerror = over;
+    halt = () => { try { audio.pause(); } catch { /* over */ } over(); };
+    audio.play().catch(over);
+  }
+  return { done, stop: () => { halt(); finish(); } };
+}
+
 /**
  * Where the speech in a clip starts and ends, in seconds: the silence speech
  * engines put before and after every clip is left out, keeping a breath of it
@@ -271,7 +325,7 @@ const sleep = (ms, signal) => new Promise((resolve) => {
 
 
 let active = null;
-const DUCKED_VOLUME = 0.18;
+const DUCKED_VOLUME = voiceConfig.duckedVolume;
 
 /** Stop whatever reply is being spoken (tap-to-interrupt, closing voice mode). */
 export function stopActiveSpeaker() {
@@ -289,17 +343,17 @@ export function duckActiveSpeaker(down) {
 
 // ── Read-aloud controls ─────────────────────────────────────────────────────
 // Read aloud can be paused, moved a sentence back or forward, and sped up or
-// slowed down. The speed is asked of the voice itself, so a
+// slowed down. The speed is asked of the voice itself (its own speed setting), so a
 // faster voice keeps its pitch; only the clip already playing when the speed
 // changes is sped up in the browser.
 
 /**
  * The voice Read aloud uses: Sarvam Bulbul v4-flash streaming when configured,
- * with AI Router as fallback. It reads English and supported Indian languages
- * in their own script and uses language-specific expressive personas.
+ * with AI Router fallback. It uses expressive language personas and works out
+ * the language from the text itself.
  */
 export function freeReadAloudVoice() {
-  return "nova";
+  return "eve";
 }
 
 /** The speeds the read-aloud bar offers. */
@@ -378,7 +432,10 @@ export function seekPoint(samples, sampleRate, { start, end }, fraction) {
  * @param {{ apiBase: string, voice?: string, onStart?: () => void,
  *           onDone?: () => void, onStop?: () => void,
  *           onSentence?: (index: number, text: string) => void }} options
- *   onStart: the first audio is about to play. onDone: everything was spoken.
+ *   onReady: the reply's first piece is ready to be spoken (voice timing).
+ *   beforeStart: awaited before the first audio (a quick reaction finishing).
+ *   onStart: the first audio is about to play. onDone({ spoken }): it's over;
+ *   spoken is false when not one clip could be made.
  *   onStop: speech was cut short (error, abort, interrupt).
  *   onSentence: the sentence being heard changed (its index among every
  *   sentence spoken so far, and its text), for Read aloud's highlight.
@@ -390,7 +447,7 @@ export function seekPoint(samples, sampleRate, { start, end }, fraction) {
 // the picked voice's language is read by a native voice for that language.
 // rate: speaking speed for the voice ("+5%"), when not the voice's own.
 // speed: the listener's speed (READ_SPEEDS), changed later with setSpeed().
-export function createStreamingSpeaker({ apiBase, voice, onStart, onDone, onStop, onSentence, maxChars = MAX_SPOKEN_CHARS, chunkChars = VOICE_CHUNK_CHARS, lang, rate, speed: initialSpeed = 1 }) {
+export function createStreamingSpeaker({ apiBase, voice, onReady, beforeStart, onStart, onDone, onStop, onSentence, maxChars = MAX_SPOKEN_CHARS, chunkChars = VOICE_CHUNK_CHARS, lang, rate, speed: initialSpeed = 1 }) {
   active?.stop();
   let abort = new AbortController();
   // Every clip of the reply in order, played or not, so a skip back can
@@ -441,10 +498,12 @@ export function createStreamingSpeaker({ apiBase, voice, onStart, onDone, onStop
     for (let attempt = 0; ; attempt++) {
       let res = null;
       try {
+        // A plain form, not JSON: for JSON the browser first asks the server
+        // for permission (a CORS preflight), a whole extra trip per clip.
+        const spokenLang = lang || detectSpeechLanguage(text);
         res = await fetch(`${apiBase}/tts`, {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ text, voice, lang: lang || detectSpeechLanguage(text) || undefined, ...(askedRate ? { rate: askedRate } : {}) }),
+          body: new URLSearchParams({ text, ...(voice ? { voice } : {}), ...(spokenLang ? { lang: spokenLang } : {}), ...(askedRate ? { rate: askedRate } : {}) }),
           signal,
         });
       } catch (err) {
@@ -645,7 +704,7 @@ export function createStreamingSpeaker({ apiBase, voice, onStart, onDone, onStop
     stopTracking();
     window.isTTSLoading = false;
     if (active === speaker) active = null;
-    onDone?.();
+    onDone?.({ spoken: started || !items.length });
   };
 
   const pump = async () => {
@@ -666,7 +725,11 @@ export function createStreamingSpeaker({ apiBase, voice, onStart, onDone, onStop
     try {
       const clip = await item.audio;
       if (stopped || gen !== generation) return;
-      if (!started) { started = true; onStart?.(); startTracking(); }
+      if (!started && clip && beforeStart) {
+        await beforeStart();
+        if (stopped || gen !== generation) return;
+      }
+      if (!started && clip) { started = true; onStart?.(); startTracking(); }
       currentItem = item;
       if (item.first >= 0) emit(item.first + from);
       await play(item, clip, gen, from);
@@ -702,6 +765,7 @@ export function createStreamingSpeaker({ apiBase, voice, onStart, onDone, onStop
     const fresh = spoken.slice(spokenLength);
     spokenLength = spoken.length;
     const offset = chunkCount;
+    if (opening) onReady?.();
     for (const chunk of splitSentences(fresh, { first: opening, target: (i) => sizeFor(offset + i) })) enqueue(chunk);
   };
 

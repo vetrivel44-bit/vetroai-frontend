@@ -32,9 +32,11 @@ const { modelFor: sarvamModelFor } = require("../providers/sarvamAdapter");
 const airouterModelFor = airouterAdapter.modelFor;
 const { decideSearch } = require("../services/searchIntentService");
 const { decideMode } = require("../services/deciderService");
+const { isTeamJob } = require("../services/agentTeam");
 const { decideScreen } = require("../services/screenIntentService");
 const airouterTts = require("../services/airouterTtsService");
-const sarvamTts = require("../services/sarvamTtsService");
+const sarvamRealtimeTts = require("../services/sarvamRealtimeTtsService");
+const { claimHead } = require("../services/voiceHead");
 const medicalService = require("../services/medicalService");
 const followUpService = require("../services/followUpService");
 const flashcardService = require("../services/flashcardService");
@@ -286,6 +288,16 @@ async function chat(req, res) {
   // (browseService), reporting each one as it happens.
   const browse = String(req.body?.browse || "false") === "true";
 
+  // A YouTube link: what the app already found out about the video, its
+  // transcript above all (services/videoReader.js reads the rest).
+  let videoGiven = null;
+  if (req.body?.ytContext) {
+    try {
+      const y = JSON.parse(req.body.ytContext);
+      videoGiven = { videoId: String(y?.videoId || ""), title: String(y?.title || ""), author: String(y?.author || ""), transcript: String(y?.transcript || "").slice(0, 60000) };
+    } catch { /* the link itself is enough */ }
+  }
+
   const files = [
     ...(req.files?.files || []),
     ...(req.files?.file || []),
@@ -388,7 +400,13 @@ async function chat(req, res) {
     try {
       const fileNames = files.map((f) => f.originalname || f.filename || "").filter(Boolean);
       const userText = String(req.body?.input || "").trim();
-      const suggested = await decideMode(userText, fileNames);
+      let suggested = await decideMode(userText, fileNames);
+      // A job in several parts, on Auto: the agents' work, not one long report.
+      if (["deep_search", "analyst"].includes(suggested) && !fileNames.length && (!provider || /^(?:auto|undefined)$/i.test(provider))
+        && isTeamJob({ query: userText, effort: req.body?.effort, enabled: config.agentTeamEnabled })) {
+        logger.info("chat.smartMode", { reqId, from: suggested, to: "normal", why: "team job" });
+        suggested = "normal";
+      }
       if (suggested && suggested !== "normal") {
         logger.info("chat.smartMode", { reqId, from: mode || "normal", to: suggested });
         smartMode = suggested;
@@ -401,7 +419,7 @@ async function chat(req, res) {
 
   let answered = false;
   try {
-    answered = await AIOrchestrator.processRequest(reqId, {
+    const params = {
       messages,
       mode: smartMode,
       provider,
@@ -411,6 +429,7 @@ async function chat(req, res) {
       systemPrompt: imageFiles.length && mode !== "computer_use" ? `${systemPrompt}\n\n${IMAGE_ANSWER_STYLE}`.trim() : systemPrompt,
       webSearch,
       browse,
+      videoGiven,
       clock,
       hasAttachments: files.length > 0,
       fileNames: files.map((f) => f.originalname || f.filename || "").filter(Boolean),
@@ -430,7 +449,10 @@ async function chat(req, res) {
         airouterModel: airouterModelFor(req.body?.modelLabel || provider) || undefined,
         drawing: systemPrompt.includes("[DRAWING REQUEST"),
       }
-    }, res) === true;
+    };
+    // Voice mode: this reply may already be under way (services/voiceHead.js).
+    const underway = voiceMode ? await claimHead(req.body?.voiceHead, params) : null;
+    answered = underway ? await underway(res) : await AIOrchestrator.processRequest(reqId, params, res) === true;
   } catch (err) {
     logger.error("chat.request.failed", { reqId, error: err.message });
     // AIOrchestrator already tries to send an error event, but we ensure it's closed
@@ -445,7 +467,10 @@ async function chat(req, res) {
       // Counted against the model that actually answered: when the one picked
       // failed and another took over, the one that did the work is charged.
       const answeredBy = usageModel === "DeepSearch" ? usageModel : modelOf(res.locals?.answeredBy || usageModel);
-      usage.record(usageId.key, usageId.plan, answeredBy, Date.now(), usageId.cloud).catch((err) => logger.warn("usage.recordFailed", { reqId, error: err.message }));
+      usage.record(usageId.key, usageId.plan, answeredBy, Date.now(), usageId.cloud)
+        // A YouTube video that had to be watched (videoReader.js) counts too.
+        .then(() => (res.locals?.watchedVideo ? usage.record(usageId.key, usageId.plan, "YouTube video", Date.now(), usageId.cloud) : null))
+        .catch((err) => logger.warn("usage.recordFailed", { reqId, error: err.message }));
     }
     if (billingUserId && answered && !screenStep) {
       creditService.consumeCredit(billingUserId, 1, "chat_message", { reqId, mode, provider }).catch(() => {});
@@ -637,23 +662,22 @@ async function medicalAnswer(req, res) {
   return successResponse(res, "Medical answer generated", result);
 }
 
-// Voice Mode's speech: Sarvam Bulbul v4-flash when its key is configured,
-// otherwise AI Router's streamed TTS. The audio is forwarded as it arrives,
-// so the first words play
+// Voice Mode's speech: Grok's voices through AI Router (airouterTtsService.js).
+// The MP3 is streamed straight back as it arrives, so the first words play
 // without waiting for the whole clip. The text is sent exactly as written -
 // full UTF-8, no stripping or transliterating - so Indian languages are read
 // in their own script.
 async function textToSpeech(req, res) {
   const text = String(req.body?.text || "");
   if (!text.trim()) throw new ApiError(400, "text is required");
-  const voice = String(req.body?.voice || config.airouterTtsVoice || "nova").slice(0, 48);
+  const voice = String(req.body?.voice || config.airouterTtsVoice || "eve").slice(0, 48);
   // Speaking speed relative to the voice's own ("+6%"); anything else is ignored.
   const rate = /^[+-]\d{1,2}%$/.test(String(req.body?.rate || "")) ? String(req.body.rate) : undefined;
   const languageCode = String(req.body?.lang || "").toLowerCase();
 
   try {
-    if (sarvamTts.available() && sarvamTts.supportsLanguage(languageCode)) {
-      await sarvamTts.streamSpeech({ text, voice, rate, languageCode }, res);
+    if (sarvamRealtimeTts.available() && sarvamRealtimeTts.supportsLanguage(languageCode)) {
+      await sarvamRealtimeTts.streamSpeech({ text, voice, rate, languageCode }, res);
     } else {
       await airouterTts.streamSpeech({ text, voice, rate }, res);
     }
@@ -683,4 +707,4 @@ async function screenIntent(req, res) {
   return successResponse(res, "Screen decision", { screen: decision.screen, by: decision.by });
 }
 
-module.exports = { chat, attachImages, quizCard, generateTitle, followUps, flashcards, getHealth, medicalAnswer, textToSpeech, getAttachmentContext, normalizeMessages, searchIntent, screenIntent };
+module.exports = { sanitizePrompt, SYSTEM_PROMPT_LIMIT, chat, attachImages, quizCard, generateTitle, followUps, flashcards, getHealth, medicalAnswer, textToSpeech, getAttachmentContext, normalizeMessages, searchIntent, screenIntent };

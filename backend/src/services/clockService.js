@@ -120,6 +120,52 @@ async function timeZoneForPlace(place, fetchFn = fetch) {
   return value;
 }
 
+// ─── the day of the week for a written date ─────────────────────────────────
+// "What day was 15 August 1947?" — models often guess the weekday wrong. The
+// weekday is worked out here (Gregorian calendar) and handed to the model.
+const MONTHS = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
+const MONTH_RE = "(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)";
+const ASKS_WEEKDAY = /\b(what|which)\s+day\b|\bday of (the )?week\b|\bweekday\b|\bwhat day\b/i;
+const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+
+function monthIndex(word) {
+  const w = String(word).toLowerCase().slice(0, 3);
+  return MONTHS.findIndex((m) => m.startsWith(w));
+}
+
+function validDate(y, m, d) {
+  if (!(y >= 1583 && y <= 9999 && m >= 0 && m <= 11 && d >= 1 && d <= 31)) return null;
+  const dt = new Date(Date.UTC(2000, m, d));
+  dt.setUTCFullYear(y);
+  return dt.getUTCMonth() === m && dt.getUTCDate() === d ? dt : null;
+}
+
+/** Every date written in words or ISO form in the text: [{ text, date }]. */
+function datesIn(text) {
+  const s = String(text || "");
+  const found = [];
+  const push = (raw, y, m, d) => {
+    const date = validDate(Number(y), m, Number(d));
+    if (date && !found.some((f) => f.date.getTime() === date.getTime())) found.push({ text: raw.trim(), date });
+  };
+  for (const x of s.matchAll(new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?(?:\\s+of)?\\s+${MONTH_RE}\\.?,?\\s+(\\d{4})\\b`, "gi"))) push(x[0], x[3], monthIndex(x[2]), x[1]);
+  for (const x of s.matchAll(new RegExp(`\\b${MONTH_RE}\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?,?\\s+(\\d{4})\\b`, "gi"))) push(x[0], x[3], monthIndex(x[1]), x[2]);
+  for (const x of s.matchAll(/\b(\d{4})-(\d{1,2})-(\d{1,2})\b/g)) push(x[0], x[1], Number(x[2]) - 1, x[3]);
+  return found;
+}
+
+/** A prompt note giving the real weekday of each date the user asks about, or "". */
+function weekdayNote(query) {
+  if (!ASKS_WEEKDAY.test(String(query || ""))) return "";
+  const dates = datesIn(query).slice(0, 5);
+  if (!dates.length) return "";
+  const lines = dates.map(({ date }) => {
+    const label = `${date.getUTCDate()} ${MONTHS[date.getUTCMonth()][0].toUpperCase()}${MONTHS[date.getUTCMonth()].slice(1)} ${date.getUTCFullYear()}`;
+    return `${label} was/is a ${WEEKDAYS[date.getUTCDay()]}.`;
+  });
+  return `\n\n[CALENDAR FACT — computed, Gregorian calendar]\n${lines.join("\n")}\nUse exactly this weekday in your answer.`;
+}
+
 module.exports = {
   validTimeZone,
   clientClock,
@@ -128,4 +174,6 @@ module.exports = {
   detectClockQuestion,
   normalizeQuestion,
   timeZoneForPlace,
+  datesIn,
+  weekdayNote,
 };

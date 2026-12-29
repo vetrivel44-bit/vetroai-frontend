@@ -75,3 +75,36 @@ test("interns get a stipend line and pay shows its period", async () => {
   assert.equal(missingPayLabel(intern), "Stipend TBD");
   assert.equal(missingPayLabel(normalizeJob({ job_title: "Engineer" })), "Salary TBD");
 });
+
+test("a place reads with commas, each part once", async () => {
+  const { placeOf } = await import("../src/utils/jobListings.js");
+  assert.equal(normalizeJob({ job_title: "x", job_city: "Arlington", job_state: "Virginia", job_country: "US" }).location, "Arlington, Virginia, US");
+  assert.equal(placeOf({ job_city: "Singapore", job_country: "Singapore" }), "Singapore");
+  assert.equal(placeOf({ job_location: "Remote" }), "Remote");
+});
+
+test("pay that can't be right for the job isn't shown", () => {
+  const engineer = { job_title: "Java Software Engineer", job_employment_type: "FULLTIME", job_salary_currency: "USD", job_salary_period: "HOUR" };
+  assert.equal(normalizeJob({ ...engineer, job_min_salary: 8, job_max_salary: 9 }).salary, null);
+  assert.deepEqual(normalizeJob({ ...engineer, job_min_salary: 55, job_max_salary: 70 }).salary, { min: 55, max: 70, currency: "$", code: "USD", period: "HOUR" });
+  // Low pay that can be real stays: an hourly shop job, an internship.
+  assert.equal(normalizeJob({ ...engineer, job_title: "Cashier", job_min_salary: 12, job_max_salary: 14 }).salary.min, 12);
+  assert.equal(normalizeJob({ ...engineer, job_title: "Software Intern", job_employment_type: "INTERN", job_min_salary: 8 }).salary.min, 8);
+  // A yearly Indian salary is judged in rupees.
+  assert.equal(normalizeJob({ ...engineer, job_salary_currency: "INR", job_salary_period: "YEAR", job_min_salary: 600000, job_max_salary: 900000 }).salary.min, 600000);
+  // Max below min is put the right way round.
+  assert.deepEqual(normalizeJob({ ...engineer, job_min_salary: 70, job_max_salary: 55 }).salary.max, 70);
+});
+
+test("a search without a place looks in the user's own country", async () => {
+  const { homeCountry, countryName, namesAPlace } = await import("../src/utils/jobListings.js");
+  assert.equal(homeCountry({ timeZone: "Asia/Kolkata", language: "en-US" }), "in");
+  assert.equal(homeCountry({ timeZone: "Asia/Calcutta" }), "in");
+  assert.equal(homeCountry({ timeZone: "UTC", language: "en-GB" }), "gb");
+  assert.equal(homeCountry({ timeZone: "UTC", language: "en" }), "");
+  assert.equal(countryName("in"), "India");
+  assert.equal(namesAPlace("java developer in Pune"), true);
+  assert.equal(namesAPlace("Data analyst, Bangalore"), true);
+  assert.equal(namesAPlace("java developer"), false);
+  assert.equal(namesAPlace("engineer at Google"), false);
+});

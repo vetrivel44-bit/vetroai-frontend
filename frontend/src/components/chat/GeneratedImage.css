@@ -90,11 +90,11 @@
 .gi-send:disabled { opacity: .35; cursor: not-allowed; }
 
 .gi-lightbox {
-  position: fixed; inset: 0; z-index: 10000; background: rgba(0,0,0,.88);
+  position: fixed; inset: 0; z-index: 60000; background: rgba(0,0,0,.88);
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; padding: 16px;
   animation: gi-fade-in .2s ease; cursor: zoom-out;
 }
-.gi-lightbox img { max-width: 100%; max-height: calc(100vh - 110px); border-radius: 12px; cursor: default; }
+.gi-lightbox img { max-width: 100%; max-height: calc(100vh - 110px); max-height: calc(100dvh - 110px); border-radius: 12px; cursor: default; }
 .gi-lightbox-bar { display: flex; gap: 8px; cursor: default; }
 .gi-btn-dark { background: rgba(255,255,255,.12); color: #fff; border-color: rgba(255,255,255,.2); }
 .gi-btn-dark:hover:not(:disabled) { background: rgba(255,255,255,.22); }
