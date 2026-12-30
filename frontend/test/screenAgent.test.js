@@ -231,7 +231,7 @@ test("open launches an app or a web address in one step, and says so when the de
   await performDesktopAction(desktop, { action: "open", app: "Google Chrome" }, { sleep });
   await performDesktopAction(desktop, { action: "open", url: "https://example.com" }, { sleep });
   assert.deepEqual(opened, [["Google Chrome", ""], ["", "https://example.com"]]);
-  assert.deepEqual(slept, [1800, 1800], "the window gets a moment to appear");
+  assert.deepEqual(slept, [400, 400], "the window gets a moment to appear");
   assert.equal(describeAgentAction({ action: "open", app: "Google Chrome" }), "Open Google Chrome");
   await assert.rejects(performDesktopAction(fakeDesktop(), { action: "open", app: "Chrome" }, { sleep }), /press META/);
 });

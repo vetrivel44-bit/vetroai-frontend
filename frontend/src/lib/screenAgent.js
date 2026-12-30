@@ -33,6 +33,15 @@ export const OPEN_INSTRUCTIONS = `One more action is allowed here, whatever else
  */
 export const FINISH_INSTRUCTIONS = `Finish the whole goal yourself, every part of it, in order: searching, opening a result, clicking a video so it plays, scrolling to find something are all yours to do, never the human's. Say "done" with success true only when the last part is visibly done (the video is playing, the page asked for is open). Never type placeholder words like "song name" or "query": when the goal leaves a choice open ("play a song", "a video about X"), pick a sensible popular one yourself and go on.`;
 
+/** An app or a site: open it once, then do the task there, as fast as a sure click allows. */
+export const TASK_INSTRUCTIONS = `An app or a website: open it in one step, then do the task on that screen and nowhere else. Do not search for instructions and do not stop until the task is visibly finished. Your pointer is yours. A person moving their own mouse does not move it, so point at the control and click; do not pause because their mouse moved.`;
+
+/** A conversation, not one message. "Send this" stays a single send. */
+export const CHAT_INSTRUCTIONS = `Chatting with a person (the goal says chat, talk, or keep replying — not a single "send this message"): send one short, friendly, polite reply in their language, then "wait" and look again. When their new reply is on screen, answer that reply the same way. Do not repeat a message already sent, and do not message anyone else. Stop when they say goodbye, or after two waits with no new reply. A goal that only says to send one message is finished when that one message is sent.`;
+
+/** Play the game and try to win, instead of stopping once it has opened. */
+export const GAME_INSTRUCTIONS = `Playing a game: play it yourself and try to win. Do not stop when the game has only opened. Read the position, take the move that wins or that stops a loss, then look again and play the next move. Use click for a board or buttons, and key (UP, DOWN, LEFT, RIGHT, SPACE, ENTER) when the game uses keys. Stop when you have won, lost, or the game is over.`;
+
 /**
  * Has the model say, with each action, what the screen should show if it
  * worked. The next step holds it to that (checkLastAction), so a click that
@@ -242,6 +251,9 @@ export const UNCHANGED_AT_MOST = 4;
  */
 export const CHANGED_BY_HAND = Math.round(THUMB.width * THUMB.height * 0.02);
 export async function screenMovedOn(desktop, plannedThumb, thumbOf) {
+  // Its own pointer: the person can move their mouse and the click still
+  // lands where it was aimed, so the run does not stop and look again.
+  if (desktop?.ownMouse) return false;
   try {
     if (desktop?.handsOn) return Boolean((await desktop.handsOn())?.moved);
     if (!plannedThumb || !thumbOf) return false;
@@ -400,7 +412,7 @@ export async function performDesktopAction(desktop, action, { sleep = (ms) => ne
       if (!desktop.openApp) throw new Error("this computer's VetroAI can't open apps directly: press META, type the app's name, then press ENTER");
       const result = await desktop.openApp(String(action.app || ""), String(action.url || ""));
       // The window takes a moment to appear; the next screenshot should show it.
-      await sleep(1800);
+      await sleep(400);
       return result;
     }
     case "wait": return sleep(waitSeconds(action) * 1000);

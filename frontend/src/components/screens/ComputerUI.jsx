@@ -36,6 +36,7 @@ import {
   CONFIRM_PROMPT, FINISH_INSTRUCTIONS, GRID_INSTRUCTIONS, OPEN_INSTRUCTIONS, EXPECT_INSTRUCTIONS, USER_MOVED_NOTE, checkLastAction, MAX_ACTION_ERRORS, STEP_RETRY_DELAYS_MS, THUMB, UNCHANGED_AT_MOST, actionErrorText, changedPixels, describeAgentAction,
   directBrowseUrl, scriptedDesktopPlan, doneVerdict, finalMessage, grayscale, screenMovedOn, waitForHandsOff, gridToPixels, isControlStopped, isStuck, normalizeKeyAction, parseAgentAction, performDesktopAction, prepareTypeAction, TYPE_INSTRUCTIONS, retryableStatus, stepLabel,
   youtubePlayQuery, mailComposeUrl, whatsAppJob, appTaskNote,
+  TASK_INSTRUCTIONS, CHAT_INSTRUCTIONS, GAME_INSTRUCTIONS,
 } from "../../lib/screenAgent";
 import { DESKTOP_CONTROL_REQUEST, LIVE_BROWSE_REQUEST, decideScreenTask, wantsScreenControl } from "../../lib/screenIntent";
 import { humanStep, isFollowUp, lastGoal, threadFor, youTubeShortcut } from "../../lib/computerRouting";
@@ -1032,6 +1033,9 @@ export default function ComputerUI({ onClose, onUpgrade }) {
           EXPECT_INSTRUCTIONS,
           TYPE_INSTRUCTIONS,
           FINISH_INSTRUCTIONS,
+          TASK_INSTRUCTIONS,
+          CHAT_INSTRUCTIONS,
+          GAME_INSTRUCTIONS,
           recentLog.length
             ? `${skippedCount ? `(${skippedCount} earlier step${skippedCount > 1 ? "s" : ""} omitted)\n` : ""}Most recent actions:\n${recentLog.map((line, i) => `${skippedCount + i + 1}. ${line}`).join("\n")}`
             : "No actions taken yet — this is the first step.",
@@ -1195,7 +1199,7 @@ export default function ComputerUI({ onClose, onUpgrade }) {
           log.push(`Clipboard now contains: "${result.text.slice(0, 200)}"`);
         }
         // An app or a page needs a moment to appear; a keypress or a click less.
-        await new Promise(resolve => setTimeout(resolve, action.action === "open" ? 900 : 350));
+        await new Promise(resolve => setTimeout(resolve, action.action === "open" ? 500 : 200));
       }
 
       // Running out of steps is not finishing.

@@ -177,17 +177,25 @@ async function requireControl() {
   if (!controlEnabled || stopped) throw new Error("Computer control is disabled.");
   await noteUserMove();
 }
-// Where VetroAI last left the cursor. Found somewhere else, the person at the
-// computer moved the mouse: the agent is told (it may have changed what is on
-// screen), and a click goes back to its own target instead of landing
-// wherever the mouse was left.
+// Where VetroAI last clicked. The person's cursor is put back after each
+// action, so this is not where their mouse sits.
 let agentCursor = null;
 let userMoved = false;
-async function noteUserMove() {
-  if (!agentCursor) return;
-  const now = await mouse.getPosition();
-  if (Math.hypot(now.x - agentCursor.x, now.y - agentCursor.y) > 4) userMoved = true;
-  agentCursor = { x: now.x, y: now.y };
+async function noteUserMove() { /* their mouse is not VetroAI's pointer */ }
+// VetroAI's pointer is its own. A click jumps to the target, happens, and the
+// cursor is put back where the person had it, so their mouse does not steer
+// the click and the run does not stop to wait for them.
+async function withOwnMouse(point, fn) {
+  const before = await mouse.getPosition();
+  await mouse.setPosition(new Point(point.x, point.y));
+  agentCursor = { x: point.x, y: point.y };
+  try {
+    await fn();
+  } finally {
+    if (controlEnabled && !stopped) {
+      try { await mouse.setPosition(new Point(before.x, before.y)); } catch { /* cursor given back if it can be */ }
+    }
+  }
 }
 // Whether the person moved the mouse since the last action; asked once.
 function takeUserMoved() {
@@ -445,13 +453,11 @@ ipcMain.handle("computer:screenshot", async () => {
   try { agentCursor = await mouse.getPosition(); userMoved = false; } catch { /* position unknown */ }
   return `data:image/png;base64,${image.toString("base64")}`;
 });
-// Has the person used the mouse since the last screenshot or action? Asked
-// before each action, so a step planned on a screen the person has since
-// changed is not carried out blind; the run waits and looks again.
+// Has the person used the mouse since the last screenshot? VetroAI's pointer
+// is its own, so their mouse does not pause the run or move the next click.
 ipcMain.handle("computer:hands-on", async () => {
   if (!controlEnabled || stopped) return { moved: false };
-  try { await noteUserMove(); } catch { /* position unknown */ }
-  return { moved: takeUserMoved() };
+  return { moved: false };
 });
 function screenPoint(x, y, nameX = "x", nameY = "y") {
   return clampPoint(finite(x, nameX) / screenshotScaleFactor, finite(y, nameY) / screenshotScaleFactor);
@@ -459,29 +465,24 @@ function screenPoint(x, y, nameX = "x", nameY = "y") {
 ipcMain.handle("computer:move", async (_event, action) => {
   await requireControl();
   const point = screenPoint(action.x, action.y);
-  const duration = Math.max(50, Math.min(1500, finite(action.duration ?? 250, "duration")));
-  await glideTo(point, duration);
-  return { ok: true, ...point, userMoved: takeUserMoved() };
+  await withOwnMouse(point, async () => {});
+  return { ok: true, ...point, userMoved: false };
 });
 ipcMain.handle("computer:click", async (_event, action) => {
   await requireControl();
   const buttons = { left: Button.LEFT, right: Button.RIGHT, middle: Button.MIDDLE };
   const button = buttons[action.button] || Button.LEFT;
-  // With a point, the move and the click are one action: a mouse moved by
-  // hand in between can't send the click somewhere else.
   const target = action.x !== undefined && action.y !== undefined ? screenPoint(action.x, action.y) : null;
-  if (target) await glideTo(target, 150);
-  await clearOfIndicator(async () => {
-    if (target) {
-      const at = await mouse.getPosition();
-      if (Math.hypot(at.x - target.x, at.y - target.y) > 2) {
-        userMoved = true;
-        await mouse.setPosition(new Point(target.x, target.y));
-      }
-    }
-    await (action.double ? mouse.doubleClick(button) : mouse.click(button));
-  });
-  return { ok: true, userMoved: takeUserMoved() };
+  if (target) {
+    await withOwnMouse(target, () => clearOfIndicator(async () => {
+      await (action.double ? mouse.doubleClick(button) : mouse.click(button));
+    }));
+  } else {
+    await clearOfIndicator(async () => {
+      await (action.double ? mouse.doubleClick(button) : mouse.click(button));
+    });
+  }
+  return { ok: true, userMoved: false };
 });
 // Ctrl+V, or Cmd+V on a Mac.
 function pasteKeys() {
@@ -514,7 +515,7 @@ ipcMain.handle("computer:type", async (_event, action) => {
   // typing goes a key at a time and can't always make those characters.
   if (shouldPaste(text)) await pasteText(text);
   else await keyboard.type(text);
-  return { ok: true, length: text.length, userMoved: takeUserMoved() };
+  return { ok: true, length: text.length, userMoved: false };
 });
 ipcMain.handle("computer:key", async (_event, action) => {
   await requireControl();
@@ -524,33 +525,39 @@ ipcMain.handle("computer:key", async (_event, action) => {
   const keys = resolveKeys(Key, action.key, action.modifiers, process.platform);
   if (keys.error) throw new Error(`Key not pressed: ${keys.error}.`);
   await pressCombo(keys.modifiers, keys.key);
-  return { ok: true, userMoved: takeUserMoved() };
+  return { ok: true, userMoved: false };
 });
 ipcMain.handle("computer:scroll", async (_event, action) => {
   await requireControl();
-  // Scrolls where it is pointed, when a point is given: a page scrolls only
-  // under the cursor, which might be over a sidebar.
-  if (action.x !== undefined && action.y !== undefined) await glideTo(screenPoint(action.x, action.y), 120);
   const amount = scrollAmount(finite(action.amount, "amount"), process.platform);
-  await clearOfIndicator(() => (amount > 0 ? mouse.scrollDown(amount) : mouse.scrollUp(Math.abs(amount))));
-  return { ok: true, userMoved: takeUserMoved() };
+  const scroll = () => (amount > 0 ? mouse.scrollDown(amount) : mouse.scrollUp(Math.abs(amount)));
+  if (action.x !== undefined && action.y !== undefined) {
+    await withOwnMouse(screenPoint(action.x, action.y), () => clearOfIndicator(scroll));
+  } else {
+    await clearOfIndicator(scroll);
+  }
+  return { ok: true, userMoved: false };
 });
 ipcMain.handle("computer:drag", async (_event, action) => {
   await requireControl();
   const from = screenPoint(action.fromX, action.fromY, "fromX", "fromY");
   const to = screenPoint(action.toX, action.toY, "toX", "toY");
-  const duration = Math.max(100, Math.min(2000, finite(action.duration ?? 400, "duration")));
-  // A drag can start or end anywhere, including under the pill.
+  const duration = Math.max(80, Math.min(280, finite(action.duration ?? 160, "duration")));
   await clearOfIndicator(async () => {
-    await glideTo(from, 150);
+    const before = await mouse.getPosition();
+    await mouse.setPosition(new Point(from.x, from.y));
+    agentCursor = { x: from.x, y: from.y };
     await mouse.pressButton(Button.LEFT);
     try {
       await glideTo(to, duration);
     } finally {
       await mouse.releaseButton(Button.LEFT);
+      if (controlEnabled && !stopped) {
+        try { await mouse.setPosition(new Point(before.x, before.y)); } catch { /* given back if it can be */ }
+      }
     }
   }, { always: true });
-  return { ok: true, userMoved: takeUserMoved() };
+  return { ok: true, userMoved: false };
 });
 ipcMain.handle("computer:clipboard-read", async () => {
   await requireControl();

@@ -54,6 +54,12 @@ test("steps are told in plain words, not grid positions", () => {
 });
 
 // A step planned before the person moved the mouse was carried out anyway.
+test("its own pointer is not disturbed by the person's mouse", async () => {
+  assert.equal(await screenMovedOn({ ownMouse: true, handsOn: async () => ({ moved: true }) }), false);
+  assert.equal(await screenMovedOn({ handsOn: async () => ({ moved: true }) }), true);
+});
+
+// A step planned before the person moved the mouse was carried out anyway.
 test("a step isn't carried out after the person used the mouse", async () => {
   assert.equal(await screenMovedOn({ handsOn: async () => ({ moved: true }) }), true);
   assert.equal(await screenMovedOn({ handsOn: async () => ({ moved: false }) }), false);

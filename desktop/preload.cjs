@@ -2,7 +2,10 @@ const { contextBridge, ipcRenderer } = require("electron");
 
 contextBridge.exposeInMainWorld("vetroDesktop", Object.freeze({
   platform: process.platform,
-  version: "1.3.0",
+  version: "1.4.0",
+  // Its pointer is separate: a click is put back where the person left the
+  // mouse, so their moving it does not move VetroAI's click.
+  ownMouse: true,
   getStatus: () => ipcRenderer.invoke("computer:status"),
   requestControl: () => ipcRenderer.invoke("computer:request-control"),
   allowForDispatch: (text) => ipcRenderer.invoke("computer:allow-for-dispatch", { text }),
