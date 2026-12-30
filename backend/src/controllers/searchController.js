@@ -60,7 +60,8 @@ async function searchInWindows(search, query, baseOptions, timeoutMs) {
   let found = [];
   for (const window of windows) {
     const always = window === "subject-sites" || window === openRange;
-    if (!always && new Set(found.map((r) => sourceHost(r))).size >= 6) break;
+    const wide = (baseOptions.maxResults || 8) > 8;
+    if (!always && (!wide || new Set(found.map((r) => sourceHost(r))).size >= 6)) break;
     const asked = window === "subject-sites"
       ? clipQuery(`${q} (${domainsFor(q).slice(0, 5).map((domain) => `site:${domain}`).join(" OR ")})`)
       : q;
@@ -347,6 +348,7 @@ async function searchWeb(query, { clock, effort, queries = [], question = "", nu
     const orgText = picked.map(({ r }, i) =>
       `[${number[i]}] **${r.title}**${datedLabel(r)}\n${r.snippet || r.content?.slice(0, 300) || "(no snippet)"}\n${r.url}`
     ).join("\n\n");
+    snippets.push("**Same name**: if a film and a book or manga share the name, answer the one the question is about. Collection, box office, gross, cast, runtime or review means the film or show. Do not call that one unrelated.");
     snippets.push("**Many sources**: these pages were all read. The answer is what most of the different sites say. Several pages from one site count as one.");
     snippets.push(`**Web Results**:\n\n${orgText}`);
 

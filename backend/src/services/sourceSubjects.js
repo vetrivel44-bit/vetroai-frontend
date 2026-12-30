@@ -159,7 +159,7 @@ const SUBJECTS = [
   {
     id: "boxoffice",
     label: "box office",
-    test: /\b(box office|box-office|sacnilk|collection day|day \d+ collection)\b/i,
+    test: /\b(box office|box-office|sacnilk|collection day|day \d+ collection)\b|\b(?<!data |garbage |stamp |tax |debt |museum |coin |art |trash |waste )collection\b/i,
     primary: ["sacnilk.com", "boxofficeindia.com", "boxofficemojo.com", "the-numbers.com", "bollywoodhungama.com"],
     also: ["imdb.com", "hindustantimes.com", "indianexpress.com"],
   },
