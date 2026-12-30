@@ -387,6 +387,7 @@ async function searchWeb(query, { clock, effort, queries = [], question = "", nu
   const orgText = trusted.map((r, i) =>
     `[${number[i]}] **${r.title}**${datedLabel(r)}\n${r.description || "(no snippet)"}\n${r.url}`
   ).join("\n\n");
+  snippets.push("**Same name**: if a film and a book or manga share the name, answer the one the question is about. Collection, box office, gross, cast, runtime or review means the film or show. Do not call that one unrelated.");
   snippets.push("**Many sources**: these pages were all read. The answer is what most of the different sites say. Several pages from one site count as one.");
   snippets.push(`**Web Results for "${query}"**:\n\n${orgText}`);
   const agreement = agreementNote(trusted);
