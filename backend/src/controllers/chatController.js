@@ -45,10 +45,7 @@ const { clientClock } = require("../services/clockService");
 const { verifyAccessToken } = require("../utils/token");
 const { extractPdfText, isPdf } = require("../services/pdfText");
 const { extractPdfImages, textIsUseful } = require("../services/pdfScan");
-
-// Told with a document so the reply follows the file, in the language the
-// user wrote in or any language they ask for, and never asks them to paste it.
-const DOC_READ_RULE = "Answer from this document. Reply in the language the user wrote in, or in any language they ask for. When they ask for simple terms, use plain everyday words. Do not ask them to paste, retype or screenshot it.";
+const { DOC_READ_RULE } = require("../services/documentQuestion");
 
 // Best-effort: resolves a Mongo user id from the bearer token if one is present.
 // Never throws — chat must keep working for offline/local-mode users with no DB account.
@@ -181,11 +178,17 @@ async function getAttachmentContext(file, readHere = null, pageShots = null) {
       // are pictures: hand those to the vision model instead of telling the
       // user to paste the document.
       let shots = [];
-      try { shots = await extractPdfImages(file.buffer, { name, maxPages: Math.min(pages || 8, 8) }); }
+      try { shots = await extractPdfImages(file.buffer, { name, maxPages: Math.min(pages || 20, 20) }); }
       catch (err) { logger.warn("chat.attachment.scan", { name, error: err?.message }); }
       if (shots.length && Array.isArray(pageShots)) {
         pageShots.push(...shots);
-        const shown = shots.length < pages ? `; the first ${shots.length} of ${pages} pages are attached as images` : "; its pages are attached as images, in order";
+        const lastShot = shots[shots.length - 1]?.page;
+        const coversEnd = lastShot === pages || lastShot === Math.min(pages || 0, 20);
+        const shown = shots.length < pages
+          ? (coversEnd
+            ? `; ${shots.length} of ${pages} pages are attached as images, including the last page`
+            : `; the first ${shots.length} of ${pages} pages are attached as images`)
+          : "; its pages are attached as images, in order";
         return `[The user attached "${name}", a scanned PDF of ${pages} page${pages === 1 ? "" : "s"}${shown}. Read the writing on every page (keep names, numbers and the original language exact) and answer from that. ${DOC_READ_RULE}]`;
       }
       if (text) {

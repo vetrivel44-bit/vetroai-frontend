@@ -8,7 +8,8 @@ const providerManager = require("./ProviderManager");
 const airouterAdapter = require("../providers/airouterAdapter");
 const { performAgenticSearch } = require("./agenticSearchService");
 const { browseWeb, browseQuery, BROWSE_RULES } = require("./browseService");
-const { searchWeb, searchImages } = require("../controllers/searchController");
+const { searchWeb: searchWebBound, searchImages } = require("../controllers/searchController");
+let searchWeb = searchWebBound;
 const { webSearchProfile, researchProfile, smartEffort } = require("./searchEffort");
 const { searchProcedure } = require("./searchProcedure");
 const { clockLine, describeClock, detectClockQuestion, timeZoneForPlace, weekdayNote } = require("./clockService");
@@ -32,6 +33,7 @@ const { loopCut, openSketchAt, asksForRepeats } = require("../utils/loopGuard");
 const council = require("./councilService");
 const agentTeam = require("./agentTeam");
 const videoReader = require("./videoReader");
+const { aboutAttachedDocument, DOC_READ_RULE } = require("./documentQuestion");
 const { PICTURES_IN_CHAT, ABOUT_PICTURES } = require("../config/aboutVetroAI");
 
 // Adapters that read a message's `images` field, so they can be handed a
@@ -915,14 +917,27 @@ How to use them:
     // order (GPT-OSS 20B, then GLM-4.7 FlashX, then GPT-4.1 Nano). Pictures go
     // to AI Router's vision model. A model picked in the picker is unchanged.
     const onAuto = !preferredProvider || ["auto", "undefined"].includes(String(preferredProvider).toLowerCase());
-    const autoModels = onAuto && params.voiceMode !== true && mode !== "computer_use" && providerManager.isConfigured("airouter")
-      ? (config.airouterAutoModels || []).filter(Boolean) : [];
+    // A document already in the chat (this turn's file, or a follow-up about
+    // it) is answered from the document. On Auto that is Claude Sonnet 5.6,
+    // which can read the pages and state the decision. A model the user picked
+    // is left as they picked it.
+    const aboutDoc = mode !== "computer_use" && aboutAttachedDocument(messages);
+    let autoModels = onAuto && params.voiceMode !== true && mode !== "computer_use" && providerManager.isConfigured("airouter")
+      ? [...(config.airouterAutoModels || [])].filter(Boolean) : [];
+    const sonnetId = airouterAdapter.SONNET_MODEL;
+    const readWithSonnet = onAuto && aboutDoc && params.voiceMode !== true && mode !== "computer_use" && providerManager.isConfigured("airouter");
+    if (readWithSonnet) autoModels = [sonnetId, ...autoModels.filter((id) => id !== sonnetId)];
     const autoOnRouterAtStart = autoModels.length > 0;
     let autoOnRouter = autoOnRouterAtStart;
     let autoIndex = 0;
-    if (autoOnRouter) options = { ...(options || {}), airouterModel: autoModels[0] };
-    const voiceMode = params.voiceMode === true;
+    const askedSonnet = /sonnet-5\.6/i.test(options?.airouterModel || "");
+    if (autoOnRouter) options = { ...(options || {}), airouterModel: autoModels[0], ...(readWithSonnet ? { keepModel: true } : {}) };
+    else if (askedSonnet && providerManager.isConfigured("airouter")) options = { ...(options || {}), airouterModel: sonnetId, keepModel: true };
+    if (aboutDoc && !String(params.systemPrompt || "").includes("state the decision in the first sentence")) {
+      params.systemPrompt = `${params.systemPrompt || ""}\n\n${DOC_READ_RULE}`.trim();
+    }
     const userQuery = messages[messages.length - 1]?.content || "";
+    const voiceMode = params.voiceMode === true;
 
     // A screen-control step's reply is one small JSON object, so whatever
     // maxTokens the caller sent is replaced with a fixed budget. Not a tight
@@ -967,7 +982,7 @@ How to use them:
     // Smart routing: the Perplexity Decider picks the best provider for the
     // query when the user is on Auto. Falls back to weight-based routing.
     let currentProviderName;
-    if (autoOnRouter) {
+    if (autoOnRouter || askedSonnet) {
       currentProviderName = "airouter";
       this.sendVetroEvent(res, "decider", { provider: currentProviderName });
     } else if (needsVision) {
@@ -1110,11 +1125,11 @@ How to use them:
     // when the message says so.
     const aboutEarlierVideo = Boolean(earlierVideo) && (/\b(?:video|clip|speaker|youtuber)\b/i.test(userQuery)
       || (videoAgo <= 1 && (isRedo || leansOnContext(userQuery) || /\b(?:he|she|they|him|her|them)\b/i.test(userQuery))));
-    const searchAllowed = !linkedVideo && !aboutEarlierVideo && !isGreeting && !isIdentityQuestion && !isRedo && !answeredByClock && (!params.hasAttachments || videoAsk);
+    const searchAllowed = !aboutDoc && !linkedVideo && !aboutEarlierVideo && !isGreeting && !isIdentityQuestion && !isRedo && !answeredByClock && (!params.hasAttachments || videoAsk);
     let shouldSearch = searchAllowed && (params.forceSearch || isExplicitSearchMode || videoAsk);
     // A request with several parts may be worth a team of agents
     // (agentTeam.js). Planned while the search judge decides, on Auto only.
-    const teamPossible = autoOnRouter && !linkedVideo && !aboutEarlierVideo && !voiceMode && !needsVision && !options?.drawing && !isAgenticModeOf(mode) && params.browse !== true
+    const teamPossible = autoOnRouter && !aboutDoc && !linkedVideo && !aboutEarlierVideo && !voiceMode && !needsVision && !options?.drawing && !isAgenticModeOf(mode) && params.browse !== true
       && !isGreeting && !isIdentityQuestion && !isRedo && !answeredByClock && !videoAsk
       && !params.hasAttachments && !(params.fileNames || []).length && !(params.activePlugins || []).length
       && !params.forceSearch && !params._codeRounds && !isQuizBrief(userQuery) && !FLASHCARDS_REQUEST.test(userQuery)
@@ -1953,8 +1968,15 @@ How to use them:
         // picked): the app labels the reply with it, and usage counts it.
         // AI Router serves several models: name the one that answered, so the
         // reply shows DeepSeek's or Ling's logo rather than a generic one.
+        const answeredModel = voiceMode
+          ? VOICE_MODE_AIROUTER_MODEL
+          : (options?.keepModel && options?.airouterModel)
+            ? options.airouterModel
+            : needsVision
+              ? airouterAdapter.visionModel()
+              : options?.airouterModel;
         const answeredBy = currentProviderName === "airouter"
-          ? airouterAdapter.displayName(voiceMode ? VOICE_MODE_AIROUTER_MODEL : needsVision ? airouterAdapter.visionModel() : options?.airouterModel)
+          ? airouterAdapter.displayName(answeredModel)
           : this.providerLabel(currentProviderName);
         if (res.locals) res.locals.answeredBy = answeredBy;
         this.sendVetroEvent(res, "model", answeredBy);
@@ -2797,3 +2819,4 @@ module.exports.historyWithinBudget = historyWithinBudget;
 module.exports.withSearchInQuestion = withSearchInQuestion;
 // Tests shorten the pause between Sarvam retries.
 module.exports.setPickedAloneRetryDelay = (ms) => { pickedAloneRetryDelayMs = ms; };
+module.exports.setSearchWeb = (fn) => { const previous = searchWeb; searchWeb = fn; return previous; };

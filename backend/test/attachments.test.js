@@ -111,6 +111,7 @@ test("a picture-only PDF is given to the model as page images, not as a paste re
   assert.match(context, /attached as images/);
   assert.match(context, /any language they ask for/);
   assert.match(context, /plain everyday words/);
+  assert.match(context, /state the decision in the first sentence/);
   assert.doesNotMatch(context, /paste the text/);
 });
 

@@ -59,7 +59,7 @@ import { isImageFollowUpEdit } from "./utils/imageEditing";
 import { drawingInstruction, drawingKind, isDrawingRequest, documentDrawingRules } from "./lib/drawingRequest";
 import { lengthWish, lengthInstruction } from "./lib/answerLength";
 import { isChunkLoadError, friendlyError, showUpdateBanner } from "./lib/staleDeploy";
-import { providerForTurn, effortForTurn } from "./lib/turnRouting";
+import { providerForTurn, effortForTurn, readsAttachedDocument } from "./lib/turnRouting";
 const AttachmentViewer = React.lazy(() => import("./components/chat/AttachmentViewer"));
 import { VISUALS_PROMPT } from "./lib/visualsPrompt";
 import { renderVisualBlock } from "./lib/visualBlocks";
@@ -70,7 +70,7 @@ import { QUIZ_MAX_TOKENS, askedType, asksForQuiz, quizSettingsText, shouldAskQui
 import { decodeShare, looksEncoded, shareDataIn, shareUrl } from "./lib/shareLink";
 import { shrinkImage } from "./lib/shrinkImage";
 import { readPhoto, fileToSnapshot } from "./lib/lens";
-import { textIsUseful, pageDrawScale, readScannedPages, DOC_READ_RULE } from "./lib/documentRead";
+import { textIsUseful, pageDrawScale, readScannedPages, fitDocument, DOC_READ_RULE } from "./lib/documentRead";
 import { looksLikeTextQuiz, quizCardReply, requestQuizCard } from "./lib/quizRepair";
 import { OpenBlockContext, openFenceTail, isStillStreaming } from "./lib/visualStream";
 import { applyToSession, canContinueInBackground } from "./lib/backgroundReplies";
@@ -336,7 +336,7 @@ const readPdf = async (file) => {
     // [Page N] marks each page, so an answer can cite where it read something.
     text += `[Page ${i}]\n` + pageText(await page.getTextContent()) + "\n\n";
   }
-  return { text: text.trim().slice(0, 20000), pages: pdf.numPages };
+  return { text: fitDocument(text.trim(), 18000), pages: pdf.numPages };
 };
 const extractPdfText = async (file) => (await readPdf(file)).text;
 
@@ -357,7 +357,8 @@ const sourceMeta = (file) => (file?.source
 // vision model can read instead. The long side is capped: a phone scan's page
 // is already thousands of pixels, and drawing it at 1.6 made a canvas the
 // browser refused, so the raw PDF was sent and the model asked for a paste.
-// A question paper can run to several pages: up to 10 are read.
+// A question paper or a court order can run past a few pages: up to 20 are
+// read, including the last page, which is where an order says who won.
 const renderPdfPages = async (file, maxPages = 10) => {
   const pdfjsLib = await loadPdfjs();
   const pdf = await pdfjsLib.getDocument({ data: await file.arrayBuffer(), verbosity: 0 }).promise;
@@ -966,7 +967,9 @@ const VETROAI_PROVIDER = "VetroAI";
 const GROK_420_PROVIDER = "Grok 4.20 Non-Reasoning";
 // Anthropic's Claude Haiku 5.5 (anthropic/claude-haiku-5.5) on AI Router.
 const HAIKU_55_PROVIDER = "Claude Haiku 5.5";
-const AIROUTER_PROVIDERS = new Set([AIROUTER_PROVIDER, LING_PROVIDER, GROK_420_PROVIDER, HAIKU_55_PROVIDER, VETROAI_PROVIDER]);
+// Claude Sonnet 5.6 reads attached documents on Auto (not a picker model).
+const SONNET_56_PROVIDER = "Claude Sonnet 5.6";
+const AIROUTER_PROVIDERS = new Set([AIROUTER_PROVIDER, LING_PROVIDER, GROK_420_PROVIDER, HAIKU_55_PROVIDER, SONNET_56_PROVIDER, VETROAI_PROVIDER]);
 // Sarvam AI, on the backend (providers/sarvamAdapter.js) — strong in Indian languages.
 const SARVAM_105B_PROVIDER = "Sarvam 105B";
 // sarvam-105b-conversations: 105B tuned for quick back-and-forth chat.
@@ -7386,7 +7389,7 @@ export default function App() {
           if (textIsUseful(text, { pages: pageCount || 1, bytes: f.size })) {
             ready.push(fromSource(asText(f.name, "PDF", text), f, pageCount));
           } else {
-            const pages = await renderPdfPages(f, 8);
+            const pages = await renderPdfPages(f, 20);
             let transcript = "";
             let failed = 0;
             if (pages.length) {
@@ -7400,15 +7403,28 @@ export default function App() {
               } catch { transcript = ""; failed = pages.length; }
             }
             const pagesNoted = pageCount || pages.length;
+            const lastRead = !pages.length || new RegExp(`\\[Page ${pages.length}\\]`).test(transcript);
             if (textIsUseful(transcript, { pages: pages.length || 1 }) && failed < Math.ceil((pages.length || 1) / 2)) {
               const cut = pages.length && pageCount > pages.length
                 ? `\n\n[Only the first ${pages.length} of ${pageCount} pages were read.]`
                 : "";
-              ready.push(fromSource(asText(f.name, "PDF", transcript.slice(0, 20000) + cut), f, pagesNoted));
+              const missing = !lastRead
+                ? `\n\n[Page ${pages.length} could not be read as text. Its image is attached with this message. Read it: the decision is often on the last page.]`
+                : "";
+              ready.push(fromSource(asText(f.name, "PDF", fitDocument(transcript, 17000) + cut + missing), f, pagesNoted));
+              if (!lastRead) ready.push(fromSource(pages[pages.length - 1], f, pagesNoted));
             } else if (pages.length) {
-              const span = pageCount > pages.length ? ` (the first ${pages.length} of ${pageCount} pages)` : "";
+              const PAGE_IMAGE_CAP = 9;
+              let sendPages = pages;
+              let span = pageCount > pages.length ? ` (the first ${pages.length} of ${pageCount} pages)` : "";
+              if (pages.length > PAGE_IMAGE_CAP) {
+                const tail = 4;
+                const head = PAGE_IMAGE_CAP - tail;
+                sendPages = [...pages.slice(0, head), ...pages.slice(-tail)];
+                span = ` (the first ${head} and the last ${tail} of ${pagesNoted} pages; the ending is included)`;
+              }
               ready.push(fromSource(asText(f.name, "PDF", `Scanned document, ${pagesNoted} page${pagesNoted === 1 ? "" : "s"}. The page images attached with this message are the document, in order${span}. Read the writing on every page.`), f, pagesNoted));
-              ready.push(...pages.map((page) => fromSource(page, f, pagesNoted)));
+              ready.push(...sendPages.map((page) => fromSource(page, f, pagesNoted)));
             } else if (text && text.replace(/\s+/g, "").length >= 20) {
               ready.push(fromSource(asText(f.name, "PDF", text), f, pageCount));
             } else {
@@ -7839,7 +7855,8 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
     // (lib/turnRouting.js says why).
     const documentTurn = filesAskedBy(lastUserMessage).some((f) => f === "pdf" || f === "docx");
     const turnHasImages = (Array.isArray(filesData) ? filesData : filesData ? [filesData] : []).some((file) => /^image\//.test(file?.type || ""));
-    const requestProvider = providerForTurn({ selected: selectedProvider, documentTurn, hasImages: turnHasImages, sketch: drawingKind(userQuery) === "sketch" });
+    const readingDocument = readsAttachedDocument({ files: filesData, history: sendHist, query: typedQuery, documentTurn });
+    const requestProvider = providerForTurn({ selected: selectedProvider, documentTurn, hasImages: turnHasImages, sketch: drawingKind(userQuery) === "sketch", readingDocument });
     // A document for download brings its own instructions: no plugin comes in
     // on a word alone ("pdf" turned on PDF Tools for "answer these as a PDF").
     const pickedPlugins = humanizing ? [] : pluginsForPrompt(pluginState, userQuery, Array.isArray(lastUserMessage?.plugins) ? lastUserMessage.plugins : [], { triggers: !documentTurn && !lastUserMessage?.quizBrief });
@@ -7953,7 +7970,7 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
       || (lastAnswer?.provider === LOCAL_OLLAMA_PROVIDER && (!!latestSharedImage(hist) || !!rememberedDocs));
     // Drawing the heart or a kidney is a picture, not a medical question.
     const medicalDetected = !humanizing && !notALookup && !maybeLocal && !drawingAsked && isMedicalQuery(userQuery);
-    const shouldWebSearch = !humanizing && !notALookup && (pluginSearches || isWebMode || isDeepSearch || selectedMode === "research"
+    const shouldWebSearch = !readingDocument && !humanizing && !notALookup && (pluginSearches || isWebMode || isDeepSearch || selectedMode === "research"
       || (!pluginBringsData && (autoSearch || sportsDetected || medicalDetected)));
     fd.append("webSearch", String(shouldWebSearch));
     // The user's timezone, so the backend's "today" is the user's today.

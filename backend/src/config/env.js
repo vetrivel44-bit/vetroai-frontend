@@ -80,6 +80,7 @@ module.exports = {
     airouterLingModel:   getEnv("AIROUTER_LING_MODEL",   "inclusionai/ling-3.0-flash"),
     airouterGrokModel:   getEnv("AIROUTER_GROK_MODEL",   "spacexai/grok-4.20-non-reasoning"),
     airouterHaikuModel:  getEnv("AIROUTER_HAIKU_MODEL",  "anthropic/claude-haiku-5.5"),
+    airouterSonnetModel: getEnv("AIROUTER_SONNET_MODEL", "anthropic/claude-sonnet-5.6"),
     airouterQwenModel:   getEnv("AIROUTER_QWEN_MODEL",   "alibaba/qwen3.7-flash"),
     // Auto answers only from AI Router, with these models in order: the first
     // that answers wins, the next is tried when one fails (the owner's choice).

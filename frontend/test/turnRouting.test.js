@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
-import { providerForTurn, effortForTurn, DOCUMENT_PROVIDER, SKETCH_PROVIDER } from "../src/lib/turnRouting.js";
+import { providerForTurn, effortForTurn, readsAttachedDocument, DOCUMENT_PROVIDER, SKETCH_PROVIDER, READ_PROVIDER } from "../src/lib/turnRouting.js";
 
 test("on Auto, a PDF or Word document is answered by Claude", () => {
   assert.equal(providerForTurn({ selected: "Auto", documentTurn: true }), "Claude Haiku 5.5");
@@ -21,6 +21,42 @@ test("a model the user picked always answers, document or not", () => {
 test("a sketch on Auto still goes to Sarvam; an ordinary turn stays on Auto", () => {
   assert.equal(providerForTurn({ selected: "Auto", sketch: true }), SKETCH_PROVIDER);
   assert.equal(providerForTurn({ selected: "Auto" }), "Auto");
+});
+
+test("reading an attached document on Auto uses Claude Sonnet 5.6", () => {
+  assert.equal(READ_PROVIDER, "Claude Sonnet 5.6");
+  assert.equal(providerForTurn({ selected: "Auto", readingDocument: true }), "Claude Sonnet 5.6");
+  assert.equal(providerForTurn({ selected: "Auto", readingDocument: true, hasImages: true }), "Claude Sonnet 5.6");
+  assert.equal(providerForTurn({ selected: "GPT-5.6 Sol", readingDocument: true }), "GPT-5.6 Sol");
+  assert.equal(providerForTurn({ selected: "Auto", documentTurn: true, readingDocument: true }), "Claude Haiku 5.5");
+  assert.equal(providerForTurn({ selected: "Auto", documentTurn: true, hasImages: true, readingDocument: true }), "Auto");
+});
+
+test("a follow-up about the attached order is the document; a new question is not", () => {
+  const history = [
+    { role: "user", content: "see this", files: [{ name: "senthur mur.txt", text: "Appeal order" }] },
+    { role: "assistant", content: "I read the first pages." },
+    { role: "user", content: "did they win the case?" },
+  ];
+  assert.equal(readsAttachedDocument({ history, query: "did they win the case?" }), true);
+  assert.equal(readsAttachedDocument({ history, query: "what are they saying in simple terms" }), true);
+  assert.equal(readsAttachedDocument({
+    history: history.slice(0, 2),
+    query: "capital of france",
+  }), false);
+  assert.equal(readsAttachedDocument({
+    files: [{ name: "senthur mur.txt", type: "text/plain" }],
+    query: "what does it say",
+  }), true);
+  assert.equal(readsAttachedDocument({
+    files: [{ name: "photo.jpg", type: "image/jpeg" }],
+    query: "what is this",
+  }), false);
+  assert.equal(readsAttachedDocument({
+    files: [{ name: "order.pdf", type: "text/plain" }],
+    query: "answer these as a pdf",
+    documentTurn: true,
+  }), false);
 });
 
 test("the document model is one the app sends to the server as an AI Router model", () => {

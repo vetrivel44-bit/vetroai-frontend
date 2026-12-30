@@ -6,7 +6,22 @@
 
 // Said with the document so the model answers from it, in the language the
 // user wrote in or any language they ask for, and never tells them to paste it.
-export const DOC_READ_RULE = "Answer from this document. Reply in the language the user wrote in, or in any language they ask for. When they ask for simple terms, use plain everyday words. Do not ask them to paste, retype or screenshot it.";
+// An order's decision is stated first. The pages given are the whole document
+// unless a line says some were cut, and a web search does not replace them.
+export const DOC_READ_RULE = "Answer from this document. Reply in the language the user wrote in, or in any language they ask for. When they ask for simple terms, use plain everyday words. Do not ask them to paste, retype or screenshot it. If it is an order, appeal or judgment, state the decision in the first sentence: who won, and whether it was allowed or dismissed. Every page given is the whole document unless a line says some pages were cut. Do not replace the document with a web search, and do not say you cannot tell when the order is in the pages.";
+
+// A long document has to fit in one message. The ending is kept: an appeal's
+// "allowed" or "dismissed" is usually the last page, and cutting the tail is
+// what made the model say it could not tell who won.
+export function fitDocument(text, limit = 18000) {
+  const body = String(text || "").trim();
+  const cap = Math.max(800, Number(limit) || 18000);
+  if (body.length <= cap) return body;
+  const note = "\n\n[…the middle of the document was left out so the ending still fits. The ending is part of the document.]\n\n";
+  const tail = Math.min(7000, Math.floor(cap * 0.4));
+  const head = Math.max(0, cap - tail - note.length);
+  return `${body.slice(0, head)}${note}${body.slice(body.length - tail)}`;
+}
 
 // How large to draw a PDF page. A normal page stays at 1.6 (sharp enough to
 // read). A scan whose page is already thousands of pixels is shrunk so the
@@ -51,18 +66,21 @@ export function pageWords(result) {
 
 // `readPage(index)` reads one already-rendered page and resolves to a lens
 // result (or throws). Pages are read a few at a time. Two failures stop the
-// rest: the caller then sends the pictures themselves to a model that can see.
+// pages in between, but the last page is always read: that is where an
+// order says allowed or dismissed. The caller sends the pictures themselves
+// when too little of the document could be read.
 export async function readScannedPages(pageCount, readPage, { concurrency = 2 } = {}) {
   const count = Math.max(0, Number(pageCount) || 0);
   const results = new Array(count);
   let next = 0;
   let failures = 0;
+  const last = count - 1;
   const worker = async () => {
     for (;;) {
-      if (failures >= 2) return;
       const index = next;
       next += 1;
       if (index >= count) return;
+      if (failures >= 2 && index !== last) continue;
       try {
         results[index] = await readPage(index);
       } catch {

@@ -251,6 +251,21 @@ test("Claude Haiku 5.5 is sent to AI Router", withFetch([OK], async (calls) => {
   assert.equal(airouter.displayName(airouter.HAIKU_MODEL), "Claude Haiku 5.5");
 }));
 
+test("Claude Sonnet 5.6 is sent to AI Router and keeps its name", withFetch([OK], async (calls) => {
+  assert.equal(airouter.modelFor("Claude Sonnet 5.6"), "anthropic/claude-sonnet-5.6");
+  assert.equal(airouter.modelFor("Claude Fable 5"), null);
+  await airouter.generateStream([{ role: "user", content: "hi" }], { airouterModel: airouter.modelFor("Claude Sonnet 5.6") });
+  assert.equal(calls[0].body.model, "anthropic/claude-sonnet-5.6");
+  assert.equal(airouter.displayName(airouter.SONNET_MODEL), "Claude Sonnet 5.6");
+}));
+
+test("keepModel lets Sonnet read the picture instead of switching to Haiku", withFetch([OK], async (calls) => {
+  await airouter.generateStream([
+    { role: "user", content: "Who won?", images: [{ mimeType: "image/png", data: "AAAA" }] },
+  ], { airouterModel: "anthropic/claude-sonnet-5.6", keepModel: true });
+  assert.equal(calls[0].body.model, "anthropic/claude-sonnet-5.6");
+}));
+
 test("a turn with a picture goes to Claude Haiku 5.5 as image_url parts", withFetch([OK], async (calls) => {
   await airouter.generateStream([
     { role: "system", content: "Be brief." },

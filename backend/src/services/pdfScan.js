@@ -4,7 +4,7 @@
 
 const zlib = require("zlib");
 
-const MAX_PAGES = 8;
+const MAX_PAGES = 20;
 const MAX_SIDE = 1400;
 const TIMEOUT_MS = 20000;
 
@@ -206,8 +206,21 @@ async function extractPdfImages(buffer, { maxPages = MAX_PAGES, maxSide = MAX_SI
     const doc = await task.promise;
     try {
       const shots = [];
-      const last = Math.min(doc.numPages || 0, maxPages);
-      for (let i = 1; i <= last && shots.length < 10; i += 1) {
+      const total = Math.min(doc.numPages || 0, maxPages);
+      const cap = 10;
+      const wanted = [];
+      if (total <= cap) {
+        for (let i = 1; i <= total; i += 1) wanted.push(i);
+      } else {
+        // More pages than can be attached. Keep the start and the end:
+        // the decision of an order is usually the last page.
+        const tail = 4;
+        const head = cap - tail;
+        for (let i = 1; i <= head; i += 1) wanted.push(i);
+        for (let i = total - tail + 1; i <= total; i += 1) if (!wanted.includes(i)) wanted.push(i);
+      }
+      for (const i of wanted) {
+        if (shots.length >= cap) break;
         const page = await doc.getPage(i);
         const images = await imagesOnPage(page, pdfjs);
         page.cleanup?.();
