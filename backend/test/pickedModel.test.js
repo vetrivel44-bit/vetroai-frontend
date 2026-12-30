@@ -14,6 +14,7 @@ searchController.searchWeb = async () => {
 const orchestrator = require("../src/services/AIOrchestrator");
 const providerManager = require("../src/services/ProviderManager");
 const groqAdapter = require("../src/providers/groqAdapter");
+const { config } = require("../src/config/env");
 
 const say = (text) => (async function* () {
   yield `data: ${JSON.stringify({ choices: [{ delta: { content: text } }] })}\n`;
@@ -76,8 +77,27 @@ test("Auto still moves on to another model when one times out", async (t) => {
   });
   const r = await ask("Auto", "Explain how tides work");
   assert.equal(r.ok, true);
-  assert.deepEqual(calls, ["openai/gpt-oss-20b", "zai/glm-4.7-flashx"], "Auto stays on AI Router: GPT-OSS 20B, then GLM-4.7 FlashX");
+  assert.deepEqual(calls, ["google/gemini-2.5-flash-lite", "anthropic/claude-haiku-5.5"], "Auto starts on the fast model, then Haiku");
   assert.equal(shownAnswer(r.events), "Fallback answer.");
+});
+
+test("an old Auto list that starts on GPT-OSS opens with the fast model, and a reply that hands the job back is finished by the next one", async (t) => {
+  const saved = config.airouterAutoModels;
+  config.airouterAutoModels = ["openai/gpt-oss-20b", "zai/glm-4.7-flashx", "openai/gpt-4.1-nano"];
+  t.after(() => { config.airouterAutoModels = saved; });
+  const calls = [];
+  withAdapters(t, {
+    airouter: { generateStream: async (_m, options) => {
+      calls.push(options?.airouterModel);
+      if (calls.length === 1) return say("Could you paste the text of the PDF so I can read it?");
+      return say("The appeal is allowed. They won.");
+    } },
+  });
+  const r = await ask("Auto", "what does the attached order say", { hasAttachments: true });
+  assert.equal(r.ok, true);
+  assert.deepEqual(calls, ["google/gemini-2.5-flash-lite", "openai/gpt-oss-20b"]);
+  assert.equal(shownAnswer(r.events), "The appeal is allowed. They won.");
+  assert.ok(r.events.some((e) => e.type === "status" && e.data === "Finishing the task…"));
 });
 
 test("Groq is first in Auto, except in design mode", (t) => {

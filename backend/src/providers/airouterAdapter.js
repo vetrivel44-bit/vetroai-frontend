@@ -334,9 +334,14 @@ function reasonsNatively() {
   return true;
 }
 
-// Its thinking can't be switched off (no reasoning_effort is sent, see send()),
-// and it counts against max_tokens: the orchestrator gives it room for both.
-function reasoningAlwaysOn() {
+// Models that write the answer straight away. Treating every AI Router model
+// as always-thinking made a short question wait out a large thinking budget,
+// and a model that only thought was asked to think again. GPT-OSS, DeepSeek
+// and GLM still think first, so they keep the room.
+function reasoningAlwaysOn(modelId) {
+  const id = String(modelId || "");
+  if (!id) return true;
+  if (/gemini-(?:2\.5|3\.1|3\.5)-flash-lite|gpt-4\.1-nano|claude-haiku-5\.5|qwen3\.7-flash|ling-3\.0-flash/i.test(id)) return false;
   return true;
 }
 

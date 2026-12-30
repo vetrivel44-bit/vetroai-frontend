@@ -71,9 +71,11 @@ test("the document model is one the app sends to the server as an AI Router mode
 // says "keep it short, 1 to 4 sentences" and gives a thinking model a small
 // budget, which is wrong for a whole question paper.
 
-test("a document request never runs at Low effort; other turns keep the effort picked", () => {
+test("a document request never runs at Low effort; a real job doesn't either", () => {
   assert.equal(effortForTurn({ selected: "quick", documentTurn: true }), "balanced");
   assert.equal(effortForTurn({ selected: undefined, documentTurn: true }), "balanced");
+  assert.equal(effortForTurn({ selected: "quick", query: "write a python function to sort a list" }), "balanced");
+  assert.equal(effortForTurn({ selected: "quick", query: "write it in short" }), "quick", "a short job stays short");
   assert.equal(effortForTurn({ selected: "deep", documentTurn: true }), "deep", "a higher choice is kept");
   assert.equal(effortForTurn({ selected: "max", documentTurn: true }), "max");
   assert.equal(effortForTurn({ selected: "quick" }), "quick", "an ordinary Low turn stays Low");

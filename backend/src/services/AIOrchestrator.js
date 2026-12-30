@@ -153,7 +153,21 @@ Code must run without errors the first time: every import and name defined, neve
 
 # CODE: OPTIMAL TIME COMPLEXITY
 Use the lowest time complexity known for the problem (hash maps, two pointers, binary search, heaps, DP...), never brute force when faster exists; correctness first. After algorithmic code add "Time: O(..) · Space: O(..)".`;
-// GPT-OSS sometimes thinks its answer through and stops without writing it.
+// A reply that gives the job back instead of doing it. One retry, on the next
+// model: the first one often stops here and the user is left to finish it.
+function handedTheWorkBack(text) {
+  const head = String(text || "").slice(0, 1500);
+  return /\b(?:paste|retype|copy (?:and|&) paste)\b/i.test(head)
+    || /\b(?:i (?:can'?t|cannot|am unable to)|unable to) (?:read|see|open|access|view) (?:the |this |that |your )?(?:document|pdf|file|page|image|attachment|scan|order|text)\b/i.test(head)
+    || /\b(?:please |could you )?(?:provide|send|upload|attach) (?:the |your |me the )?(?:full )?(?:text|document|pdf|file|content|pages)\b/i.test(head);
+}
+// A job to finish (not a greeting, not "keep it short"). Low effort's
+// "1 to 4 sentences" used to cut these off.
+function isJobToFinish(text) {
+  const q = String(text || "");
+  if (/\b(?:in short|briefly|keep it short|tl;?dr|one[- ]liner)\b/i.test(q)) return false;
+  return /\b(?:write|draft|compose|make|build|create|generate|fix|debug|solve|calculate|translate|summari[sz]e|convert|implement|refactor|design|code|program)\b/i.test(q);
+}
 const WRITE_IT_PROMPT = "You thought about this but wrote no answer. Write the complete answer to my message above now, as your reply to me.";
 const CONTINUE_PROMPT = "Your previous reply was cut off. Continue it exactly from where it stopped: do not repeat anything already written, do not restart or summarise, and keep any open code block or ```sketch block going.";
 
@@ -561,7 +575,10 @@ ${inlineVisuals && !lean ? CODE_RULES : CODE_RULES_SHORT}
 ---
 
 # THE AIM
-Every reply should read like it was written by a careful expert who respects the reader's time: the answer first, in plain language, with exactly as much structure as the content has and no decoration.`;
+Every reply should read like it was written by a careful expert who respects the reader's time: the answer first, in plain language, with exactly as much structure as the content has and no decoration.
+
+# FINISH THE TASK
+When the user gives you a job, do that job in this reply and finish it. A plan, an outline, or "I would start by" is not the task. Do not hand the work back: do not ask them to paste, retype, screenshot, or do the next step when you already have the file, the question, or enough to answer. If one detail is missing, finish everything you can and name only that gap. Never invent a live score, price, or news figure you were not given.`;
 
     // Mode-specific instructions
     if (mode === "debugger" || mode === "code") {
@@ -914,9 +931,11 @@ How to use them:
     const requestStartedAt = Date.now();
     const { messages, mode, provider: preferredProvider, memories } = params;
     let { options } = params;
-    // Auto answers only from AI Router, walking config.airouterAutoModels in
-    // order (GPT-OSS 20B, then GLM-4.7 FlashX, then GPT-4.1 Nano). Pictures go
-    // to AI Router's vision model. A model picked in the picker is unchanged.
+    // Auto answers only from AI Router. The first model is a fast one that
+    // finishes the job (Gemini 2.5 Flash Lite). A list that still starts on
+    // GPT-OSS or GLM-4.7 — slow, and they often think without writing the
+    // answer — is opened with that fast model. A model picked in the picker
+    // is unchanged. A picture stays on a model that can see it.
     const onAuto = !preferredProvider || ["auto", "undefined"].includes(String(preferredProvider).toLowerCase());
     // A document already in the chat (this turn's file, or a follow-up about
     // it) is answered from the document. On Auto that is Gemini 2.5 Flash Lite
@@ -926,6 +945,9 @@ How to use them:
     let autoModels = onAuto && params.voiceMode !== true && mode !== "computer_use" && providerManager.isConfigured("airouter")
       ? [...(config.airouterAutoModels || [])].filter(Boolean) : [];
     const docId = config.airouterDocModel || airouterAdapter.DOC_MODEL;
+    if (autoModels.length && /(?:^|\/)(?:gpt-oss|glm-4\.7)/i.test(autoModels[0]) && autoModels[0] !== docId) {
+      autoModels = [docId, ...autoModels.filter((id) => id !== docId)];
+    }
     const sonnetId = airouterAdapter.SONNET_MODEL;
     const readWithDoc = onAuto && aboutDoc && params.voiceMode !== true && mode !== "computer_use" && providerManager.isConfigured("airouter");
     if (readWithDoc) autoModels = [docId, ...autoModels.filter((id) => id !== docId)];
@@ -1709,7 +1731,7 @@ How to use them:
         // gets room for both; only what it writes is billed.
         // (Not for a drawing, which is kept lean and bounded, nor a model that
         // can switch its thinking off, like Sarvam: that one retries without.)
-        const thinksAlways = !voiceMode && Boolean(adapter.reasoningAlwaysOn?.()) && !options?.drawing;
+        const thinksAlways = !voiceMode && Boolean(adapter.reasoningAlwaysOn?.(options?.airouterModel)) && !options?.drawing;
         const effortMin = reasoningMinTokens(options?.effort);
         const attemptOptions = thinksAlways
           ? { ...options, maxTokens: Math.max(Number(options?.maxTokens) || 0, effortMin) }
@@ -1718,7 +1740,11 @@ How to use them:
             : options;
         const streamPromise = adapter.generateStream(attemptMessages, attemptOptions);
         // A slow-starting model (Sarvam 105B) sets its own start budget.
-        const attemptTimeout = needsVision ? VISION_ATTEMPT_TIMEOUT_MS : (adapter.startTimeoutMs?.() || ATTEMPT_TIMEOUT_MS);
+        const attemptTimeout = needsVision
+          ? VISION_ATTEMPT_TIMEOUT_MS
+          : thinksAlways
+            ? (adapter.startTimeoutMs?.() || ATTEMPT_TIMEOUT_MS)
+            : Math.min(adapter.startTimeoutMs?.() || ATTEMPT_TIMEOUT_MS, aboutDoc ? 45000 : 20000);
         const stream = await withTimeout(streamPromise, attemptTimeout, "Stream generation timeout");
         
         if (!stream) throw new Error("Provider returned empty stream");
@@ -1852,6 +1878,22 @@ How to use them:
                 : `\n\n[CODE EXECUTION RESULTS]\nYou ran code to answer this question. Here are the results:\n${resultText}\n\nNow write your answer to the user using these computed results. Do NOT include any run_code blocks — just give the final answer with the numbers/data from the execution. ${CODE_ANSWER_PROMPT}`),
             }, res);
           }
+        }
+
+        // The model described the job and handed it back ("paste the text",
+        // "I can't read the file"). Once, the next model finishes it.
+        if (!params._retriedHandback && autoOnRouter && autoModels[autoIndex + 1]
+          && handedTheWorkBack(soFar) && (aboutDoc || params.hasAttachments || isJobToFinish(userQuery))
+          && !params.signal?.aborted) {
+          params._retriedHandback = true;
+          logger.info("AIOrchestrator.handedBack", { reqId, provider: currentProviderName, model: options?.airouterModel || null });
+          this.sendVetroEvent(res, "clear", "");
+          this.sendVetroEvent(res, "status", "Finishing the task…");
+          autoIndex += 1;
+          options = { ...options, airouterModel: autoModels[autoIndex], keepModel: true };
+          attempts--;
+          attemptedProviders.delete(currentProviderName);
+          continue;
         }
 
         // Answered from memory and said that memory is out of date ("as of my
@@ -2825,3 +2867,5 @@ module.exports.withSearchInQuestion = withSearchInQuestion;
 // Tests shorten the pause between Sarvam retries.
 module.exports.setPickedAloneRetryDelay = (ms) => { pickedAloneRetryDelayMs = ms; };
 module.exports.setSearchWeb = (fn) => { const previous = searchWeb; searchWeb = fn; return previous; };
+module.exports.handedTheWorkBack = handedTheWorkBack;
+module.exports.isJobToFinish = isJobToFinish;

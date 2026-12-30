@@ -19,13 +19,16 @@ export const READ_PROVIDER = "Gemini 2.5 Flash Lite";
 export const SKETCH_PROVIDER = "Sarvam 105B";
 
 // How hard a turn works. Low tells the model "keep it short, 1 to 4
-// sentences" and gives a thinking model (Claude Haiku on AI Router) a small
-// budget: wrong for a whole document (a question paper's answers), where it
-// meant a short, cut-off or empty reply. A document request runs at Medium
-// at least. Voice turns stay Low, and a higher choice is kept.
-export function effortForTurn({ selected, voice = false, documentTurn = false }) {
+// sentences", which cuts off a real job (write this, fix this, translate
+// this). Those run at Medium unless the user asked for it short. Voice
+// stays Low, and a higher choice is kept.
+const JOB = /\b(?:write|draft|compose|make|build|create|generate|fix|debug|solve|calculate|translate|summari[sz]e|convert|implement|refactor|design|code|program)\b/i;
+const ASKED_SHORT = /\b(?:in short|briefly|keep it short|tl;?dr|one[- ]liner)\b/i;
+
+export function effortForTurn({ selected, voice = false, documentTurn = false, query = "" }) {
   if (voice) return "quick";
-  if (documentTurn && (!selected || selected === "quick")) return "balanced";
+  const job = documentTurn || (JOB.test(query) && !ASKED_SHORT.test(query));
+  if (job && (!selected || selected === "quick")) return "balanced";
   return selected;
 }
 

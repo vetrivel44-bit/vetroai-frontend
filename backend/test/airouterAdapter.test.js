@@ -251,6 +251,13 @@ test("Claude Haiku 5.5 is sent to AI Router", withFetch([OK], async (calls) => {
   assert.equal(airouter.displayName(airouter.HAIKU_MODEL), "Claude Haiku 5.5");
 }));
 
+test("a fast model is not treated as always-thinking; GPT-OSS still is", () => {
+  assert.equal(airouter.reasoningAlwaysOn("google/gemini-2.5-flash-lite"), false);
+  assert.equal(airouter.reasoningAlwaysOn("anthropic/claude-haiku-5.5"), false);
+  assert.equal(airouter.reasoningAlwaysOn("openai/gpt-oss-20b"), true);
+  assert.equal(airouter.reasoningAlwaysOn(), true);
+});
+
 test("Claude Sonnet 5.6 is sent to AI Router and keeps its name", withFetch([OK], async (calls) => {
   assert.equal(airouter.modelFor("Claude Sonnet 5.6"), "anthropic/claude-sonnet-5.6");
   assert.equal(airouter.modelFor("Claude Fable 5"), null);

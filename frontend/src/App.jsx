@@ -7758,7 +7758,7 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
     const pickedMode = researchPlugin && !filesData ? "deep_search" : autoModeFor({ query: typeof lastUserMessage?.content === "string" ? lastUserMessage.content : "", files: filesData, forced: selectedModeRef.current });
     const selectedMode = voiceTurn && pickedMode !== "web_search" ? "normal" : pickedMode;
     // A whole document never runs at Low effort (lib/turnRouting.js).
-    const turnEffort = effortForTurn({ selected: selectedEffort, voice: voiceTurn, documentTurn: filesAskedBy(lastUserMessage).some((f) => f === "pdf" || f === "docx") });
+    const turnEffort = effortForTurn({ selected: selectedEffort, voice: voiceTurn, documentTurn: filesAskedBy(lastUserMessage).some((f) => f === "pdf" || f === "docx"), query: typeof lastUserMessage?.content === "string" ? lastUserMessage.content : "" });
     const autoSearch = autoWebSearchRef.current || voiceTurn;
     const isWebMode = selectedMode === "web_search";
     const isDeepSearch = selectedMode === "deep_search";

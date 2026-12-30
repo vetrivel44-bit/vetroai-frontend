@@ -86,10 +86,12 @@ module.exports = {
     // $0.10 in / $0.40 out per million tokens. Sonnet 5.6 was the same job at $2 / $10.
     airouterDocModel:    getEnv("AIROUTER_DOC_MODEL",    "google/gemini-2.5-flash-lite"),
     airouterQwenModel:   getEnv("AIROUTER_QWEN_MODEL",   "alibaba/qwen3.7-flash"),
-    // Auto answers only from AI Router, with these models in order: the first
-    // that answers wins, the next is tried when one fails (the owner's choice).
-    // Pictures on Auto go to AI Router's vision model (airouterVisionModel).
-    airouterAutoModels:  getEnv("AIROUTER_AUTO_MODELS",  "openai/gpt-oss-20b,zai/glm-4.7-flashx,openai/gpt-4.1-nano")
+    // Auto answers only from AI Router, fastest model that still finishes the
+    // job first (Gemini 2.5 Flash Lite), then Haiku, then Nano. GPT-OSS 20B
+    // and GLM-4.7 thought for a long time and often stopped without the answer.
+    // A server that still lists those first is moved onto the fast model in
+    // AIOrchestrator. Pictures stay on a model that can see them.
+    airouterAutoModels:  getEnv("AIROUTER_AUTO_MODELS",  "google/gemini-2.5-flash-lite,anthropic/claude-haiku-5.5,openai/gpt-4.1-nano")
       .split(",").map((m) => m.trim()).filter(Boolean),
     // Reads pictures when a turn carrying images comes to AI Router (second
     // after Gemini): Claude Haiku 5.5, about $0.10 in / $0.50 out per million.
