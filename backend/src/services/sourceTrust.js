@@ -135,7 +135,58 @@ function annotateTrust(results, query = "") {
   return (results || []).map((result) => ({ ...result, trust: judgeSource(result, query).tier }));
 }
 
-/** A note for the model: which numbered sources to believe, and which are the sites for this subject. */
+function spreadSources(results, limit = 8) {
+  const lists = [];
+  const seen = new Map();
+  for (const result of results || []) {
+    const host = sourceHost(result) || result?.url || "";
+    if (!seen.has(host)) {
+      seen.set(host, []);
+      lists.push(seen.get(host));
+    }
+    seen.get(host).push(result);
+  }
+  const out = [];
+  for (let i = 0; out.length < limit; i++) {
+    let added = false;
+    for (const list of lists) {
+      if (!list[i]) continue;
+      out.push(list[i]);
+      added = true;
+      if (out.length >= limit) break;
+    }
+    if (!added) break;
+  }
+  return out;
+}
+
+/** Figures repeated across different sites. The same site counted twice is still one vote. */
+function agreementNote(results) {
+  const byHost = new Map();
+  for (const result of results || []) {
+    const host = sourceHost(result);
+    if (!host) continue;
+    const text = `${result.title || ""} ${result.snippet || result.content || result.description || ""}`;
+    if (!byHost.has(host)) byHost.set(host, new Set());
+    const bag = byHost.get(host);
+    for (const match of text.matchAll(/(\d+(?:,\d{3})*(?:\.\d+)?)\s*(%|percent|crore|lakh|million|billion)\b/gi)) {
+      bag.add(match[0].replace(/,/g, "").replace(/\s+/g, "").toLowerCase());
+    }
+    for (const match of text.matchAll(/(?:₹|\$|€|£)\s*\d+(?:,\d{3})*(?:\.\d+)?/g)) {
+      bag.add(match[0].replace(/,/g, "").replace(/\s+/g, ""));
+    }
+  }
+  const hosts = [...byHost.keys()];
+  if (hosts.length < 2) return "";
+  const counts = new Map();
+  for (const figures of byHost.values()) for (const figure of figures) counts.set(figure, (counts.get(figure) || 0) + 1);
+  const repeated = [...counts.entries()].filter(([, n]) => n >= 2).sort((a, b) => b[1] - a[1]).slice(0, 6);
+  if (!repeated.length) {
+    return `**Agreement**: ${hosts.length} different sites were read. No figure is repeated across them. Do not treat several pages from one site as a majority. Use what most of the sites say in words; if they conflict and none has a majority, say they disagree.`;
+  }
+  const line = repeated.map(([figure, n]) => `${figure} — ${n} of ${hosts.length} sites`).join("; ");
+  return `**Agreement** (${hosts.length} different sites): ${line}. The answer follows the figure most sites state. A figure on only one site does not override the others. If the sites split with no majority, say so instead of picking one.`;
+}
 function trustNote(results, numbers = [], query = "") {
   const rows = (results || []).map((result, i) => ({ n: numbers[i] || i + 1, ...judgeSource(result, query) })).filter((row) => row.host);
   if (!rows.length) return "";
@@ -144,7 +195,7 @@ function trustNote(results, numbers = [], query = "") {
   const where = subject
     ? `This question is about ${subject.label}. Look it up on the sites that keep that record (${domainsFor(query).join(", ")}), and prefer a primary site over a general news page.`
     : "Only official sites and established outlets are included.";
-  return `**Source check** (use this when you decide what is real): ${line}. ${where} A claim that is not on these pages is not a fact: leave it out. When two trusted sources disagree, say so instead of picking one silently.`;
+  return `**Source check** (use this when you decide what is real): ${line}. ${where} Read all of these, not one or two. The answer is what the majority of different sites say. Pages from the same site count once. One site does not override several others that agree. If there is no majority, say they disagree and give both sides. A claim that is not on these pages is not a fact: leave it out.`;
 }
 
-module.exports = { judgeSource, annotateTrust, trustNote, onlyTrusted, sourceHost, TRUSTED_DOMAINS, subjectFor, domainsFor };
+module.exports = { judgeSource, annotateTrust, trustNote, onlyTrusted, sourceHost, TRUSTED_DOMAINS, subjectFor, domainsFor, spreadSources, agreementNote };

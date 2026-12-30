@@ -13,19 +13,19 @@
 // research: DeepSearch (agenticSearchService options; balanced = its defaults).
 const PROFILES = {
   quick: {
-    web: { depth: "basic", maxResults: 5, fullPages: 1, pageChars: 2000, readPages: 0, timeoutMs: 10000 },
+    web: { depth: "basic", maxResults: 8, fullPages: 6, pageChars: 1800, readPages: 4, timeoutMs: 14000 },
     research: { maxAngles: 3, maxRounds: 1, maxQueries: 10, followUpQueries: 2, verifyClaims: 1, readPages: 5, maxSources: 12, contextChars: 26000, searchDepth: "basic", resultsPerQuery: 5 },
   },
   balanced: {
-    web: { depth: "basic", maxResults: 8, fullPages: 3, pageChars: 3000, readPages: 2, timeoutMs: 10000 },
+    web: { depth: "basic", maxResults: 12, fullPages: 8, pageChars: 2200, readPages: 6, timeoutMs: 18000 },
     research: { searchDepth: "basic", resultsPerQuery: 6 },
   },
   deep: {
-    web: { depth: "advanced", maxResults: 10, fullPages: 5, pageChars: 4000, readPages: 3, timeoutMs: 16000 },
+    web: { depth: "advanced", maxResults: 14, fullPages: 10, pageChars: 2500, readPages: 8, timeoutMs: 24000 },
     research: { maxAngles: 6, maxRounds: 3, maxQueries: 32, followUpQueries: 5, verifyClaims: 6, readPages: 16, maxSources: 30, contextChars: 50000, searchDepth: "advanced", resultsPerQuery: 7 },
   },
   max: {
-    web: { depth: "advanced", maxResults: 12, fullPages: 6, pageChars: 5000, readPages: 4, timeoutMs: 18000 },
+    web: { depth: "advanced", maxResults: 16, fullPages: 12, pageChars: 2800, readPages: 10, timeoutMs: 28000 },
     research: { maxAngles: 7, maxRounds: 4, maxQueries: 40, followUpQueries: 6, verifyClaims: 8, readPages: 20, maxSources: 36, contextChars: 56000, searchDepth: "advanced", resultsPerQuery: 8 },
   },
 };

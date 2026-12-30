@@ -33,7 +33,7 @@ test("search effort: searchWeb asks Tavily for the effort's depth and page text"
   const realExports = require.cache[tavilyPath].exports;
   const calls = [];
   const content = "x".repeat(6000);
-  require.cache[tavilyPath].exports = { tavily: () => ({ search: async (_q, opts) => { calls.push(opts); return { results: Array.from({ length: opts.maxResults }, (_, i) => ({ title: `T${i}`, url: `https://e${i}.test/`, content })) }; } }) };
+  require.cache[tavilyPath].exports = { tavily: () => ({ search: async (_q, opts) => { calls.push(opts); return { results: Array.from({ length: opts.maxResults }, (_, i) => ({ title: `Capital of France ${i}`, url: `https://en.wikipedia.org/wiki/Paris_${i}`, content })) }; } }) };
   const prevKey = config.tavilyApiKey;
   config.tavilyApiKey = "test";
   try {
@@ -44,13 +44,13 @@ test("search effort: searchWeb asks Tavily for the effort's depth and page text"
     const quick = await fresh.searchWeb("which city is the capital of france", { effort: "quick" });
     const max = await fresh.searchWeb("which city is the capital of france", { effort: "max" });
     assert.equal(calls[0].searchDepth, "basic");
-    assert.equal(calls[0].maxResults, 5);
+    assert.equal(calls[0].maxResults, 10);
     assert.equal(calls[1].searchDepth, "advanced");
-    assert.equal(calls[1].maxResults, 12);
-    assert.equal((quick.context.match(/From result \[/g) || []).length, 1);
-    assert.equal((max.context.match(/From result \[/g) || []).length, 6);
+    assert.equal(calls[1].maxResults, 15);
+    assert.equal((quick.context.match(/From result \[/g) || []).length, 6);
+    assert.equal((max.context.match(/From result \[/g) || []).length, 12);
     assert.equal(calls[0].includeRawContent, "text", "page text is asked for");
-    assert.ok(max.context.length > quick.context.length * 3);
+    assert.ok(max.context.length > quick.context.length);
   } finally {
     require.cache[tavilyPath].exports = realExports;
     config.tavilyApiKey = prevKey;

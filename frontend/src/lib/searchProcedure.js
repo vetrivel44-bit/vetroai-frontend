@@ -6,20 +6,20 @@ export const SEARCH_PROCEDURES = {
   quick: [
     { id: "aim", label: "Focusing the question" },
     { id: "search", label: "Searching the sites meant for this" },
-    { id: "read", label: "Reading the best page" },
+    { id: "read", label: "Reading many pages" },
     { id: "answer", label: "Writing a short answer" },
   ],
   balanced: [
     { id: "aim", label: "Working out what to look up" },
     { id: "search", label: "Searching the sites meant for this" },
-    { id: "read", label: "Opening the strongest pages" },
-    { id: "check", label: "Checking the sources agree" },
+    { id: "read", label: "Reading many pages" },
+    { id: "check", label: "Taking what most sources say" },
     { id: "answer", label: "Writing the answer" },
   ],
   deep: [
     { id: "plan", label: "Breaking the question into parts" },
     { id: "search", label: "Searching each part on trusted sites" },
-    { id: "read", label: "Reading the pages, official sources first" },
+    { id: "read", label: "Reading many pages on each part" },
     { id: "weigh", label: "Dropping anything that is not a trusted site" },
     { id: "check", label: "Keeping only what the sources support" },
     { id: "answer", label: "Writing from the sources that hold up" },
@@ -27,7 +27,7 @@ export const SEARCH_PROCEDURES = {
   max: [
     { id: "plan", label: "Planning the research" },
     { id: "search", label: "Searching each angle on trusted sites" },
-    { id: "read", label: "Reading primary and official sources first" },
+    { id: "read", label: "Reading many pages from each angle" },
     { id: "weigh", label: "Keeping only official and established sources" },
     { id: "verify", label: "Checking the key claims against each other" },
     { id: "answer", label: "Writing the answer, and what is still uncertain" },

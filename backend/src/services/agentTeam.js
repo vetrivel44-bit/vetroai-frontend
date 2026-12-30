@@ -213,7 +213,7 @@ function agentPrompt({ agent, agents, query, clockText, canSearch }) {
     `The whole request, for context only:\n${String(query).slice(0, 1500)}`,
     `How to work:
 - Bring back exactly what the task asks, with specifics: names, figures, dates, places. Under 300 words, plain short points, no introduction and no closing.
-- Current or specific facts (prices, timings, scores, who holds a role) come only from the search results. Cite them with their numbers, like [3]. The newest dated result wins.
+- Current or specific facts (prices, timings, scores, who holds a role) come only from the search results. Cite them with their numbers, like [3]. The majority of the different sites wins, and the newest date breaks a tie.
 - Never invent a name, price, date or link. Say in a few words what you couldn't confirm. An estimate of your own is labelled "estimate"; a price another agent found is used as it is, never replaced by a guess.
 - Settled, well-known facts may come from what you know.
 - A journey's times: departure and arrival of one and the same service, as the results give them. A list's first and last bus are departures, not an arrival.${/break.?even|profit/i.test(`${agent.name} ${agent.task}`) ? `\n- ${BREAK_EVEN}` : ""}`,

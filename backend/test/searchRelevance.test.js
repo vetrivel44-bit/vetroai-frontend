@@ -40,17 +40,27 @@ test("newness decides between results that match as well, not over a better matc
   assert.deepEqual(rankResults([freshOffTopic, old, fresh], "x", "day", now).map((r) => r.url), ["fresh", "old", "off"]);
 });
 
-test("a window that finds only unrelated pages is widened, and both searches' results are used", async () => {
+test("a thin dated search is widened, and the sites for the subject are read too", async () => {
   const asked = [];
   const search = async (q, options) => {
-    asked.push(options.timeRange || null);
-    return options.timeRange === "week"
-      ? { answer: "about mangoes", results: [{ title: "iPhone 17 price cut", url: "new", score: 0.6 }, ...[1, 2, 3].map((i) => ({ title: "Mango", url: `m${i}`, score: 0.05 }))] }
-      : { answer: "x", results: [{ title: "iPhone 17 price", url: "official", score: 0.9 }, { title: "iPhone 17 price cut", url: "new", score: 0.6 }] };
+    asked.push(options.includeDomains ? "sites" : (options.timeRange || "open"));
+    if (options.timeRange === "week") {
+      return { answer: "about mangoes", results: [{ title: "Mango harvest", url: "https://www.bbc.com/mango", score: 0.2 }] };
+    }
+    if (options.includeDomains?.[0] === "gsmarena.com") {
+      return { answer: "", results: [{ title: "iPhone 17 price", url: "https://www.gsmarena.com/iphone_17.php", score: 0.8 }] };
+    }
+    return { answer: "x", results: [
+      { title: "iPhone 17 price", url: "https://www.reuters.com/iphone-17-price", score: 0.9 },
+      { title: "iPhone 17 price cut", url: "https://www.thehindu.com/iphone-17", score: 0.7 },
+    ] };
   };
   const res = await searchInWindows(search, "iphone 17 price", { maxResults: 8 }, 5000);
-  assert.deepEqual(asked, ["week", "year"]);
-  assert.deepEqual(res.results.map((r) => r.url).sort(), ["new", "official"]);
+  assert.deepEqual(asked.slice(0, 3), ["sites", "week", "year"]);
+  const urls = res.results.map((r) => r.url);
+  assert.ok(urls.includes("https://www.gsmarena.com/iphone_17.php"));
+  assert.ok(urls.includes("https://www.reuters.com/iphone-17-price"));
+  assert.ok(!urls.some((url) => url.includes("mango")));
 });
 
 test("nothing on the subject gives no results and no summary to repeat", async () => {

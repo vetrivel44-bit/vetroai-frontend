@@ -8,7 +8,7 @@ const { config } = require("../config/env");
 const { describeClock } = require("../services/clockService");
 const { webSearchProfile } = require("../services/searchEffort");
 const { searchProcedure } = require("../services/searchProcedure");
-const { annotateTrust, trustNote, onlyTrusted, TRUSTED_DOMAINS, subjectFor, domainsFor } = require("../services/sourceTrust");
+const { annotateTrust, trustNote, onlyTrusted, TRUSTED_DOMAINS, subjectFor, domainsFor, spreadSources, agreementNote } = require("../services/sourceTrust");
 const { relevantPassages } = require("../services/searchPassages");
 const { relevantResults, dropUnrelated, rankResults, resultDate, wordMatch } = require("../services/searchRelevance");
 const {
@@ -48,18 +48,21 @@ async function searchInWindows(search, query, baseOptions, timeoutMs) {
   // and established pages fill in only when those are thin. Blogs and unknown
   // sites are dropped either way.
   const subject = subjectFor(q);
+  const openRange = freshness.timeRange || null;
+  const wider = freshness.timeRange ? WIDER[freshness.timeRange] : null;
+  // Subject sites first, then the open web, so the answer is not taken from
+  // two pages. A later pass runs only while fewer than eight sites are in.
   const windows = [];
   if (subject) windows.push("subject-sites");
-  windows.push(freshness.timeRange || null);
-  if (freshness.timeRange && WIDER[freshness.timeRange]) windows.push(WIDER[freshness.timeRange]);
+  windows.push(openRange);
+  if (wider) windows.push(wider);
   windows.push("trusted-domains");
 
   let last = null;
   let found = [];
   for (const window of windows) {
-    if (window === "trusted-domains") {
-      if (found.length >= 2) break;
-    } else if (window !== "subject-sites" && found.length >= 3) break;
+    const always = window === "subject-sites" || window === openRange;
+    if (!always && found.length >= 8) break;
     const options = { ...baseOptions, maxResults: Math.min(15, Math.max(keep, 10)) };
     if (window === "subject-sites") options.includeDomains = domainsFor(q);
     else if (window === "trusted-domains") options.includeDomains = TRUSTED_DOMAINS;
@@ -83,7 +86,7 @@ async function searchInWindows(search, query, baseOptions, timeoutMs) {
     }
   }
   if (!last) return null;
-  const results = rankResults(found, q, freshness.timeRange).slice(0, keep);
+  const results = spreadSources(rankResults(found, q, freshness.timeRange), keep);
   return { ...last, answer: results.length ? last.answer : "", results };
 }
 
@@ -212,7 +215,7 @@ async function searchKeyless(question) {
     const q = clipQuery(asked);
     for (const [name, run] of providers) {
       const results = onlyTrusted(dropUnrelated(await run(q, freshness), query), query);
-      if (results.length) return { provider: name, results: rankResults(results, query, freshness.recent ? freshness.timeRange : null) };
+      if (results.length) return { provider: name, results: spreadSources(rankResults(results, query, freshness.recent ? freshness.timeRange : null), 12) };
     }
   }
   return { provider: null, results: [] };
@@ -264,7 +267,7 @@ function datedLabel(r) {
 // Searches of one question: at most this many, so it stays quick and cheap.
 const MAX_QUERIES = 4;
 // Sources given to the model and shown; the numbers are the same in both.
-const MAX_SOURCES = 12;
+const MAX_SOURCES = 16;
 
 /**
  * For an open question ("tell about the ai wedding"): what the news has on
@@ -323,7 +326,7 @@ async function searchWeb(query, { clock, effort, queries = [], question = "", nu
   const snippets = [];
   snippets.push(`**Search Date**: ${todayStr} | **Searched**: ${searches.map((q) => `"${q}"`).join(", ")}`);
   if (wantsNow) {
-    snippets.push("This question is about what is true now: for the current value, use the source with the newest date. A page from an earlier month that says \"current\" was right only then.");
+    snippets.push("This question is about what is true now: use the figure most of the sources agree on, and prefer the newer pages when the dates differ. One newer page does not override several others.");
   }
 
   // ── Try Tavily first ──────────────────────────────────────────────────────
@@ -348,7 +351,7 @@ async function searchWeb(query, { clock, effort, queries = [], question = "", nu
     const orgText = picked.map(({ r }, i) =>
       `[${number[i]}] **${r.title}**${datedLabel(r)}\n${r.snippet || r.content?.slice(0, 300) || "(no snippet)"}\n${r.url}`
     ).join("\n\n");
-    snippets.push("**Trusted sources only**: every page below is an official site or an established outlet. Blogs, social posts and unknown sites were dropped. Use only these pages.");
+    snippets.push("**Many sources**: these pages were all read. The answer is what most of the different sites say. Several pages from one site count as one.");
     snippets.push(`**Web Results**:\n\n${orgText}`);
 
     // From the top pages, the passages that answer the question (not the
@@ -365,6 +368,8 @@ async function searchWeb(query, { clock, effort, queries = [], question = "", nu
     // The page text stays here: only the passages above go on.
     const results = annotateTrust(picked.map(({ r: { rawContent, raw_content, ...r } }) => r), question || query);
     const note = trustNote(results, number, question || query);
+    const agreement = agreementNote(results);
+    if (agreement) snippets.push(agreement);
     if (note) snippets.push(note);
     move(has("verify") ? "verify" : has("weigh") ? "weigh" : "check");
     return { context: snippets.join("\n\n---\n\n"), results };
@@ -384,8 +389,10 @@ async function searchWeb(query, { clock, effort, queries = [], question = "", nu
   const orgText = trusted.map((r, i) =>
     `[${number[i]}] **${r.title}**${datedLabel(r)}\n${r.description || "(no snippet)"}\n${r.url}`
   ).join("\n\n");
-  snippets.push("**Trusted sources only**: every page below is an official site or an established outlet. Blogs, social posts and unknown sites were dropped. Use only these pages.");
+  snippets.push("**Many sources**: these pages were all read. The answer is what most of the different sites say. Several pages from one site count as one.");
   snippets.push(`**Web Results for "${query}"**:\n\n${orgText}`);
+  const agreement = agreementNote(trusted);
+  if (agreement) snippets.push(agreement);
   const note = trustNote(trusted, number, question || query);
   if (note) snippets.push(note);
 

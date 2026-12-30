@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { judgeSource, trustNote, onlyTrusted, subjectFor } = require("../src/services/sourceTrust");
+const { judgeSource, trustNote, onlyTrusted, subjectFor, spreadSources, agreementNote } = require("../src/services/sourceTrust");
 const { rankResults } = require("../src/services/searchRelevance");
 const { searchProcedure } = require("../src/services/searchProcedure");
 
@@ -86,4 +86,19 @@ test("each subject is looked up on the sites that keep that record, and those ra
   const note = trustNote([{ url: "https://www.imdb.com/title/tt1" }], [1], "Inception cast");
   assert.match(note, /primary for this/);
   assert.match(note, /films/);
+});
+
+test("many sites are read, and the repeated figure is the one most sites give", () => {
+  const pages = [
+    { url: "https://www.gsmarena.com/a", title: "iPhone", snippet: "The phone is priced at $999." },
+    { url: "https://www.gsmarena.com/b", title: "iPhone again", snippet: "priced at $999" },
+    { url: "https://www.reuters.com/a", title: "iPhone", snippet: "Apple set the price at $999." },
+    { url: "https://www.bbc.com/a", title: "iPhone", snippet: "The price is $999." },
+    { url: "https://www.thehindu.com/a", title: "iPhone", snippet: "One shop asked $799." },
+  ];
+  const spread = spreadSources(pages, 4).map((r) => new URL(r.url).hostname.replace(/^www\./, ""));
+  assert.deepEqual(spread, ["gsmarena.com", "reuters.com", "bbc.com", "thehindu.com"]);
+  const note = agreementNote(pages);
+  assert.match(note, /\$999 — 3 of 4 sites/);
+  assert.match(note, /majority/);
 });
