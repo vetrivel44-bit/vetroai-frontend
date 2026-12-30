@@ -655,7 +655,7 @@ ipcMain.handle("computer:youtube-play", async (_event, action) => {
 
   const clickFirstVideo = async () => {
     if (!youtubeWindow || youtubeWindow.isDestroyed()) return false;
-    const script = '(() => { const target = document.querySelector("ytd-video-renderer a#thumbnail, ytd-video-renderer a#video-title"); if (!target) return false; target.click(); return true; })()';
+    const script = '(() => { const cards = [...document.querySelectorAll("ytd-video-renderer")]; const card = cards.find((el) => !/sponsored/i.test((el.innerText || "").slice(0, 180))) || cards[0]; const target = card && card.querySelector("a#thumbnail, a#video-title"); if (!target) return false; target.click(); return true; })()';
     return youtubeWindow.webContents.executeJavaScript(script, true).catch(() => false);
   };
 

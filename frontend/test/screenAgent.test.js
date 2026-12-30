@@ -41,6 +41,9 @@ test("a song left to VetroAI is a real song, not a search for those words", () =
   for (const q of ["a song what you like", "song what you like", "what you like", "any song", "something you like", ""]) {
     assert.equal(youtubePlayQuery(q, day), picked, q);
   }
+  const tamil = youtubePlayQuery("tamil song that u like", day);
+  assert.notEqual(tamil, "tamil song that u like");
+  assert.ok(["Vaathi Coming", "Rowdy Baby", "Why This Kolaveri Di", "Arabic Kuthu", "Enjoy Enjaami"].includes(tamil), tamil);
   assert.equal(youtubePlayQuery("believer", day), "believer");
   assert.equal(youtubePlayQuery("the believer", day), "believer");
   assert.ok(["Shape of You Ed Sheeran", "Blinding Lights The Weeknd", "Kesariya Brahmastra", "Believer Imagine Dragons", "Apna Bana Le"].includes(picked));

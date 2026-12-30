@@ -24,7 +24,7 @@ export const GRID_INSTRUCTIONS = `Coordinates are on a 0-${GRID} grid over the s
  * (1.2.0 on): one sure step instead of Start, typing a name and Enter, which
  * went wrong when the search box opened on another tab or a letter was lost.
  */
-export const OPEN_INSTRUCTIONS = `One more action is allowed here, whatever else you were told about the list of actions: {"action": "open", "app": "Google Chrome"} opens an installed app by its name, and {"action": "open", "url": "https://example.com"} opens a web address in the default browser. To open an app or a website, always use "open" first; do not press META and type its name unless "open" failed. After "open", the next screenshot shows the app; use "wait" if it is still loading. To search, go straight to the results in one step instead of clicking a search box and typing: {"action": "open", "url": "https://www.google.com/search?q=apj+abdul+kalam"} for the web, "https://www.youtube.com/results?search_query=..." for YouTube, "https://www.amazon.in/s?k=..." for Amazon. To play a video on YouTube, use {"action": "open", "youtube": "what to search for"}: it finds the top video and opens it already playing, so there is no thumbnail to click. A browser named in the goal ("in chrome") is opened with "open" first, then the search address goes in its address bar (CTRL+L, type it, ENTER).`;
+export const OPEN_INSTRUCTIONS = `One more action is allowed here, whatever else you were told about the list of actions: {"action": "open", "app": "Google Chrome"} opens an installed app by its name, and {"action": "open", "url": "https://example.com"} opens a web address in the default browser. To open an app or a website, always use "open" first; do not press META and type its name unless "open" failed. After "open", the next screenshot shows the app; use "wait" if it is still loading. To search, go straight to the results in one step instead of clicking a search box and typing: {"action": "open", "url": "https://www.google.com/search?q=apj+abdul+kalam"} for the web, "https://www.youtube.com/results?search_query=..." for YouTube, "https://www.amazon.in/s?k=..." for Amazon. To play a video on YouTube, use {"action": "open", "youtube": "the real title"}: it finds the top video and opens it already playing, so there is no thumbnail to click. When they leave the song to you ("a song you like", "tamil song that u like"), the title must be a real song, never those words. A browser named in the goal ("in chrome") is opened with "open" first, then the search address goes in its address bar (CTRL+L, type it, ENTER).`;
 
 /**
  * The run is judged on finishing the whole goal. A run that stopped at "the
@@ -442,8 +442,10 @@ export function stepLabel(action, description) {
   return (reason || description || "").slice(0, 80);
 }
 
-// A choice left to VetroAI ("play a song what you like", "any song"), not a title.
+// A choice left to VetroAI ("play a song what you like", "tamil song that u like"),
+// not a title. A language in front of it is still a choice.
 const OPEN_SONG = /^(?:(?:please|pls)\s+)?(?:(?:a|an|some|any|the)\s+)?(?:songs?|videos?|music|tune|track|something|anything)(?:\s+(?:what|that|which)\s+(?:you|u)\s+like|\s+(?:you|u)\s+like|\s+of\s+your\s+(?:choice|liking))?$|^(?:what|whatever|anything)\s+(?:you|u)\s+like$|^(?:your|ur)\s+(?:choice|favourite|favorite)(?:\s+(?:song|music))?$|^(?:you|u)\s+(?:choose|pick|like)(?:\s+(?:a|one|any))?(?:\s+(?:song|one))?$/i;
+const CHOICE_SONG = /\b(?:what|that|which)\s+(?:you|u)\s+like\b|\b(?:you|u)\s+like\b|\bof\s+your\s+(?:choice|liking)\b|\b(?:your|ur)\s+(?:choice|favourite|favorite)\b|\b(?:any|some)\s+(?:song|music)\b/i;
 
 const LIKED_SONGS = [
   "Shape of You Ed Sheeran",
@@ -452,21 +454,35 @@ const LIKED_SONGS = [
   "Believer Imagine Dragons",
   "Apna Bana Le",
 ];
+const LIKED_BY_LANGUAGE = {
+  tamil: ["Vaathi Coming", "Rowdy Baby", "Why This Kolaveri Di", "Arabic Kuthu", "Enjoy Enjaami"],
+  hindi: ["Kesariya Brahmastra", "Apna Bana Le", "Tum Hi Ho", "Kal Ho Naa Ho", "Chaiyya Chaiyya"],
+  telugu: ["Naatu Naatu", "Butta Bomma", "Samajavaragamana", "Inkem Inkem"],
+  malayalam: ["Jimikki Kammal", "Poomuthole", "Pavizha Mazha", "Aaro Nenjil"],
+  kannada: ["Belakina Kavithe", "Neene Modalu", "Baanigondu Elle Ellide"],
+  punjabi: ["Proper Patola", "Na Ja", "Amplifier Imran Khan"],
+  english: LIKED_SONGS,
+  korean: ["Dynamite BTS", "Gangnam Style", "Cupid FIFTY FIFTY"],
+};
 
-/** A real song, one per day, when the person left the choice open. */
-export function likedSong(now = new Date()) {
+/** A real song, one per day, when the person left the choice open. `kind` is a language such as "tamil". */
+export function likedSong(now = new Date(), kind = "") {
+  const list = LIKED_BY_LANGUAGE[String(kind || "").toLowerCase()] || LIKED_SONGS;
   const start = Date.UTC(now.getUTCFullYear(), 0, 0);
   const day = Math.floor((Number(now) - start) / 86400000);
-  return LIKED_SONGS[((day % LIKED_SONGS.length) + LIKED_SONGS.length) % LIKED_SONGS.length];
+  return list[((day % list.length) + list.length) % list.length];
 }
 
 /**
- * What to search on YouTube. "a song what you like" is a choice, not the
- * title of a song — searching those words opened the wrong results.
+ * What to search on YouTube. "a song what you like" and "tamil song that u like"
+ * are a choice, not the title — searching those words opened the wrong results.
  */
 export function youtubePlayQuery(raw, now = new Date()) {
   const text = String(raw || "").replace(/\s+/g, " ").trim().replace(/[?.!]+$/, "");
-  if (!text || OPEN_SONG.test(text)) return likedSong(now);
+  if (!text || OPEN_SONG.test(text) || CHOICE_SONG.test(text)) {
+    const kind = text.match(/\b(tamil|hindi|telugu|malayalam|kannada|punjabi|english|korean)\b/i);
+    return likedSong(now, kind?.[1]);
+  }
   return text.replace(/^(?:a|the)\s+/i, "").trim();
 }
 

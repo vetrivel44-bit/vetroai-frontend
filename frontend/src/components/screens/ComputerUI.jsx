@@ -183,7 +183,7 @@ async function prepareScreenshotForModel(dataUrl) {
 // The top YouTube video for a search, opened playing; the results page when
 // it can't be found.
 async function youTubeWatchUrl(query, signal) {
-  const q = query.trim().slice(0, 180);
+  const q = youtubePlayQuery(query).trim().slice(0, 180);
   try {
     const res = await fetch(`${API}/youtube/resolve?q=${encodeURIComponent(q)}`, { signal });
     const payload = res.ok ? await res.json() : null;
