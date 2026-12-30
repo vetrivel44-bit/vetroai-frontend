@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="theme-color" content="#F5F5F5" />
+  <title>VetroAI</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #F5F5F5;
+      --card: #FFFFFF;
+      --ink: #1A1A1A;
+      --muted: #6A6A6A;
+      --line: #E5E5E5;
+      --btn: #1A1A1A;
+      --btn-ink: #FFFFFF;
+      --glow: rgba(20, 107, 128, 0.16);
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0a0a0c;
+        --card: #141416;
+        --ink: #f0f0f2;
+        --muted: #8e8e93;
+        --line: rgba(255, 255, 255, 0.08);
+        --btn: #f0f0f2;
+        --btn-ink: #0a0a0c;
+        --glow: rgba(96, 165, 250, 0.16);
+      }
+    }
+    * { box-sizing: border-box; }
+    html, body { height: 100%; margin: 0; }
+    body {
+      background:
+        radial-gradient(420px 240px at 50% 38%, var(--glow), transparent 70%),
+        var(--bg);
+      color: var(--ink);
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+    }
+    main {
+      width: min(420px, 100%);
+      text-align: center;
+    }
+    .mark {
+      width: 84px;
+      height: 84px;
+      margin: 0 auto 22px;
+      border-radius: 22px;
+      box-shadow: 0 16px 40px rgba(0, 0, 0, 0.12);
+    }
+    .name {
+      margin: 0 0 8px;
+      font-size: 13px;
+      font-weight: 600;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      color: var(--muted);
+    }
+    h1 {
+      margin: 0;
+      font-size: 28px;
+      font-weight: 600;
+      letter-spacing: -0.03em;
+    }
+    p {
+      margin: 12px auto 0;
+      max-width: 34ch;
+      font-size: 15px;
+      line-height: 1.5;
+      color: var(--muted);
+    }
+    button {
+      margin-top: 22px;
+      border: 0;
+      border-radius: 999px;
+      background: var(--btn);
+      color: var(--btn-ink);
+      font: inherit;
+      font-size: 14px;
+      font-weight: 600;
+      padding: 12px 22px;
+      cursor: pointer;
+    }
+    button:focus-visible { outline: 2px solid #146B80; outline-offset: 3px; }
+    .status {
+      margin-top: 16px;
+      font-size: 13px;
+      color: var(--muted);
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <img class="mark" src="/icon-512.png" alt="" width="84" height="84" />
+    <p class="name">VetroAI</p>
+    <h1>No connection</h1>
+    <p>The chat needs the internet for this. Anything already on this device is still saved.</p>
+    <button type="button" id="retry">Try again</button>
+    <div class="status" id="status">Waiting for a connection</div>
+  </main>
+  <script>
+    var status = document.getElementById("status");
+    document.getElementById("retry").addEventListener("click", function () { location.reload(); });
+    function back() {
+      status.textContent = "Back online";
+      location.reload();
+    }
+    window.addEventListener("online", back);
+    if (navigator.onLine) status.textContent = "Checking the connection";
+  </script>
+</body>
+</html>

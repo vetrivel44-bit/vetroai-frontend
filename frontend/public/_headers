@@ -32,3 +32,9 @@
 
 /stockfish/full/parts/*
   Cache-Control: public, max-age=31536000, immutable
+
+/sw.js
+  Cache-Control: no-cache
+
+/offline.html
+  Cache-Control: no-cache
