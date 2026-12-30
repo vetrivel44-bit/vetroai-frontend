@@ -14,10 +14,13 @@ const GROK_MODEL = "spacexai/grok-4.20-non-reasoning";
 // Anthropic's Claude Haiku 5.5 on AI Router. Other Claude names stay on their own providers.
 const HAIKU_MODEL = "anthropic/claude-haiku-5.5";
 const HAIKU_55_RE = /claude[\s_-]*haiku[\s_-]*5\.5\b/i;
-// Claude Sonnet 5.6 reads an attached document on Auto (vision + a long context).
-// It is not a picker model. Claude Fable and the other Claude names stay off AI Router.
+// Claude Sonnet 5.6 stays available when that name is picked. It is not the
+// document reader: that is Gemini 2.5 Flash Lite (config.airouterDocModel),
+// which sees pages and costs about $0.10 / $0.40 instead of $2 / $10.
 const SONNET_MODEL = "anthropic/claude-sonnet-5.6";
 const SONNET_56_RE = /claude[\s_-]*sonnet[\s_-]*5\.6\b/i;
+const DOC_MODEL = "google/gemini-2.5-flash-lite";
+const DOC_RE = /gemini[\s._-]*2\.5[\s._-]*flash[\s._-]*lite/i;
 const GROK_420_RE = /grok[\s_-]*4\.20\b/i;
 
 // AI Router (airouter.in) exposes an OpenAI-compatible /chat/completions endpoint,
@@ -51,7 +54,8 @@ function defaultModel() {
 /**
  * "Ling 3.0 Flash" → Ling, "Grok 4.20 Non-Reasoning" → Grok 4.20,
  * "Claude Haiku 5.5" → Claude Haiku 5.5,
- * "Claude Sonnet 5.6" → Claude Sonnet 5.6 (reading an attached document),
+ * "Claude Sonnet 5.6" → Claude Sonnet 5.6 (only when that name is picked),
+ * "Gemini 2.5 Flash Lite" → the document reader,
  * "VetroAI" / "Qwen…" → Qwen 3.7 Flash,
  * "DeepSeek V4.1 Flash" / "AI Router" → DeepSeek, else null.
  */
@@ -61,6 +65,7 @@ function modelFor(label) {
   if (GROK_420_RE.test(text)) return config.airouterGrokModel || GROK_MODEL;
   if (SONNET_56_RE.test(text)) return config.airouterSonnetModel || SONNET_MODEL;
   if (HAIKU_55_RE.test(text)) return config.airouterHaikuModel || HAIKU_MODEL;
+  if (DOC_RE.test(text)) return config.airouterDocModel || DOC_MODEL;
   if (/qwen|^vetro\s?ai$/i.test(text)) return config.airouterQwenModel || QWEN_MODEL;
   if (/deepseek|ai[\s_-]?router/i.test(text)) return defaultModel();
   return null;
@@ -244,6 +249,12 @@ const carriesImages = (messages) => messages.some((m) => imagesOf(m).length > 0)
 function visionModel() {
   return config.airouterVisionModel || config.airouterHaikuModel || HAIKU_MODEL;
 }
+// Models that can see a picture themselves. A text-only id (DeepSeek) still
+// goes to the vision model. Flash Lite is the document reader, so a scanned
+// page stays on it instead of being handed to Haiku.
+function holdsItsPictures(modelId) {
+  return /gemini-(?:2\.5|3\.1|3\.5)-flash-lite\b|claude-(?:haiku-5\.5|sonnet-5\.6)\b/i.test(String(modelId || ""));
+}
 // The OpenAI-style message AI Router reads: text plus image_url parts. The
 // custom `images` key never goes upstream.
 function toOpenAIMessage(m) {
@@ -262,13 +273,14 @@ async function generateStream(messages, options = {}) {
   // airouterModel is set only when this provider was picked by name; a
   // fallback from another provider gets the default model. A turn with
   // pictures always goes to the vision model: the others are text-only.
-  // `keepModel` (Mistral through AI Router): the given model reads the
+  // `keepModel`, or a model that can see (holdsItsPictures), reads the
   // pictures itself.
   const { temperature, maxTokens, airouterModel, signal, keepModel } = options;
   try {
     const startedAt = Date.now();
     const vision = carriesImages(messages);
-    const model = vision && !(keepModel && airouterModel) ? visionModel() : (airouterModel || defaultModel());
+    const hold = Boolean(airouterModel) && (keepModel || holdsItsPictures(airouterModel));
+    const model = vision && !hold ? visionModel() : (airouterModel || defaultModel());
     const res = await send({
       messages: messages.map(toOpenAIMessage),
       temperature: temperature ?? config.airouterTemperature ?? 0.7,
@@ -330,6 +342,7 @@ function reasoningAlwaysOn() {
 
 module.exports = {
   visionModel,
+  holdsItsPictures,
   toOpenAIMessage,
   generateStream,
   // How long the orchestrator waits for a reply to start, and for the next
@@ -345,6 +358,7 @@ module.exports = {
   GROK_MODEL,
   HAIKU_MODEL,
   SONNET_MODEL,
+  DOC_MODEL,
   QWEN_MODEL,
   modelFor,
   displayName,

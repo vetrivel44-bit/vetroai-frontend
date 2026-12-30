@@ -53,6 +53,7 @@ test("picker model names map to their backend family instead of being ignored", 
   assert.equal(providerManager.getBestProvider("normal", "GPT-5.3 Codex"), "chatgpt");
   assert.equal(providerManager.getBestProvider("web_search", "Claude Sonnet 5"), "fable");
   assert.equal(providerManager.getBestProvider("web_search", "Gemini 3.1 Pro"), "gemini");
+  assert.equal(providerManager.getBestProvider("normal", "Gemini 2.5 Flash Lite"), "airouter");
   assert.equal(providerManager.getBestProvider("normal", "Groq"), "groq");
   assert.equal(providerManager.getBestProvider("normal", "AI Router"), "airouter");
 });

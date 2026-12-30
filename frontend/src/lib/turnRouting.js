@@ -9,12 +9,13 @@
 //   pictures that asks for that downloadable paper stays on Auto: the server
 //   sends it to a model that can see them.
 // - Reading a document the user attached (a scan, a PDF, a follow-up such as
-//   "did they win") goes to Claude Sonnet 5.6 on AI Router. A small model
-//   hedged and never stated the order. This is not the "write me a PDF" route.
+//   "did they win") goes to Gemini 2.5 Flash Lite on AI Router. It reads the
+//   pages and states the decision, and it costs a fraction of Sonnet. This is
+//   not the "write me a PDF" route.
 // - A hand-drawn sketch ("draw the heart") goes to Sarvam 105B.
 
 export const DOCUMENT_PROVIDER = "Claude Haiku 5.5";
-export const READ_PROVIDER = "Claude Sonnet 5.6";
+export const READ_PROVIDER = "Gemini 2.5 Flash Lite";
 export const SKETCH_PROVIDER = "Sarvam 105B";
 
 // How hard a turn works. Low tells the model "keep it short, 1 to 4

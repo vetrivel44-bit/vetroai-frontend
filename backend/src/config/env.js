@@ -81,6 +81,10 @@ module.exports = {
     airouterGrokModel:   getEnv("AIROUTER_GROK_MODEL",   "spacexai/grok-4.20-non-reasoning"),
     airouterHaikuModel:  getEnv("AIROUTER_HAIKU_MODEL",  "anthropic/claude-haiku-5.5"),
     airouterSonnetModel: getEnv("AIROUTER_SONNET_MODEL", "anthropic/claude-sonnet-5.6"),
+    // Reads an attached document on Auto (a scan, a PDF, a follow-up about it).
+    // Gemini 2.5 Flash Lite sees the pages and states the decision, at about
+    // $0.10 in / $0.40 out per million tokens. Sonnet 5.6 was the same job at $2 / $10.
+    airouterDocModel:    getEnv("AIROUTER_DOC_MODEL",    "google/gemini-2.5-flash-lite"),
     airouterQwenModel:   getEnv("AIROUTER_QWEN_MODEL",   "alibaba/qwen3.7-flash"),
     // Auto answers only from AI Router, with these models in order: the first
     // that answers wins, the next is tried when one fails (the owner's choice).

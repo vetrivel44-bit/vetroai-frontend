@@ -918,21 +918,24 @@ How to use them:
     // to AI Router's vision model. A model picked in the picker is unchanged.
     const onAuto = !preferredProvider || ["auto", "undefined"].includes(String(preferredProvider).toLowerCase());
     // A document already in the chat (this turn's file, or a follow-up about
-    // it) is answered from the document. On Auto that is Claude Sonnet 5.6,
-    // which can read the pages and state the decision. A model the user picked
-    // is left as they picked it.
+    // it) is answered from the document. On Auto that is Gemini 2.5 Flash Lite
+    // on AI Router: it can read the pages and state the decision, at a small
+    // fraction of Sonnet's price. A model the user picked is left as they picked it.
     const aboutDoc = mode !== "computer_use" && aboutAttachedDocument(messages);
     let autoModels = onAuto && params.voiceMode !== true && mode !== "computer_use" && providerManager.isConfigured("airouter")
       ? [...(config.airouterAutoModels || [])].filter(Boolean) : [];
+    const docId = config.airouterDocModel || airouterAdapter.DOC_MODEL;
     const sonnetId = airouterAdapter.SONNET_MODEL;
-    const readWithSonnet = onAuto && aboutDoc && params.voiceMode !== true && mode !== "computer_use" && providerManager.isConfigured("airouter");
-    if (readWithSonnet) autoModels = [sonnetId, ...autoModels.filter((id) => id !== sonnetId)];
+    const readWithDoc = onAuto && aboutDoc && params.voiceMode !== true && mode !== "computer_use" && providerManager.isConfigured("airouter");
+    if (readWithDoc) autoModels = [docId, ...autoModels.filter((id) => id !== docId)];
     const autoOnRouterAtStart = autoModels.length > 0;
     let autoOnRouter = autoOnRouterAtStart;
     let autoIndex = 0;
     const askedSonnet = /sonnet-5\.6/i.test(options?.airouterModel || "");
-    if (autoOnRouter) options = { ...(options || {}), airouterModel: autoModels[0], ...(readWithSonnet ? { keepModel: true } : {}) };
+    const askedDoc = options?.airouterModel === docId || /gemini-2\.5-flash-lite/i.test(options?.airouterModel || "");
+    if (autoOnRouter) options = { ...(options || {}), airouterModel: autoModels[0], ...(readWithDoc ? { keepModel: true } : {}) };
     else if (askedSonnet && providerManager.isConfigured("airouter")) options = { ...(options || {}), airouterModel: sonnetId, keepModel: true };
+    else if (askedDoc && providerManager.isConfigured("airouter")) options = { ...(options || {}), airouterModel: docId, keepModel: true };
     if (aboutDoc && !String(params.systemPrompt || "").includes("state the decision in the first sentence")) {
       params.systemPrompt = `${params.systemPrompt || ""}\n\n${DOC_READ_RULE}`.trim();
     }
@@ -982,7 +985,7 @@ How to use them:
     // Smart routing: the Perplexity Decider picks the best provider for the
     // query when the user is on Auto. Falls back to weight-based routing.
     let currentProviderName;
-    if (autoOnRouter || askedSonnet) {
+    if (autoOnRouter || askedSonnet || askedDoc) {
       currentProviderName = "airouter";
       this.sendVetroEvent(res, "decider", { provider: currentProviderName });
     } else if (needsVision) {
@@ -1968,9 +1971,10 @@ How to use them:
         // picked): the app labels the reply with it, and usage counts it.
         // AI Router serves several models: name the one that answered, so the
         // reply shows DeepSeek's or Ling's logo rather than a generic one.
+        const pictureModel = options?.airouterModel && (options?.keepModel || airouterAdapter.holdsItsPictures(options.airouterModel));
         const answeredModel = voiceMode
           ? VOICE_MODE_AIROUTER_MODEL
-          : (options?.keepModel && options?.airouterModel)
+          : pictureModel
             ? options.airouterModel
             : needsVision
               ? airouterAdapter.visionModel()

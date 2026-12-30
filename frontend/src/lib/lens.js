@@ -96,13 +96,13 @@ export function fileToSnapshot(file, options = {}) {
  * Sends a photo to be read and translated. Resolves to { language, text,
  * translation, explanation, target, targetName }.
  */
-export async function readPhoto(apiBase, image, target, { fetchImpl = globalThis.fetch, signal } = {}) {
+export async function readPhoto(apiBase, image, target, { fetchImpl = globalThis.fetch, signal, job } = {}) {
   let res;
   try {
     res = await fetchImpl(`${apiBase}/lens`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ image, target }),
+      body: JSON.stringify({ image, target, ...(job ? { job } : {}) }),
       signal,
     });
   } catch (err) {

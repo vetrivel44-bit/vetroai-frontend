@@ -18,6 +18,7 @@ const { classifyComplexity } = require("./queryComplexity");
 const PROVIDER_ALIASES = [
   [/^gpt[-\s]|openai|codex|chatgpt/i, "chatgpt"],
   [/claude[\s_-]*haiku[\s_-]*5\.5\b/i, "airouter"],
+  [/gemini[\s._-]*2\.5[\s._-]*flash[\s._-]*lite/i, "airouter"],
   [/claude|fable/i, "fable"],
   [/gemini|google/i, "gemini"],
   [/^groq$|^vetroai\s*fast$/i, "groq"],

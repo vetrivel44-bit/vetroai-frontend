@@ -56,7 +56,7 @@ test("/api/lens takes a photo bigger than the app's usual 1 MB limit", async (t)
   const providerManager = require("../src/services/ProviderManager");
   const orchestrator = require("../src/services/AIOrchestrator");
   const saved = { available: providerManager.getAvailableProviders, ask: orchestrator.askQuietly };
-  providerManager.getAvailableProviders = () => ["groq", "gemini"];
+  providerManager.getAvailableProviders = () => ["groq", "gemini", "airouter"];
   const asked = [];
   orchestrator.askQuietly = async (name, messages) => {
     asked.push(name);
@@ -77,6 +77,16 @@ test("/api/lens takes a photo bigger than the app's usual 1 MB limit", async (t)
   const body = await res.json();
   assert.equal(body.data.translation, "Welcome");
   assert.deepEqual(asked, ["gemini"], "Gemini first, as for pictures in chat");
+  const docAsked = [];
+  orchestrator.askQuietly = async (name, _messages, extra) => {
+    docAsked.push({ name, model: extra?.airouterModel, keep: extra?.keepModel });
+    return '{"language":"English","text":"THE APPEAL IS ALLOWED","translation":"THE APPEAL IS ALLOWED","explanation":"The appeal was allowed."}';
+  };
+  const doc = await fetch(base, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ image: PHOTO, target: "en", job: "document" }) });
+  assert.equal(doc.status, 200);
+  assert.equal(docAsked[0].name, "airouter");
+  assert.equal(docAsked[0].model, "google/gemini-2.5-flash-lite");
+  assert.equal(docAsked[0].keep, true);
   const bad = await fetch(base, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ image: "nope" }) });
   assert.equal(bad.status, 400);
 });

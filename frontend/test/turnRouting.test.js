@@ -23,10 +23,10 @@ test("a sketch on Auto still goes to Sarvam; an ordinary turn stays on Auto", ()
   assert.equal(providerForTurn({ selected: "Auto" }), "Auto");
 });
 
-test("reading an attached document on Auto uses Claude Sonnet 5.6", () => {
-  assert.equal(READ_PROVIDER, "Claude Sonnet 5.6");
-  assert.equal(providerForTurn({ selected: "Auto", readingDocument: true }), "Claude Sonnet 5.6");
-  assert.equal(providerForTurn({ selected: "Auto", readingDocument: true, hasImages: true }), "Claude Sonnet 5.6");
+test("reading an attached document on Auto uses Gemini 2.5 Flash Lite", () => {
+  assert.equal(READ_PROVIDER, "Gemini 2.5 Flash Lite");
+  assert.equal(providerForTurn({ selected: "Auto", readingDocument: true }), "Gemini 2.5 Flash Lite");
+  assert.equal(providerForTurn({ selected: "Auto", readingDocument: true, hasImages: true }), "Gemini 2.5 Flash Lite");
   assert.equal(providerForTurn({ selected: "GPT-5.6 Sol", readingDocument: true }), "GPT-5.6 Sol");
   assert.equal(providerForTurn({ selected: "Auto", documentTurn: true, readingDocument: true }), "Claude Haiku 5.5");
   assert.equal(providerForTurn({ selected: "Auto", documentTurn: true, hasImages: true, readingDocument: true }), "Auto");
@@ -62,7 +62,9 @@ test("a follow-up about the attached order is the document; a new question is no
 test("the document model is one the app sends to the server as an AI Router model", () => {
   const app = readFileSync(new URL("../src/App.jsx", import.meta.url), "utf8");
   assert.match(app, /const HAIKU_55_PROVIDER = "Claude Haiku 5\.5";/);
+  assert.match(app, /const DOC_READ_PROVIDER = "Gemini 2\.5 Flash Lite";/);
   assert.match(app, /AIROUTER_PROVIDERS = new Set\(\[[^\]]*HAIKU_55_PROVIDER/);
+  assert.match(app, /AIROUTER_PROVIDERS = new Set\(\[[^\]]*DOC_READ_PROVIDER/);
 });
 
 // "AI Router didn't answer" happened with a file attached and Low effort: Low

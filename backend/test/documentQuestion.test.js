@@ -40,7 +40,7 @@ const say = (text) => (async function* () {
   yield "data: [DONE]\n";
 })();
 
-test("Auto answers a document follow-up with Sonnet and does not search", async (t) => {
+test("Auto answers a document follow-up with Gemini 2.5 Flash Lite and does not search", async (t) => {
   const calls = [];
   let searches = 0;
   const previousSearch = orchestrator.setSearchWeb(async () => { searches += 1; return { context: "SOURCES:\n[1] unrelated", results: [] }; });
@@ -64,7 +64,7 @@ test("Auto answers a document follow-up with Sonnet and does not search", async 
   }, res);
   assert.equal(ok, true);
   assert.equal(searches, 0, "the order is not replaced by a web search");
-  assert.equal(calls[0], "anthropic/claude-sonnet-5.6");
+  assert.equal(calls[0], "google/gemini-2.5-flash-lite");
   const events = written.join("").split("\n").filter((l) => l.startsWith("data: ")).map((l) => JSON.parse(l.slice(6)));
-  assert.ok(events.some((e) => e.type === "model" && e.data === "Claude Sonnet 5.6"));
+  assert.ok(events.some((e) => e.type === "model" && e.data === "Gemini 2.5 Flash Lite"));
 });

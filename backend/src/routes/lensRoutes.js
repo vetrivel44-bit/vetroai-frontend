@@ -5,6 +5,7 @@ const providerManager = require("../services/ProviderManager");
 const AIOrchestrator = require("../services/AIOrchestrator");
 const { readAndTranslate, LensError } = require("../services/lensService");
 const { successResponse, errorResponse } = require("../utils/response");
+const { config } = require("../config/env");
 const logger = require("../utils/logger");
 
 // POST /api/lens { image: "data:image/jpeg;base64,…", target: "ta" }
@@ -27,13 +28,22 @@ const lensLimiter = rateLimit({
 
 router.post("/", lensLimiter, express.json({ limit: "9mb" }), asyncHandler(async (req, res) => {
   const available = providerManager.getAvailableProviders();
-  const providers = VISION_ORDER.filter((name) => available.includes(name));
+  // A scanned document page is read by the cheap document model (Gemini 2.5
+  // Flash Lite on AI Router), then Groq, then Mistral. Camera translate stays
+  // on the picture order, Gemini first.
+  const document = req.body?.job === "document";
+  const order = document ? ["airouter", "groq", "mistral"] : VISION_ORDER;
+  const providers = order.filter((name) => available.includes(name));
   try {
     const result = await readAndTranslate({
       image: req.body?.image,
       target: String(req.body?.target || "en").slice(0, 8),
       providers,
-      ask: (name, messages) => AIOrchestrator.askQuietly(name, messages, { maxTokens: 1600, temperature: 0.1 }),
+      ask: (name, messages) => AIOrchestrator.askQuietly(name, messages, {
+        maxTokens: 1600,
+        temperature: 0.1,
+        ...(document && name === "airouter" ? { airouterModel: config.airouterDocModel, keepModel: true } : {}),
+      }),
     });
     return successResponse(res, "Read", result);
   } catch (err) {

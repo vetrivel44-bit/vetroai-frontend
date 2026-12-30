@@ -967,9 +967,9 @@ const VETROAI_PROVIDER = "VetroAI";
 const GROK_420_PROVIDER = "Grok 4.20 Non-Reasoning";
 // Anthropic's Claude Haiku 5.5 (anthropic/claude-haiku-5.5) on AI Router.
 const HAIKU_55_PROVIDER = "Claude Haiku 5.5";
-// Claude Sonnet 5.6 reads attached documents on Auto (not a picker model).
-const SONNET_56_PROVIDER = "Claude Sonnet 5.6";
-const AIROUTER_PROVIDERS = new Set([AIROUTER_PROVIDER, LING_PROVIDER, GROK_420_PROVIDER, HAIKU_55_PROVIDER, SONNET_56_PROVIDER, VETROAI_PROVIDER]);
+// Gemini 2.5 Flash Lite reads attached documents on Auto (not a picker model).
+const DOC_READ_PROVIDER = "Gemini 2.5 Flash Lite";
+const AIROUTER_PROVIDERS = new Set([AIROUTER_PROVIDER, LING_PROVIDER, GROK_420_PROVIDER, HAIKU_55_PROVIDER, DOC_READ_PROVIDER, VETROAI_PROVIDER]);
 // Sarvam AI, on the backend (providers/sarvamAdapter.js) — strong in Indian languages.
 const SARVAM_105B_PROVIDER = "Sarvam 105B";
 // sarvam-105b-conversations: 105B tuned for quick back-and-forth chat.
@@ -7396,7 +7396,7 @@ export default function App() {
               try {
                 const read = await readScannedPages(pages.length, async (index) => {
                   const image = await fileToSnapshot(pages[index], { max: 1400, quality: 0.82 });
-                  return readPhoto(API, image, "en", { signal: AbortSignal.timeout?.(20000) });
+                  return readPhoto(API, image, "en", { signal: AbortSignal.timeout?.(20000), job: "document" });
                 });
                 transcript = read.text;
                 failed = read.failures;

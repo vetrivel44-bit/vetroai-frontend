@@ -259,6 +259,16 @@ test("Claude Sonnet 5.6 is sent to AI Router and keeps its name", withFetch([OK]
   assert.equal(airouter.displayName(airouter.SONNET_MODEL), "Claude Sonnet 5.6");
 }));
 
+test("Gemini 2.5 Flash Lite reads an attached page instead of switching to Haiku", withFetch([OK], async (calls) => {
+  assert.equal(airouter.modelFor("Gemini 2.5 Flash Lite"), "google/gemini-2.5-flash-lite");
+  assert.equal(airouter.modelFor("Claude Fable 5"), null);
+  assert.equal(airouter.displayName(airouter.DOC_MODEL), "Gemini 2.5 Flash Lite");
+  await airouter.generateStream([
+    { role: "user", content: "Who won?", images: [{ mimeType: "image/jpeg", data: "AAAA" }] },
+  ], { airouterModel: airouter.modelFor("Gemini 2.5 Flash Lite") });
+  assert.equal(calls[0].body.model, "google/gemini-2.5-flash-lite");
+}));
+
 test("keepModel lets Sonnet read the picture instead of switching to Haiku", withFetch([OK], async (calls) => {
   await airouter.generateStream([
     { role: "user", content: "Who won?", images: [{ mimeType: "image/png", data: "AAAA" }] },
