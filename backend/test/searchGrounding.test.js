@@ -73,7 +73,7 @@ test("search answers are worked out, not hedged or handed back to the user", asy
   const orchestrator = require("../src/services/AIOrchestrator");
   const sys = await orchestrator.buildSystemPrompt("chat", { userQuery: "list of tamil nadu chief ministers", webContext: "SOURCES:\n[1] A video — https://example.com", memories: [], clock: {}, inlineVisuals: false });
   assert.doesNotMatch(sys, /say so rather than silently picking/);
-  assert.match(sys, /majority of the different sites/);
+  assert.match(sys, /follow the majority/);
 });
 
 test("a mahal is searched as a marriage hall, not corrected to a mall", () => {

@@ -8,7 +8,7 @@ const { config } = require("../config/env");
 const { describeClock } = require("../services/clockService");
 const { webSearchProfile } = require("../services/searchEffort");
 const { searchProcedure } = require("../services/searchProcedure");
-const { annotateTrust, trustNote, onlyTrusted, TRUSTED_DOMAINS, subjectFor, domainsFor, spreadSources, agreementNote } = require("../services/sourceTrust");
+const { annotateTrust, trustNote, onlyTrusted, TRUSTED_DOMAINS, subjectFor, domainsFor, spreadSources, agreementNote, sourceHost } = require("../services/sourceTrust");
 const { relevantPassages } = require("../services/searchPassages");
 const { relevantResults, dropUnrelated, rankResults, resultDate, wordMatch } = require("../services/searchRelevance");
 const {
@@ -43,15 +43,13 @@ async function searchInWindows(search, query, baseOptions, timeoutMs) {
   const freshness = detectFreshness(q);
   const deadline = Date.now() + timeoutMs;
   const keep = baseOptions.maxResults || 8;
-  // The sites that actually keep this subject are searched first. A film starts
-  // on IMDb, a score on the sport's own site, a price on the exchange. Official
-  // and established pages fill in only when those are thin. Blogs and unknown
-  // sites are dropped either way.
+  // Every question, not one topic: the sites that keep that subject are
+  // searched first, then more sources, until several different sites are in.
+  // Two newspapers repeating one story are not enough.
   const subject = subjectFor(q);
   const openRange = freshness.timeRange || null;
   const wider = freshness.timeRange ? WIDER[freshness.timeRange] : null;
-  // Subject sites first, then the open web, so the answer is not taken from
-  // two pages. A later pass runs only while fewer than eight sites are in.
+  // Subject sites first, then the open web. Later passes run until six different sites are in.
   const windows = [];
   if (subject) windows.push("subject-sites");
   windows.push(openRange);
@@ -62,7 +60,7 @@ async function searchInWindows(search, query, baseOptions, timeoutMs) {
   let found = [];
   for (const window of windows) {
     const always = window === "subject-sites" || window === openRange;
-    if (!always && found.length >= 8) break;
+    if (!always && new Set(found.map((r) => sourceHost(r))).size >= 6) break;
     const asked = window === "subject-sites"
       ? clipQuery(`${q} (${domainsFor(q).slice(0, 5).map((domain) => `site:${domain}`).join(" OR ")})`)
       : q;

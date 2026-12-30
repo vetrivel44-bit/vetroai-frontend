@@ -18,8 +18,9 @@ test("a figure the pages do not contain is flagged and not left standing", async
     evidence,
     ask: async () => { throw new Error("checker unavailable"); },
   });
-  assert.match(corrected.text, /not stated in the sources/);
-  assert.equal(unsupportedFigures(corrected.text, evidence).some((n) => n.includes("6.50%")), false);
+  assert.equal(corrected.text, null);
+  assert.equal(corrected.error, "checker unavailable");
+  assert.ok(corrected.notes.some((n) => n.includes("6.50%")));
 });
 
 test("an official page outranks a blog that is only a little closer", () => {

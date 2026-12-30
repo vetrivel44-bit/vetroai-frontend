@@ -31,7 +31,8 @@ function trustSummary(results) {
   const trusted = results.filter((s) => s.trust === "trusted").length;
   const weak = results.filter((s) => s.trust === "weak").length;
   const other = results.length - trusted - weak;
-  if (trusted === results.length) return "All from trusted sources";
+  const hosts = new Set(results.map((s) => sourceDomain(s)).filter(Boolean)).size;
+  if (trusted === results.length) return hosts > 1 ? `${hosts} different sites · what most of them say` : "1 site · not enough to call it a majority";
   const parts = [];
   if (trusted) parts.push(`${trusted} trusted`);
   if (other) parts.push(`${other} other`);
