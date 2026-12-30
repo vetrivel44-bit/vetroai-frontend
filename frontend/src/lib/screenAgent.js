@@ -522,6 +522,24 @@ export function mailComposeUrl(goal) {
 
 const unquote = (s) => tidyEnd(String(s || "").replace(/^["“']|["”']$/g, "").replace(/\s+on\s+whatsapp$/i, ""));
 
+function cleanContact(s) {
+  return unquote(s)
+    .replace(/\b(?:on|in|using|via|through)\s+whats?\s*app\b/gi, " ")
+    .replace(/\bwhats?\s*app\b/gi, " ")
+    .replace(/^(?:(?:for|to|my|the|a|an|contact|person|friend|number)\s+)+/i, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function cleanMessage(s) {
+  const message = unquote(s)
+    .replace(/^(?:him|her|them)\s+(?:saying|that)\s+/i, "")
+    .replace(/^(?:saying|that)\s+/i, "")
+    .replace(/^(?:(?:a|the)\s+)?message\s+(?:saying|that)\s+/i, "");
+  if (/^(?:(?:the|a)\s+)?(?:message\s+)?(?:i|you)\s+(?:told|said)$|^what\s+i\s+(?:told|said)$/i.test(message)) return "";
+  return message;
+}
+
 /**
  * Who to find on WhatsApp and the exact message. Null when this is not a
  * WhatsApp send. "the message I told" is not itself the message.
@@ -529,25 +547,57 @@ const unquote = (s) => tidyEnd(String(s || "").replace(/^["“']|["”']$/g, "")
 export function whatsAppJob(goal) {
   const text = String(goal || "").replace(/\s+/g, " ").trim();
   if (!/\bwhats?\s*app\b/i.test(text)) return null;
+  const searchSend = text.match(/\bsearch(?:\s+for)?\s+(.+?)\s+and\s+(?:send|message|text)\s+(?:(?:a|the)\s+message\s+)?(?:saying\s+|that\s+)?(.+)$/i);
+  const toSaying = text.match(/\b(?:send|text|message)\s+(?:(?:a|the|an)\s+)?(?:message|whatsapp|text)\s+to\s+(.+?)\s+(?:saying|that|:)\s+(.+)$/i);
+  const waNamed = text.match(/\bwhats?\s*app\s+(?:message|text|send)\s+(?:to\s+)?(.+?)\s+(?:saying|that|:)\s+(.+)$/i);
+  const named = text.match(/\b(?:message|text|send)\s+(?:to\s+)?(.+?)\s+(?:saying|that|:)\s+(.+)$/i);
+  const sendTo = text.match(/\b(?:send|text)\s+(?:saying\s+)?(.+?)\s+to\s+(.+)$/i);
   let contact = "";
   let message = "";
-  const searchSend = text.match(/\bsearch\s+(?:for\s+)?(.+?)\s+and\s+(?:send|message|text)\s+(?:(?:a|the)\s+message\s+)?(?:saying\s+|that\s+)?(.+)$/i);
-  const sendTo = text.match(/\b(?:send|message|text)\s+(?:(?:a|the)\s+message\s+)?(?:saying\s+)?(.+?)\s+to\s+(.+)$/i);
-  const named = text.match(/\b(?:message|text|send)\s+(?:to\s+)?(.+?)\s+(?:saying|that|:)\s+(.+)$/i);
   if (searchSend) {
     contact = searchSend[1];
     message = searchSend[2];
+  } else if (toSaying) {
+    contact = toSaying[1];
+    message = toSaying[2];
+  } else if (waNamed) {
+    contact = waNamed[1];
+    message = waNamed[2];
+  } else if (named && !/\bsearch\b/i.test(text)) {
+    contact = named[1];
+    message = named[2];
   } else if (sendTo && !/\bsearch\b/i.test(text)) {
     message = sendTo[1];
     contact = sendTo[2];
-  } else if (named) {
-    contact = named[1];
-    message = named[2];
   }
-  contact = unquote(contact).replace(/^(?:for|my)\s+/i, "");
-  message = unquote(message);
-  if (/^(?:(?:the|a)\s+)?(?:message\s+)?(?:i|you)\s+(?:told|said)$|^what\s+i\s+(?:told|said)$/i.test(message)) message = "";
-  return { contact, message };
+  return { contact: cleanContact(contact).slice(0, 80), message: cleanMessage(message).slice(0, 1000) };
+}
+
+/**
+ * Keys that search a WhatsApp chat and send, without a vision model choosing
+ * the box. Ctrl+F is chat search. Down and Enter open the match. The message
+ * is typed only after that. No "done": the next screenshot has to show the
+ * message in that chat, because a dialog may have taken the keys.
+ */
+export function whatsAppSteps(job) {
+  if (!job?.contact) return null;
+  const message = String(job.message || "").replace(/\s*\n+\s*/g, " ").trim();
+  const steps = [
+    { action: "wait", seconds: 1.2 },
+    { action: "key", key: "F", modifiers: ["CTRL"] },
+    { action: "type", text: job.contact, clear: true },
+    { action: "wait", seconds: 0.9 },
+    { action: "key", key: "DOWN" },
+    { action: "key", key: "ENTER" },
+    { action: "wait", seconds: 0.5 },
+  ];
+  if (message) {
+    steps.push(
+      { action: "type", text: message, clear: true },
+      { action: "key", key: "ENTER" },
+    );
+  }
+  return steps;
 }
 
 /** Extra step-prompt lines so mail and WhatsApp do that job and not another. */
@@ -563,12 +613,16 @@ export function appTaskNote(goal) {
     lines.push("MAIL: Open Gmail, click Compose, put only the person they named in To, type only the words they gave, then click Send. Do not write a different email.");
   }
   const wa = whatsAppJob(text);
-  if (wa) {
-    const who = wa.contact ? `Search chats only for "${wa.contact}".` : "Search chats only for the person they named.";
-    const msg = wa.message
-      ? `Click the message box at the bottom, type exactly "${wa.message}", and press Enter to send.`
-      : "Click the message box at the bottom, type exactly the message they gave, and press Enter to send.";
-    lines.push(`WHATSAPP: Stay in WhatsApp. If an update dialog is covering it ("Couldn't Update Automatically", a green UPDATE button), click UPDATE first, wait, and click through that updater until WhatsApp is usable again, then do the message. ${who} Press Enter to open that chat. ${msg} Never type the message into the search box, and never search Google or YouTube.`);
+  if (wa && (wa.contact || wa.message)) {
+    const who = wa.contact ? `"${wa.contact}"` : "the person they named";
+    const sent = wa.message ? ` Then it typed only "${wa.message}" and pressed Enter to send.` : "";
+    lines.push(`WHATSAPP CHECK: WhatsApp was opened and the keys already ran: Ctrl+F, typed only ${who} into chat search, Down, Enter to open that chat.${sent} Look at this screenshot before any new key.
+If an Update dialog or any box covers WhatsApp, click the button that clears it, then press Ctrl+F and repeat that search. Do not type the message until the chat is open.
+The search box must contain only the contact name, never the message. If it shows anything else, Ctrl+F and type only the name again with clear true, then Down, Enter.
+Open the chat whose name matches ${who}. If several match, choose the exact name, not a group and not a different person.
+Click the bottom box that says Type a message before typing, if the cursor is not already there. Type only their message, with clear true, then Enter.
+Done with success true only when that person's chat is open and their message is in the conversation as a sent message, not still in the box. If it was sent to someone else, do not send it again: done with success false and say who received it.
+Never search Google or YouTube. Never press Escape to leave the chat. Never message anyone else.`);
   }
   return lines.join("\n");
 }

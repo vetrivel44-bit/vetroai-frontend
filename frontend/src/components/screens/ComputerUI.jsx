@@ -35,7 +35,7 @@ import { mergeBrowseEvent } from "../../lib/browseLog";
 import {
   CONFIRM_PROMPT, FINISH_INSTRUCTIONS, GRID_INSTRUCTIONS, OPEN_INSTRUCTIONS, EXPECT_INSTRUCTIONS, USER_MOVED_NOTE, checkLastAction, MAX_ACTION_ERRORS, STEP_RETRY_DELAYS_MS, THUMB, UNCHANGED_AT_MOST, actionErrorText, changedPixels, describeAgentAction,
   directBrowseUrl, scriptedDesktopPlan, doneVerdict, finalMessage, grayscale, screenMovedOn, waitForHandsOff, gridToPixels, isControlStopped, isStuck, normalizeKeyAction, parseAgentAction, performDesktopAction, prepareTypeAction, TYPE_INSTRUCTIONS, retryableStatus, stepLabel,
-  youtubePlayQuery, mailComposeUrl, whatsAppJob, appTaskNote,
+  youtubePlayQuery, mailComposeUrl, whatsAppJob, whatsAppSteps, appTaskNote,
   TASK_INSTRUCTIONS, CHAT_INSTRUCTIONS, GAME_INSTRUCTIONS, BLOCKER_INSTRUCTIONS,
 } from "../../lib/screenAgent";
 import { DESKTOP_CONTROL_REQUEST, LIVE_BROWSE_REQUEST, decideScreenTask, wantsScreenControl } from "../../lib/screenIntent";
@@ -935,6 +935,7 @@ export default function ComputerUI({ onClose, onUpgrade }) {
     const mailUrl = mailComposeUrl(goal);
     const searchUrl = mailUrl ? "" : directBrowseUrl(goal);
     const openUrl = mailUrl || searchUrl;
+    let openedWhatsApp = false;
     if (openUrl && desktop.openApp) {
       setWorking(mailUrl ? "Opening Gmail" : "Opening the search");
       try {
@@ -946,6 +947,7 @@ export default function ComputerUI({ onClose, onUpgrade }) {
       setWorking("Opening WhatsApp");
       try {
         await performDesktopAction(desktop, { action: "open", app: "WhatsApp" });
+        openedWhatsApp = true;
         log.push("Opened WhatsApp");
         said.push("Opened WhatsApp");
       } catch { /* the model can still open it */ }
@@ -972,6 +974,8 @@ export default function ComputerUI({ onClose, onUpgrade }) {
       // "Open Notepad and write …" is open, then type. No screenshot, no model
       // call — that call is what died once the vision model used its daily cap.
       const script = !openUrl && desktop.openApp ? scriptedDesktopPlan(goal) : null;
+      const waJob = whatsAppJob(goal);
+      const waSteps = !script && openedWhatsApp && waJob?.contact ? whatsAppSteps(waJob) : null;
       if (script) {
         try {
           for (const action of script) {
@@ -993,6 +997,34 @@ export default function ComputerUI({ onClose, onUpgrade }) {
         } catch (error) {
           if (error?.name === "AbortError" || isControlStopped(error)) throw error;
           said.push("The direct steps didn't finish, so it looked at the screen");
+        }
+      } else if (waSteps) {
+        // Search and send with WhatsApp's own keys. The screenshot afterwards
+        // still has to show the right chat, so this does not finish the run.
+        const label = {
+          wait: "Waiting for WhatsApp",
+          key: "Opening the chat",
+          type: "Typing in WhatsApp",
+        };
+        try {
+          for (const action of waSteps) {
+            if (controller.signal.aborted) throw new DOMException("Stopped", "AbortError");
+            setWorking(action.action === "type" ? (action.text === waJob.contact ? `Searching ${waJob.contact}` : "Typing the message") : (label[action.action] || "WhatsApp"));
+            await performDesktopAction(desktop, action);
+          }
+          const line = waJob.message
+            ? `Searched WhatsApp for "${waJob.contact}", opened the chat, and pressed Enter to send "${waJob.message}"`
+            : `Searched WhatsApp for "${waJob.contact}" and opened the chat`;
+          log.push(line);
+          said.push(line);
+          patchTask(taskId, t => ({
+            ...t,
+            messages: t.messages.map(m => m.id === assistantId ? { ...m, content: renderLog(), screenRun: live() } : m),
+          }));
+        } catch (error) {
+          if (error?.name === "AbortError" || isControlStopped(error)) throw error;
+          log.push("The WhatsApp keys did not all land, so it is checking the screen");
+          said.push("The WhatsApp keys did not all land, so it is checking the screen");
         }
       }
       // One step past the limit only to check a "done" given on the last step.

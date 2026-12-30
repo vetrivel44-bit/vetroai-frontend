@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { GRID, THUMB, gridToPixels, changedPixels, UNCHANGED_AT_MOST, grayscale, isStuck, doneVerdict, finalMessage, directBrowseUrl, parseAgentAction, scriptedDesktopPlan, youtubePlayQuery, likedSong, mailComposeUrl, whatsAppJob, appTaskNote } from "../src/lib/screenAgent.js";
+import { GRID, THUMB, gridToPixels, changedPixels, UNCHANGED_AT_MOST, grayscale, isStuck, doneVerdict, finalMessage, directBrowseUrl, parseAgentAction, scriptedDesktopPlan, youtubePlayQuery, likedSong, mailComposeUrl, whatsAppJob, whatsAppSteps, appTaskNote } from "../src/lib/screenAgent.js";
 
 test("opening an app and writing text does not need a vision model", () => {
   const plan = scriptedDesktopPlan("Open Notepad and write my shopping list: milk, eggs, bread");
@@ -74,10 +74,16 @@ test("WhatsApp searches the person and sends the words they gave", () => {
   assert.equal(whatsAppJob("search ravi on whatsapp and send the message I told").message, "");
   assert.equal(whatsAppJob("play believer on youtube"), null);
   const note = appTaskNote("open whatsapp and search ravi and send I'll be late");
-  assert.match(note, /Search chats only for "ravi"/);
-  assert.match(note, /type exactly "I'll be late"/);
-  assert.match(note, /Never type the message into the search box/);
-  assert.match(note, /UPDATE/);
+  assert.match(note, /"ravi"/);
+  assert.match(note, /"I'll be late"/);
+  assert.match(note, /never the message/i);
+  assert.deepEqual(whatsAppJob("send a message to ravi on whatsapp saying hi"), { contact: "ravi", message: "hi" });
+  assert.deepEqual(whatsAppJob("search contact ravi in whatsapp and message him saying hello"), { contact: "ravi", message: "hello" });
+  const steps = whatsAppSteps(whatsAppJob("search ravi on whatsapp and send I'll be late"));
+  assert.equal(steps.find(s => s.action === "type").text, "ravi");
+  assert.equal(steps.filter(s => s.action === "type")[1].text, "I'll be late");
+  assert.deepEqual(steps.filter(s => s.action === "key").map(s => s.key), ["F", "DOWN", "ENTER", "ENTER"]);
+  assert.equal(whatsAppSteps(whatsAppJob("open whatsapp")), null);
   assert.match(appTaskNote("switch mail id and send a mail to a@b.com saying hi"), /round profile photo/);
   assert.match(appTaskNote("switch mail id and send a mail to a@b.com saying hi"), /Click Send/);
 });
