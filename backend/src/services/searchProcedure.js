@@ -7,13 +7,13 @@
 const PROCEDURES = {
   quick: [
     { id: "aim", label: "Focusing the question" },
-    { id: "search", label: "Searching only trusted sites" },
+    { id: "search", label: "Searching the sites meant for this" },
     { id: "read", label: "Reading the best page" },
     { id: "answer", label: "Writing a short answer" },
   ],
   balanced: [
     { id: "aim", label: "Working out what to look up" },
-    { id: "search", label: "Searching only trusted sites" },
+    { id: "search", label: "Searching the sites meant for this" },
     { id: "read", label: "Opening the strongest pages" },
     { id: "check", label: "Checking the sources agree" },
     { id: "answer", label: "Writing the answer" },

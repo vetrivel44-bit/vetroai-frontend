@@ -84,7 +84,7 @@ function rankResults(results, query, timeRange, now = Date.now()) {
     const fresh = halfLife && ageDays !== null ? RECENCY_WEIGHT * 0.5 ** (ageDays / halfLife) : 0;
     // A small nudge, not a takeover: a clearly better page still wins, but a
     // trusted outlet beats an equally relevant blog, and clickbait sinks.
-    const trust = judgeSource(r).boost;
+    const trust = judgeSource(r, query).boost;
     return { r, index, rate: match + fresh + trust };
   });
   return rated.sort((a, b) => b.rate - a.rate || a.index - b.index).map((x) => x.r);

@@ -6,6 +6,8 @@
 // as sources. A news-aggregator link is judged by the publisher it points at,
 // not by Google or Yahoo.
 
+const { subjectFor, subjectRole, domainsFor } = require("./sourceSubjects");
+
 const TRUSTED_HOSTS = new Set([
   "reuters.com", "apnews.com", "bbc.com", "bbc.co.uk", "theguardian.com",
   "nytimes.com", "washingtonpost.com", "wsj.com", "ft.com", "economist.com",
@@ -111,31 +113,38 @@ function isKnownWeak(host) {
   return false;
 }
 
-/** "trusted" | "weak" | "unverified", plus a small rank adjustment. */
-function judgeSource(result) {
+/** "trusted" | "weak" | "unverified". A site that is the record for this question ranks above a general outlet. */
+function judgeSource(result, query = "") {
   const host = sourceHost(result);
   const title = `${result?.title || ""} ${result?.snippet || result?.content || result?.description || ""}`;
-  if (!host) return { host: "", tier: "unverified", boost: 0 };
-  if (isKnownTrusted(host)) return { host, tier: "trusted", boost: 0.28 };
-  if (isKnownWeak(host) || CLICKBAIT.test(title)) return { host, tier: "weak", boost: -0.4 };
-  return { host, tier: "unverified", boost: 0 };
+  if (!host) return { host: "", tier: "unverified", boost: 0, role: "" };
+  const role = subjectRole(host, query);
+  if (role === "primary") return { host, tier: "trusted", boost: 0.75, role };
+  if (role === "also") return { host, tier: "trusted", boost: 0.5, role };
+  if (isKnownTrusted(host)) return { host, tier: "trusted", boost: 0.28, role: "trusted" };
+  if (isKnownWeak(host) || CLICKBAIT.test(title)) return { host, tier: "weak", boost: -0.4, role: "" };
+  return { host, tier: "unverified", boost: 0, role: "" };
 }
 
-/** Pages an answer is allowed to use. Everything else is dropped. */
-function onlyTrusted(results) {
-  return (results || []).filter((result) => judgeSource(result).tier === "trusted");
+/** Pages an answer is allowed to use. The sites for this subject count; other unknown sites do not. */
+function onlyTrusted(results, query = "") {
+  return (results || []).filter((result) => judgeSource(result, query).tier === "trusted");
 }
 
-function annotateTrust(results) {
-  return (results || []).map((result) => ({ ...result, trust: judgeSource(result).tier }));
+function annotateTrust(results, query = "") {
+  return (results || []).map((result) => ({ ...result, trust: judgeSource(result, query).tier }));
 }
 
-/** A note for the model: which numbered sources to believe. */
-function trustNote(results, numbers = []) {
-  const rows = (results || []).map((result, i) => ({ n: numbers[i] || i + 1, ...judgeSource(result) })).filter((row) => row.host);
+/** A note for the model: which numbered sources to believe, and which are the sites for this subject. */
+function trustNote(results, numbers = [], query = "") {
+  const rows = (results || []).map((result, i) => ({ n: numbers[i] || i + 1, ...judgeSource(result, query) })).filter((row) => row.host);
   if (!rows.length) return "";
-  const line = rows.map((row) => `[${row.n}] ${row.host} — ${row.tier}`).join("; ");
-  return `**Source check** (use this when you decide what is real): ${line}. Only official sites and established outlets are included. A claim that is not on these pages is not a fact: leave it out. When two trusted sources disagree, say so instead of picking one silently.`;
+  const line = rows.map((row) => `[${row.n}] ${row.host} — ${row.role === "primary" ? "primary for this" : row.tier}`).join("; ");
+  const subject = subjectFor(query);
+  const where = subject
+    ? `This question is about ${subject.label}. Look it up on the sites that keep that record (${domainsFor(query).join(", ")}), and prefer a primary site over a general news page.`
+    : "Only official sites and established outlets are included.";
+  return `**Source check** (use this when you decide what is real): ${line}. ${where} A claim that is not on these pages is not a fact: leave it out. When two trusted sources disagree, say so instead of picking one silently.`;
 }
 
-module.exports = { judgeSource, annotateTrust, trustNote, onlyTrusted, sourceHost, TRUSTED_DOMAINS };
+module.exports = { judgeSource, annotateTrust, trustNote, onlyTrusted, sourceHost, TRUSTED_DOMAINS, subjectFor, domainsFor };

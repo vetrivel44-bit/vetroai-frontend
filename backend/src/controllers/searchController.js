@@ -8,7 +8,7 @@ const { config } = require("../config/env");
 const { describeClock } = require("../services/clockService");
 const { webSearchProfile } = require("../services/searchEffort");
 const { searchProcedure } = require("../services/searchProcedure");
-const { annotateTrust, trustNote, onlyTrusted, TRUSTED_DOMAINS } = require("../services/sourceTrust");
+const { annotateTrust, trustNote, onlyTrusted, TRUSTED_DOMAINS, subjectFor, domainsFor } = require("../services/sourceTrust");
 const { relevantPassages } = require("../services/searchPassages");
 const { relevantResults, dropUnrelated, rankResults, resultDate, wordMatch } = require("../services/searchRelevance");
 const {
@@ -43,10 +43,14 @@ async function searchInWindows(search, query, baseOptions, timeoutMs) {
   const freshness = detectFreshness(q);
   const deadline = Date.now() + timeoutMs;
   const keep = baseOptions.maxResults || 8;
-  // Open search first, widen the dates if it is thin, then one search limited
-  // to trusted domains. Anything that is not an official site or an established
-  // outlet is dropped before it can be used.
-  const windows = [freshness.timeRange || null];
+  // The sites that actually keep this subject are searched first. A film starts
+  // on IMDb, a score on the sport's own site, a price on the exchange. Official
+  // and established pages fill in only when those are thin. Blogs and unknown
+  // sites are dropped either way.
+  const subject = subjectFor(q);
+  const windows = [];
+  if (subject) windows.push("subject-sites");
+  windows.push(freshness.timeRange || null);
   if (freshness.timeRange && WIDER[freshness.timeRange]) windows.push(WIDER[freshness.timeRange]);
   windows.push("trusted-domains");
 
@@ -55,9 +59,10 @@ async function searchInWindows(search, query, baseOptions, timeoutMs) {
   for (const window of windows) {
     if (window === "trusted-domains") {
       if (found.length >= 2) break;
-    } else if (found.length >= 3) break;
+    } else if (window !== "subject-sites" && found.length >= 3) break;
     const options = { ...baseOptions, maxResults: Math.min(15, Math.max(keep, 10)) };
-    if (window === "trusted-domains") options.includeDomains = TRUSTED_DOMAINS;
+    if (window === "subject-sites") options.includeDomains = domainsFor(q);
+    else if (window === "trusted-domains") options.includeDomains = TRUSTED_DOMAINS;
     else if (window) {
       options.timeRange = window;
       if (freshness.topic === "news") options.topic = "news";
@@ -71,7 +76,7 @@ async function searchInWindows(search, query, baseOptions, timeoutMs) {
     ]).catch((err) => { if (!last) throw err; return null; }).finally(() => clearTimeout(timer));
     if (attempt) {
       const seen = new Set(found.map((r) => r.url));
-      const added = onlyTrusted(relevantResults(attempt.results, q)).filter((r) => r?.url && !seen.has(r.url));
+      const added = onlyTrusted(relevantResults(attempt.results, q), q).filter((r) => r?.url && !seen.has(r.url));
       // The search engine's summary goes with the results it was written from.
       if (!last || (added.length && !found.length)) last = attempt;
       found = [...found, ...added];
@@ -196,12 +201,19 @@ const searchGoogleNewsRss = (query, freshness = detectFreshness(query)) => {
 async function searchKeyless(question) {
   const query = clipQuery(question);
   const freshness = detectFreshness(query);
+  const subject = subjectFor(query);
   const order = freshness.recent
     ? [["google-news", searchGoogleNewsRss], ["duckduckgo", searchDDG], ["bing", searchBingRss]]
     : [["duckduckgo", searchDDG], ["bing", searchBingRss], ["google-news", searchGoogleNewsRss]];
-  for (const [name, run] of order) {
-    const results = onlyTrusted(dropUnrelated(await run(query, freshness), query));
-    if (results.length) return { provider: name, results: rankResults(results, query, freshness.recent ? freshness.timeRange : null) };
+  const attempts = subject
+    ? [[`${query} (${domainsFor(query).slice(0, 4).map((domain) => `site:${domain}`).join(" OR ")})`, order.filter(([name]) => name !== "google-news")], [query, order]]
+    : [[query, order]];
+  for (const [asked, providers] of attempts) {
+    const q = clipQuery(asked);
+    for (const [name, run] of providers) {
+      const results = onlyTrusted(dropUnrelated(await run(q, freshness), query), query);
+      if (results.length) return { provider: name, results: rankResults(results, query, freshness.recent ? freshness.timeRange : null) };
+    }
   }
   return { provider: null, results: [] };
 }
@@ -351,8 +363,8 @@ async function searchWeb(query, { clock, effort, queries = [], question = "", nu
     });
 
     // The page text stays here: only the passages above go on.
-    const results = annotateTrust(picked.map(({ r: { rawContent, raw_content, ...r } }) => r));
-    const note = trustNote(results, number);
+    const results = annotateTrust(picked.map(({ r: { rawContent, raw_content, ...r } }) => r), question || query);
+    const note = trustNote(results, number, question || query);
     if (note) snippets.push(note);
     move(has("verify") ? "verify" : has("weigh") ? "weigh" : "check");
     return { context: snippets.join("\n\n---\n\n"), results };
@@ -367,14 +379,14 @@ async function searchWeb(query, { clock, effort, queries = [], question = "", nu
     return { context: snippets.join("\n\n"), results: [] };
   }
 
-  const trusted = annotateTrust(results);
+  const trusted = annotateTrust(results, question || query);
   const number = trusted.map((r, i) => numberFor(r, i));
   const orgText = trusted.map((r, i) =>
     `[${number[i]}] **${r.title}**${datedLabel(r)}\n${r.description || "(no snippet)"}\n${r.url}`
   ).join("\n\n");
   snippets.push("**Trusted sources only**: every page below is an official site or an established outlet. Blogs, social posts and unknown sites were dropped. Use only these pages.");
   snippets.push(`**Web Results for "${query}"**:\n\n${orgText}`);
-  const note = trustNote(trusted, number);
+  const note = trustNote(trusted, number, question || query);
   if (note) snippets.push(note);
 
   // The keyless engines give snippets only: at Deep and Max effort the top

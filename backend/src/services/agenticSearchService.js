@@ -305,7 +305,7 @@ function assess(source, terms) {
       + 0.6 * Math.min(source.queries.size, 4)
       + 1 / (1 + source.bestRank)
       + (source.text.length >= 400 ? 0.4 : 0)
-      + judgeSource({ url: source.url, title: source.title, snippet: source.snippet }).boost,
+      + judgeSource({ url: source.url, title: source.title, snippet: source.snippet }, [...source.queries][0] || "").boost,
   };
 }
 

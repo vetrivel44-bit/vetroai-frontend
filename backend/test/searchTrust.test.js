@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { judgeSource, trustNote, onlyTrusted } = require("../src/services/sourceTrust");
+const { judgeSource, trustNote, onlyTrusted, subjectFor } = require("../src/services/sourceTrust");
 const { rankResults } = require("../src/services/searchRelevance");
 const { searchProcedure } = require("../src/services/searchProcedure");
 
@@ -58,4 +58,32 @@ test("primary references are trusted, and only those pages are kept", () => {
     { url: "https://www.iitb.ac.in/a" },
   ]);
   assert.deepEqual(kept.map((r) => new URL(r.url).hostname.replace(/^www\./, "")), ["bbc.com", "iitb.ac.in"]);
+});
+
+test("each subject is looked up on the sites that keep that record, and those rank first", () => {
+  assert.equal(subjectFor("Inception cast on imdb").id, "movies");
+  assert.equal(subjectFor("today's IPL score").id, "cricket");
+  assert.equal(subjectFor("nifty share price").id, "markets");
+  assert.equal(subjectFor("iphone 16 specs").id, "phones");
+  assert.equal(subjectFor("javascript array syntax").id, "code");
+  assert.equal(subjectFor("who is the finance minister of India"), null);
+
+  assert.equal(judgeSource({ url: "https://www.imdb.com/title/tt1375666" }, "Inception cast").tier, "trusted");
+  assert.equal(judgeSource({ url: "https://www.imdb.com/title/tt1375666" }, "RBI repo rate").tier, "unverified");
+  assert.equal(judgeSource({ url: "https://www.espncricinfo.com/series/1" }, "IPL score today").role, "primary");
+
+  const film = judgeSource({ url: "https://www.imdb.com/title/tt1" }, "Dune runtime");
+  const wire = judgeSource({ url: "https://www.reuters.com/a" }, "Dune runtime");
+  assert.ok(film.boost > wire.boost);
+
+  const kept = onlyTrusted([
+    { url: "https://www.imdb.com/title/tt1" },
+    { url: "https://www.cricbuzz.com/live" },
+    { url: "https://randomblog.example/post" },
+  ], "Dune movie runtime");
+  assert.deepEqual(kept.map((r) => new URL(r.url).hostname.replace(/^www\./, "")), ["imdb.com"]);
+
+  const note = trustNote([{ url: "https://www.imdb.com/title/tt1" }], [1], "Inception cast");
+  assert.match(note, /primary for this/);
+  assert.match(note, /films/);
 });
