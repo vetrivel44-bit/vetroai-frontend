@@ -63,9 +63,14 @@ async function searchInWindows(search, query, baseOptions, timeoutMs) {
   for (const window of windows) {
     const always = window === "subject-sites" || window === openRange;
     if (!always && found.length >= 8) break;
+    const asked = window === "subject-sites"
+      ? clipQuery(`${q} (${domainsFor(q).slice(0, 5).map((domain) => `site:${domain}`).join(" OR ")})`)
+      : q;
     const options = { ...baseOptions, maxResults: Math.min(15, Math.max(keep, 10)) };
-    if (window === "subject-sites") options.includeDomains = domainsFor(q);
-    else if (window === "trusted-domains") options.includeDomains = TRUSTED_DOMAINS;
+    if (window === "subject-sites") {
+      options.includeDomains = domainsFor(q);
+      options.includeDomainsMode = "prefer";
+    } else if (window === "trusted-domains") options.includeDomains = TRUSTED_DOMAINS;
     else if (window) {
       options.timeRange = window;
       if (freshness.topic === "news") options.topic = "news";
@@ -74,7 +79,7 @@ async function searchInWindows(search, query, baseOptions, timeoutMs) {
     if (remaining <= 500) break;
     let timer;
     const attempt = await Promise.race([
-      search(q, options),
+      search(asked, options),
       new Promise((_, reject) => { timer = setTimeout(() => reject(new Error("Tavily timeout")), remaining); }),
     ]).catch((err) => { if (!last) throw err; return null; }).finally(() => clearTimeout(timer));
     if (attempt) {
@@ -204,19 +209,12 @@ const searchGoogleNewsRss = (query, freshness = detectFreshness(query)) => {
 async function searchKeyless(question) {
   const query = clipQuery(question);
   const freshness = detectFreshness(query);
-  const subject = subjectFor(query);
   const order = freshness.recent
     ? [["google-news", searchGoogleNewsRss], ["duckduckgo", searchDDG], ["bing", searchBingRss]]
     : [["duckduckgo", searchDDG], ["bing", searchBingRss], ["google-news", searchGoogleNewsRss]];
-  const attempts = subject
-    ? [[`${query} (${domainsFor(query).slice(0, 4).map((domain) => `site:${domain}`).join(" OR ")})`, order.filter(([name]) => name !== "google-news")], [query, order]]
-    : [[query, order]];
-  for (const [asked, providers] of attempts) {
-    const q = clipQuery(asked);
-    for (const [name, run] of providers) {
-      const results = onlyTrusted(dropUnrelated(await run(q, freshness), query), query);
-      if (results.length) return { provider: name, results: spreadSources(rankResults(results, query, freshness.recent ? freshness.timeRange : null), 12) };
-    }
+  for (const [name, run] of order) {
+    const results = onlyTrusted(dropUnrelated(await run(query, freshness), query), query);
+    if (results.length) return { provider: name, results: spreadSources(rankResults(results, query, freshness.recent ? freshness.timeRange : null), 12) };
   }
   return { provider: null, results: [] };
 }

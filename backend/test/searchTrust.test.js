@@ -61,6 +61,7 @@ test("primary references are trusted, and only those pages are kept", () => {
 });
 
 test("each subject is looked up on the sites that keep that record, and those rank first", () => {
+  assert.equal(subjectFor("Jailer 2 box office collection").id, "boxoffice");
   assert.equal(subjectFor("Inception cast on imdb").id, "movies");
   assert.equal(subjectFor("today's IPL score").id, "cricket");
   assert.equal(subjectFor("nifty share price").id, "markets");

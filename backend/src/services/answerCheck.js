@@ -453,16 +453,13 @@ Check every figure, date and name in the answer against the results. For what is
 ${inPlace ? `Reply with JSON only: {"edits":[{"find":"","replace":""}]}
 "find" is a passage copied exactly from the answer, one line or less, that appears in it only once; "replace" is that passage corrected. When a figure changes, change it in every place it appears or is used, and any conclusion that rested on it.` : "Reply with the corrected answer only: no notes about the corrections."}`) || "").replace(/<think>[\s\S]*?<\/think>/g, "").trim();
   } catch (err) {
-    const dropped = dropUnsupported(answer, notes);
-    return { notes, text: dropped && problems(dropped).length < notes.length ? dropped : null, error: err.message };
+    return { notes, text: null, error: err.message };
   }
   const reply = inPlace ? withEdits(answer, said) : said;
   // A correction that threw half the answer away isn't one.
   const kept = reply.length >= answer.length * 0.6 ? reply : "";
   const left = kept ? problems(kept) : notes;
   if (kept && left.length < notes.length) return { notes, text: kept };
-  const dropped = dropUnsupported(answer, notes);
-  if (dropped && problems(dropped).length < notes.length) return { notes, text: dropped };
   return { notes, text: null };
 }
 

@@ -29,8 +29,8 @@ test("keyless search sends a time-sensitive query to Google News inside its wind
     seen.push(String(url));
     if (String(url).startsWith("https://news.google.com/rss/search")) {
       return new Response(`<rss><channel>
-        <item><title>Older report</title><link>https://example.com/old</link><pubDate>Mon, 21 Sep 2026 09:00:00 GMT</pubDate></item>
-        <item><title>Newest report</title><link>https://example.com/new</link><pubDate>Thu, 24 Sep 2026 09:00:00 GMT</pubDate></item>
+        <item><title>Older cricket report</title><link>https://www.reuters.com/old</link><pubDate>Mon, 21 Sep 2026 09:00:00 GMT</pubDate></item>
+        <item><title>Newest cricket report</title><link>https://www.bbc.com/new</link><pubDate>Thu, 24 Sep 2026 09:00:00 GMT</pubDate></item>
       </channel></rss>`, { status: 200 });
     }
     return new Response("", { status: 503 });
@@ -40,5 +40,5 @@ test("keyless search sends a time-sensitive query to Google News inside its wind
   const { provider, results } = await searchKeyless("latest cricket news");
   assert.equal(provider, "google-news");
   assert.ok(decodeURIComponent(seen[0]).includes("when:7d"), seen[0]);
-  assert.equal(results[0].title, "Newest report");
+  assert.equal(results[0].title, "Newest cricket report");
 });

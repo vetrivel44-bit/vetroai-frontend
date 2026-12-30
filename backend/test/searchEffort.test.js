@@ -67,7 +67,7 @@ test("search: the passage that answers the question goes to the model, not the p
   const rawContent = `${filler}\n\nThe chief minister of Tamil Nadu was sworn in on 10 May 2026 in Chennai.\n\n${filler}`;
   require.cache[tavilyPath].exports = { tavily: () => ({ search: async () => ({
     answer: "Someone else is CM.",
-    results: [{ title: "TN CM", url: "https://news.test/cm", content: "short snippet", rawContent, published_date: "2026-05-10" }],
+    results: [{ title: "TN CM", url: "https://www.thehindu.com/news/cm", content: "short snippet", rawContent, published_date: "2026-05-10" }],
   }) }) };
   const prevKey = config.tavilyApiKey;
   config.tavilyApiKey = "test";

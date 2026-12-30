@@ -5,7 +5,7 @@ const { config } = require("../src/config/env");
 const { parseRssItems } = require("../src/controllers/searchController");
 
 const bingRss = `<?xml version="1.0"?><rss><channel><title>Bing: ai news</title>
-<item><title>AI chips &amp; phones</title><link>https://tech.example/chips</link><description>Chipmakers unveiled &lt;b&gt;new&lt;/b&gt; parts.</description><pubDate>Tue, 23 Sep 2026 10:00:00 GMT</pubDate></item>
+<item><title>AI chips &amp; phones</title><link>https://www.reuters.com/chips</link><description>Chipmakers unveiled &lt;b&gt;new&lt;/b&gt; parts.</description><pubDate>Tue, 23 Sep 2026 10:00:00 GMT</pubDate></item>
 <item><title>No link item</title><description>skip me</description></item>
 </channel></rss>`;
 
@@ -15,7 +15,7 @@ test("parseRssItems reads Bing and Google News feeds", () => {
   const bing = parseRssItems(bingRss);
   assert.equal(bing.length, 1);
   assert.equal(bing[0].title, "AI chips & phones");
-  assert.equal(bing[0].url, "https://tech.example/chips");
+  assert.equal(bing[0].url, "https://www.reuters.com/chips");
   assert.equal(bing[0].description, "Chipmakers unveiled new parts.");
   assert.equal(bing[0].published, "2026-09-23T10:00:00.000Z");
 

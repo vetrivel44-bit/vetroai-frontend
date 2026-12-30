@@ -157,6 +157,13 @@ const SUBJECTS = [
     also: ["imdb.com", "wikipedia.org"],
   },
   {
+    id: "boxoffice",
+    label: "box office",
+    test: /\b(box office|box-office|sacnilk|collection day|day \d+ collection)\b/i,
+    primary: ["sacnilk.com", "boxofficeindia.com", "boxofficemojo.com", "the-numbers.com", "bollywoodhungama.com"],
+    also: ["imdb.com", "hindustantimes.com", "indianexpress.com"],
+  },
+  {
     id: "movies",
     label: "films",
     test: /\b(imdb|letterboxd|rottentomatoes|box office|filmography|\bmovies?\b|\bfilms?\b|bollywood|kollywood|tollywood|hollywood|web series|ott release|cast of|director of|\bcast\b|\bdirector\b|\bruntime\b)\b/i,
