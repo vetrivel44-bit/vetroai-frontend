@@ -61,6 +61,8 @@ test("text files are read, binary files are refused, and the question follows th
   const message = withDocuments(docs, "What is the total?");
   assert.match(message, /--- File: notes.txt ---\nInvoice total: \$420/);
   assert.match(message, /Question: What is the total\?$/);
+  assert.match(message, /any language they ask for/);
+  assert.match(message, /Do not ask them to paste/);
 });
 
 // A visitor without Ollama got a red "connection refused" line in the console

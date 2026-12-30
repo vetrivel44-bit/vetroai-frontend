@@ -69,6 +69,8 @@ import QuizSetupPanel from "./components/chat/visuals/QuizSetupPanel";
 import { QUIZ_MAX_TOKENS, askedType, asksForQuiz, quizSettingsText, shouldAskQuizSettings, typedQuizBrief, wantsQuiz } from "./lib/quizSetup";
 import { decodeShare, looksEncoded, shareDataIn, shareUrl } from "./lib/shareLink";
 import { shrinkImage } from "./lib/shrinkImage";
+import { readPhoto, fileToSnapshot } from "./lib/lens";
+import { textIsUseful, pageDrawScale, readScannedPages, DOC_READ_RULE } from "./lib/documentRead";
 import { looksLikeTextQuiz, quizCardReply, requestQuizCard } from "./lib/quizRepair";
 import { OpenBlockContext, openFenceTail, isStillStreaming } from "./lib/visualStream";
 import { applyToSession, canContinueInBackground } from "./lib/backgroundReplies";
@@ -352,21 +354,36 @@ const sourceMeta = (file) => (file?.source
   : null);
 
 // A scanned PDF has no text layer, so its pages are rendered to images the
-// vision model can read instead.
+// vision model can read instead. The long side is capped: a phone scan's page
+// is already thousands of pixels, and drawing it at 1.6 made a canvas the
+// browser refused, so the raw PDF was sent and the model asked for a paste.
 // A question paper can run to several pages: up to 10 are read.
 const renderPdfPages = async (file, maxPages = 10) => {
   const pdfjsLib = await loadPdfjs();
   const pdf = await pdfjsLib.getDocument({ data: await file.arrayBuffer(), verbosity: 0 }).promise;
   const pages = [];
-  for (let i = 1; i <= Math.min(pdf.numPages, maxPages); i++) {
-    const page = await pdf.getPage(i);
-    const viewport = page.getViewport({ scale: 1.6 });
-    const canvas = document.createElement("canvas");
-    canvas.width = Math.ceil(viewport.width);
-    canvas.height = Math.ceil(viewport.height);
-    await page.render({ canvasContext: canvas.getContext("2d"), viewport }).promise;
-    const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.85));
-    if (blob) pages.push(new File([blob], `${file.name.replace(/\.pdf$/i, "")}-page-${i}.jpg`, { type: "image/jpeg" }));
+  try {
+    for (let i = 1; i <= Math.min(pdf.numPages, maxPages); i++) {
+      const page = await pdf.getPage(i);
+      try {
+        const base = page.getViewport({ scale: 1 });
+        const viewport = page.getViewport({ scale: pageDrawScale(base.width, base.height) });
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.max(1, Math.ceil(viewport.width));
+        canvas.height = Math.max(1, Math.ceil(viewport.height));
+        const ctx = canvas.getContext("2d");
+        ctx.fillStyle = "#fff";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        await page.render({ canvasContext: ctx, viewport }).promise;
+        const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.82));
+        canvas.width = 0;
+        canvas.height = 0;
+        if (blob) pages.push(new File([blob], `${file.name.replace(/\.pdf$/i, "")}-page-${i}.jpg`, { type: "image/jpeg" }));
+      } catch { /* this page couldn't be drawn; the others still can */ }
+      page.cleanup?.();
+    }
+  } finally {
+    pdf.destroy?.();
   }
   return pages;
 };
@@ -7344,14 +7361,20 @@ export default function App() {
 
   // One intake for the file picker, drag-and-drop and paste. Every PDF and
   // Word/PowerPoint/Excel file is turned into its text here (no model can read
-  // the raw bytes), and a scanned PDF with no text becomes page images for the
-  // vision model. Code and text files whose browser MIME type is missing or
-  // wrong (.tsx arrives as "video/mp2t") are re-labelled as plain text so the
-  // backend accepts them.
+  // the raw bytes). A scan has no real text layer: its pages are read in the
+  // language they are written in, and that text is what the model answers
+  // from. If the pages can't be read as text, the pictures themselves go to a
+  // model that can see. Code and text files whose browser MIME type is missing
+  // or wrong (.tsx arrives as "video/mp2t") are re-labelled as plain text so
+  // the backend accepts them.
   const ingestFiles = async (files) => {
     const isPdf = (f) => f.type === "application/pdf" || /\.pdf$/i.test(f.name || "");
     const asText = (name, label, text) =>
-      new File([new Blob([`[${label}: ${name}]\n\n${text}`], { type: "text/plain" })], name.replace(/\.[^.]+$/, "") + ".txt", { type: "text/plain" });
+      new File(
+        [new Blob([`[${label}: ${name}]\n\n${text}\n\n${DOC_READ_RULE}`], { type: "text/plain" })],
+        name.replace(/\.[^.]+$/, "") + ".txt",
+        { type: "text/plain" },
+      );
     const ready = [];
     const needsReading = files.some((f) => isPdf(f) || officeKind(f.name));
     if (needsReading) setIsPdfLoading(true);
@@ -7359,18 +7382,43 @@ export default function App() {
       const kind = officeKind(f.name);
       if (isPdf(f)) {
         try {
-          const { text, pages: pageCount } = await readPdf(f);
-          if (text.replace(/\s+/g, "").length >= 40) {
+          const { text, pages: pageCount } = await readPdf(f).catch(() => ({ text: "", pages: 0 }));
+          if (textIsUseful(text, { pages: pageCount || 1, bytes: f.size })) {
             ready.push(fromSource(asText(f.name, "PDF", text), f, pageCount));
           } else {
-            const pages = await renderPdfPages(f);
-            if (!pages.length) throw new Error("no pages");
-            ready.push(...pages.map((page) => fromSource(page, f, pageCount)));
+            const pages = await renderPdfPages(f, 8);
+            let transcript = "";
+            let failed = 0;
+            if (pages.length) {
+              try {
+                const read = await readScannedPages(pages.length, async (index) => {
+                  const image = await fileToSnapshot(pages[index], { max: 1400, quality: 0.82 });
+                  return readPhoto(API, image, "en", { signal: AbortSignal.timeout?.(20000) });
+                });
+                transcript = read.text;
+                failed = read.failures;
+              } catch { transcript = ""; failed = pages.length; }
+            }
+            const pagesNoted = pageCount || pages.length;
+            if (textIsUseful(transcript, { pages: pages.length || 1 }) && failed < Math.ceil((pages.length || 1) / 2)) {
+              const cut = pages.length && pageCount > pages.length
+                ? `\n\n[Only the first ${pages.length} of ${pageCount} pages were read.]`
+                : "";
+              ready.push(fromSource(asText(f.name, "PDF", transcript.slice(0, 20000) + cut), f, pagesNoted));
+            } else if (pages.length) {
+              const span = pageCount > pages.length ? ` (the first ${pages.length} of ${pageCount} pages)` : "";
+              ready.push(fromSource(asText(f.name, "PDF", `Scanned document, ${pagesNoted} page${pagesNoted === 1 ? "" : "s"}. The page images attached with this message are the document, in order${span}. Read the writing on every page.`), f, pagesNoted));
+              ready.push(...pages.map((page) => fromSource(page, f, pagesNoted)));
+            } else if (text && text.replace(/\s+/g, "").length >= 20) {
+              ready.push(fromSource(asText(f.name, "PDF", text), f, pageCount));
+            } else {
+              ready.push(f);
+            }
           }
         } catch {
-          // Attached as it is: VetroAI's server reads it (or tells the model
-          // why it can't). Dropping it left a message about "the attached PDF"
-          // with nothing attached, and the model said it couldn't read it.
+          // Attached as it is: VetroAI's server reads the scan's pages (or
+          // says why it can't). Dropping it left a message about "the attached
+          // PDF" with nothing attached.
           ready.push(f);
         }
       } else if (kind === "legacy") {
@@ -9698,6 +9746,9 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
           </div>
         )}
         <form style={{ position: "relative" }} className={`claude-input-box vc-composer${isDragOver ? " drag-over" : ""}${isDictating ? " is-dictating" : ""}`} onSubmit={sendMessage} onPaste={handlePaste} onDrop={handleDrop} onDragOver={handleDragOver} onDragLeave={handleDragLeave}>
+        {isPdfLoading && (
+          <p role="status" style={{ margin: "10px 14px 0", fontSize: 13, color: "var(--ink-2)" }}>Reading the document…</p>
+        )}
         <input type="file" ref={fileInputRef} style={{ display: "none" }} onChange={handleFileChange} accept={FILE_ACCEPT} multiple />
         {selFiles.length > 0 && (
           <div className="multi-file-previews">

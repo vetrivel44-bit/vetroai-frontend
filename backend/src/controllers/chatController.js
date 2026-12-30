@@ -44,6 +44,11 @@ const quizCardService = require("../services/quizCardService");
 const { clientClock } = require("../services/clockService");
 const { verifyAccessToken } = require("../utils/token");
 const { extractPdfText, isPdf } = require("../services/pdfText");
+const { extractPdfImages, textIsUseful } = require("../services/pdfScan");
+
+// Told with a document so the reply follows the file, in the language the
+// user wrote in or any language they ask for, and never asks them to paste it.
+const DOC_READ_RULE = "Answer from this document. Reply in the language the user wrote in, or in any language they ask for. When they ask for simple terms, use plain everyday words. Do not ask them to paste, retype or screenshot it.";
 
 // Best-effort: resolves a Mongo user id from the bearer token if one is present.
 // Never throws — chat must keep working for offline/local-mode users with no DB account.
@@ -155,7 +160,7 @@ function sanitizePrompt(input, safeMode) {
 // saying why there is none (so it says so rather than guessing). Images return
 // null; they travel on the message itself (see `images` below). The text of a
 // PDF read here is also added to `readHere`, to be sent back to the app.
-async function getAttachmentContext(file, readHere = null) {
+async function getAttachmentContext(file, readHere = null, pageShots = null) {
   if (!file?.buffer) return null;
   if (String(file.mimetype || "").startsWith("image/")) return null;
   const name = file.originalname || "file";
@@ -166,16 +171,32 @@ async function getAttachmentContext(file, readHere = null) {
   if (isPdf(file)) {
     try {
       const { text, pages, pagesRead } = await extractPdfText(file.buffer, { limit: ATTACHMENT_CHAR_LIMIT });
-      if (text) {
+      const useful = textIsUseful(text, { pages, bytes: file.buffer.length });
+      if (text && useful) {
         readHere?.push({ name, text });
         const partial = pagesRead < pages ? `; only the first ${pagesRead} of ${pages} pages were read` : "";
-        return `Attached file (${name}, PDF, ${pages} page${pages === 1 ? "" : "s"}${partial}):\n${text}`;
+        return `Attached file (${name}, PDF, ${pages} page${pages === 1 ? "" : "s"}${partial}):\n${text}\n\n${DOC_READ_RULE}`;
       }
-      return `[The user attached "${name}", a scanned PDF: its pages are pictures with no text layer, so its words could not be read here. Say so, and ask them to attach the pages as images (screenshots or photos) or paste the text.]`;
+      // A scan (or a huge file whose text layer is only a caption). Its pages
+      // are pictures: hand those to the vision model instead of telling the
+      // user to paste the document.
+      let shots = [];
+      try { shots = await extractPdfImages(file.buffer, { name, maxPages: Math.min(pages || 8, 8) }); }
+      catch (err) { logger.warn("chat.attachment.scan", { name, error: err?.message }); }
+      if (shots.length && Array.isArray(pageShots)) {
+        pageShots.push(...shots);
+        const shown = shots.length < pages ? `; the first ${shots.length} of ${pages} pages are attached as images` : "; its pages are attached as images, in order";
+        return `[The user attached "${name}", a scanned PDF of ${pages} page${pages === 1 ? "" : "s"}${shown}. Read the writing on every page (keep names, numbers and the original language exact) and answer from that. ${DOC_READ_RULE}]`;
+      }
+      if (text) {
+        readHere?.push({ name, text });
+        return `Attached file (${name}, PDF, ${pages} page${pages === 1 ? "" : "s"}):\n${text}\n\n${DOC_READ_RULE}`;
+      }
+      return `[The user attached "${name}", a scanned PDF: its pages are pictures and could not be opened here. Say that plainly. Do not invent what the document says, and do not ask them to paste or retype it.]`;
     } catch (err) {
       logger.warn("chat.attachment.pdf", { name, error: err?.message });
       const locked = err?.name === "PasswordException";
-      return `[The user attached "${name}", but the PDF could not be opened (${locked ? "it is protected by a password" : "it may be damaged"}). Say so, and ask them to ${locked ? "remove the password and attach it again" : "attach it again"}, or to paste the text.]`;
+      return `[The user attached "${name}", but the PDF could not be opened (${locked ? "it is protected by a password" : "it may be damaged"}). Say so, and ask them to ${locked ? "remove the password and attach it again" : "attach it again"}. Do not invent what it says.]`;
     }
   }
   // Office files' raw bytes are not text: decoding them as UTF-8 handed the
@@ -312,7 +333,8 @@ async function chat(req, res) {
   // separate trailing message it became "the latest question" (search and
   // intent checks ran on the file's text) and left the actual question behind it.
   const readHere = [];
-  const attachmentBlocks = (await Promise.all(textFiles.map((file) => getAttachmentContext(file, readHere)))).filter(Boolean);
+  const pageShots = [];
+  const attachmentBlocks = (await Promise.all(textFiles.map((file) => getAttachmentContext(file, readHere, pageShots)))).filter(Boolean);
   if (attachmentBlocks.length) {
     const lastUser = [...messages].reverse().find((m) => m.role === "user");
     if (lastUser) {
@@ -332,11 +354,12 @@ async function chat(req, res) {
   // The gemini, airouter (Claude Haiku), mistral and groq adapters read this
   // field; the rest are text-only, which is why AIOrchestrator routes an
   // image-carrying request to one of those (VISION_PROVIDERS).
-  if (imageFiles.length) {
+  const pictures = [...imageFiles, ...pageShots];
+  if (pictures.length) {
     const lastUser = [...messages].reverse().find((m) => m.role === "user");
     if (lastUser) {
       // One screenshot per screen-control step; up to 10 for a chat turn.
-      attachImages(lastUser, imageFiles, mode);
+      attachImages(lastUser, pictures, mode);
     }
   }
 

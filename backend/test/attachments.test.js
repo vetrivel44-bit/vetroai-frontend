@@ -59,10 +59,59 @@ test("a long PDF stops at the character limit and says how much was read", async
   assert.match(context, /^Attached file \(long\.pdf, PDF, 30 pages; only the first \d+ of 30 pages were read\):/);
 });
 
-test("a scanned PDF (no text layer) is reported as scanned, not as unreadable", async () => {
+test("a scanned PDF (no text layer) is reported as scanned, not as something to paste", async () => {
   const context = await getAttachmentContext({ mimetype: "application/pdf", originalname: "scan.pdf", buffer: makePdf([[], []]) });
   assert.match(context, /"scan\.pdf", a scanned PDF/);
-  assert.match(context, /attach the pages as images/);
+  assert.match(context, /do not ask them to paste/i);
+  assert.doesNotMatch(context, /paste the text/);
+});
+
+// A page that is only a picture (the 9-page scan that came back as "paste the
+// text"). The pages are handed to the vision model; the user is not told to retype it.
+function makeImagePdf() {
+  const rgb = Buffer.from([
+    255, 0, 0, 0, 255, 0,
+    0, 0, 255, 255, 255, 0,
+  ]);
+  const header = `<< /Type /XObject /Subtype /Image /Width 2 /Height 2 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Length ${rgb.length} >>\nstream\n`;
+  const content = "q 100 0 0 100 40 40 cm /Im1 Do Q\n";
+  const objects = [
+    null,
+    Buffer.from("<< /Type /Catalog /Pages 2 0 R >>"),
+    Buffer.from("<< /Type /Pages /Kids [3 0 R] /Count 1 >>"),
+    Buffer.from("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << /XObject << /Im1 4 0 R >> >> /Contents 5 0 R >>"),
+    Buffer.concat([Buffer.from(header), rgb, Buffer.from("\nendstream")]),
+    Buffer.from(`<< /Length ${Buffer.byteLength(content)} >>\nstream\n${content}endstream`),
+  ];
+  const parts = [Buffer.from("%PDF-1.4\n")];
+  const offsets = [0];
+  for (let id = 1; id <= 5; id += 1) {
+    offsets[id] = parts.reduce((n, part) => n + part.length, 0);
+    parts.push(Buffer.concat([Buffer.from(`${id} 0 obj\n`), objects[id], Buffer.from("\nendobj\n")]));
+  }
+  const xrefAt = parts.reduce((n, part) => n + part.length, 0);
+  let xref = "xref\n0 6\n0000000000 65535 f \n";
+  for (let id = 1; id <= 5; id += 1) xref += `${String(offsets[id]).padStart(10, "0")} 00000 n \n`;
+  xref += `trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${xrefAt}\n%%EOF\n`;
+  parts.push(Buffer.from(xref));
+  return Buffer.concat(parts);
+}
+
+test("a picture-only PDF is given to the model as page images, not as a paste request", async () => {
+  const shots = [];
+  const context = await getAttachmentContext(
+    { mimetype: "application/pdf", originalname: "senthur mur.pdf", buffer: makeImagePdf() },
+    null,
+    shots,
+  );
+  assert.equal(shots.length, 1);
+  assert.equal(shots[0].mimetype, "image/png");
+  assert.equal(shots[0].buffer.subarray(0, 8).toString("hex"), "89504e470d0a1a0a");
+  assert.match(context, /scanned PDF/);
+  assert.match(context, /attached as images/);
+  assert.match(context, /any language they ask for/);
+  assert.match(context, /plain everyday words/);
+  assert.doesNotMatch(context, /paste the text/);
 });
 
 test("a damaged PDF is reported plainly", async () => {

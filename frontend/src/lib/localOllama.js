@@ -2,6 +2,8 @@
 // the browser talks to it directly, so the image never leaves that machine and
 // it costs nothing. Uses Ollama's OpenAI-compatible streaming endpoint.
 
+import { DOC_READ_RULE } from "./documentRead.js";
+
 export const LOCAL_OLLAMA_PROVIDER = "Local (Ollama)";
 const DEFAULT_URL = "http://localhost:11434";
 const URL_KEY = "vetroai_ollama_url";
@@ -192,7 +194,7 @@ export const documentChars = (docs) => docs.reduce((total, doc) => total + doc.t
 export function withDocuments(docs, question) {
   const files = docs.map((doc) => `--- File: ${doc.name} ---\n${doc.text}\n--- End of ${doc.name} ---`).join("\n\n");
   return `The user attached ${docs.length === 1 ? "this file" : "these files"}:\n\n${files}\n\n`
-    + `Answer using the file${docs.length === 1 ? "" : "s"} above.\n\nQuestion: ${question || "Summarise this file."}`;
+    + `Answer using the file${docs.length === 1 ? "" : "s"} above. ${DOC_READ_RULE}\n\nQuestion: ${question || "Summarise this file."}`;
 }
 
 // The newest image the user shared in this chat, and how many of their turns
