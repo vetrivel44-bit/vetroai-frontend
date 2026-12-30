@@ -101,4 +101,4 @@ const DDG_TIME = { day: "d", week: "w", month: "m", year: "y" };
 // Bing's freshness filter: past 24 hours, week, month.
 const BING_FRESHNESS = { day: 'ex1:"ez1"', week: 'ex1:"ez2"', month: 'ex1:"ez3"' };
 
-module.exports = { detectFreshness, asksForNow, openTopic, withThisMonth, GOOGLE_NEWS_WHEN, DDG_TIME, BING_FRESHNESS };
+module.exports = { detectFreshness, asksForNow, openTopic, isAboutThePast, withThisMonth, GOOGLE_NEWS_WHEN, DDG_TIME, BING_FRESHNESS };

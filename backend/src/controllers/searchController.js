@@ -12,7 +12,7 @@ const { annotateTrust, trustNote, onlyTrusted, TRUSTED_DOMAINS, subjectFor, doma
 const { relevantPassages } = require("../services/searchPassages");
 const { relevantResults, dropUnrelated, rankResults, resultDate, wordMatch } = require("../services/searchRelevance");
 const {
-  detectFreshness, asksForNow, openTopic, withThisMonth, GOOGLE_NEWS_WHEN, DDG_TIME, BING_FRESHNESS,
+  detectFreshness, asksForNow, openTopic, isAboutThePast, withThisMonth, GOOGLE_NEWS_WHEN, DDG_TIME, BING_FRESHNESS,
 } = require("../services/searchFreshness");
 
 // The one wider window to retry with when a strict one comes back nearly
@@ -266,13 +266,34 @@ const MAX_QUERIES = 4;
 // Sources given to the model and shown; the numbers are the same in both.
 const MAX_SOURCES = 16;
 
+// Words that say what is wanted, not which thing: "Love Bite collection" is
+// the film people are talking about now, not a manga that also uses the name.
+const WANTED = /\b(?:box[\s-]*office|collections?|collect(?:ed|ion)?|gross|reviews?|ratings?|cast|runtime|trailers?|ott|trending|viral)\b/i;
+
+function nameOnly(topic) {
+  const name = String(topic || "").replace(new RegExp(WANTED.source, "gi"), " ").replace(/\s+/g, " ").trim();
+  const words = name.split(" ").filter(Boolean);
+  if (!name || words.length > 6) return "";
+  return name;
+}
+
+function trendName(query, now) {
+  const open = nameOnly(openTopic(query, now));
+  if (open) return open;
+  const q = String(query || "");
+  if (!WANTED.test(q) || isAboutThePast(q, now)) return "";
+  return nameOnly(q.replace(/^(?:(?:how (?:much|many)|what(?:'s| is)|whats)\s+)?(?:did|does|has|have|is|are|was|were)\s+(?:the\s+)?/i, ""));
+}
+
 /**
  * For an open question ("tell about the ai wedding"): what the news has on
  * the same words, or null. Only reports that have all of them, and at least
  * two, so a topic that isn't in the news stays an ordinary topic.
+ * "collection" and "review" are left out of the name, so a current film is
+ * not dropped for missing the word the user used.
  */
 async function newsOnTopic(query, now, find) {
-  const topic = openTopic(query, now);
+  const topic = trendName(query, now);
   if (!topic) return null;
   const q = `${topic} news`;
   const res = await Promise.resolve(find(q)).catch(() => null);
@@ -280,7 +301,7 @@ async function newsOnTopic(query, now, find) {
   return results.length >= 2 ? { topic, q, res: { ...res, results } } : null;
 }
 
-const newsNote = (topic, numbers) => `**"${topic}" is in the news** (${numbers.map((n) => `[${n}]`).join(", ")}). If these reports are about one particular event or thing that the user's words name, that is what they are asking about: explain it (what happened, who, when, what came of it, why people talk about it), and give the general meaning of the words in one line at most, at the end. If the words name something well known by itself (a place, a person, a concept), answer about that, and use these reports only for something important; leave out small news, videos and social posts.`;
+const newsNote = (topic, numbers) => `**"${topic}" is in the news** (${numbers.map((n) => `[${n}]`).join(", ")}). If these reports are about one particular event or thing that the user's words name, that is what they are asking about: explain it (what happened, who, when, what came of it, why people talk about it), and give the general meaning of the words in one line at most, at the end. That current thing is the answer. An older book, manga, film or song that only shares the name is not, unless the user asked for that older one. If the words name something well known by itself (a place, a person, a concept), answer about that, and use these reports only for something important; leave out small news, videos and social posts.`;
 
 /** The first of each list, then the second of each…, one per page. */
 function takeTurns(lists, limit) {
@@ -348,7 +369,7 @@ async function searchWeb(query, { clock, effort, queries = [], question = "", nu
     const orgText = picked.map(({ r }, i) =>
       `[${number[i]}] **${r.title}**${datedLabel(r)}\n${r.snippet || r.content?.slice(0, 300) || "(no snippet)"}\n${r.url}`
     ).join("\n\n");
-    snippets.push("**Same name**: if a film and a book or manga share the name, answer the one the question is about. Collection, box office, gross, cast, runtime or review means the film or show. Do not call that one unrelated.");
+    snippets.push("**Same name**: if a film and a book or manga share the name, answer the one in the news now. Collection, box office, gross, cast, runtime or review means that current film or show. An older work is not the answer unless the user asked for it.");
     snippets.push("**Many sources**: these pages were all read. The answer is what most of the different sites say. Several pages from one site count as one.");
     snippets.push(`**Web Results**:\n\n${orgText}`);
 
@@ -387,7 +408,7 @@ async function searchWeb(query, { clock, effort, queries = [], question = "", nu
   const orgText = trusted.map((r, i) =>
     `[${number[i]}] **${r.title}**${datedLabel(r)}\n${r.description || "(no snippet)"}\n${r.url}`
   ).join("\n\n");
-  snippets.push("**Same name**: if a film and a book or manga share the name, answer the one the question is about. Collection, box office, gross, cast, runtime or review means the film or show. Do not call that one unrelated.");
+  snippets.push("**Same name**: if a film and a book or manga share the name, answer the one in the news now. Collection, box office, gross, cast, runtime or review means that current film or show. An older work is not the answer unless the user asked for it.");
   snippets.push("**Many sources**: these pages were all read. The answer is what most of the different sites say. Several pages from one site count as one.");
   snippets.push(`**Web Results for "${query}"**:\n\n${orgText}`);
   const agreement = agreementNote(trusted);

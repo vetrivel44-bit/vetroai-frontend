@@ -27,4 +27,25 @@ test("reports count only when they are about those words, and there is more than
   assert.equal(await newsOnTopic("best phones under 20000", NOW, find(event)), null);
   assert.equal(await newsOnTopic("the ai wedding", NOW, async () => { throw new Error("down"); }), null, "a failed news search changes nothing");
   assert.match(newsNote("ai wedding", [1, 3]), /"ai wedding" is in the news\*\* \(\[1\], \[3\]\)/);
+  assert.match(newsNote("ai wedding", [1, 3]), /older book, manga, film or song that only shares the name is not/);
+});
+
+test("a title plus collection is looked up as the name that is in the news now", async () => {
+  const asked = [];
+  const find = async (q) => {
+    asked.push(q);
+    return { results: [
+      { url: "manga", title: "Otaku Vampire Love Bite manga volumes" },
+      { url: "day2", title: "Love Bite box office day 2" },
+      { url: "trend", title: "Love Bite Tamil film trending" },
+    ] };
+  };
+  const news = await newsOnTopic("Love Bite collection", NOW, find);
+  assert.deepEqual(asked, ["Love Bite news"]);
+  assert.deepEqual(news.res.results.map((r) => r.url), ["manga", "day2", "trend"]);
+  assert.equal(news.topic, "Love Bite");
+  const asked2 = [];
+  const again = await newsOnTopic("how much did Love Bite collect", NOW, async (q) => { asked2.push(q); return { results: [] }; });
+  assert.deepEqual(asked2, ["Love Bite news"]);
+  assert.equal(again, null);
 });
