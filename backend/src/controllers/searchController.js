@@ -60,8 +60,8 @@ async function searchInWindows(search, query, baseOptions, timeoutMs) {
   let found = [];
   for (const window of windows) {
     const always = window === "subject-sites" || window === openRange;
-    const wide = (baseOptions.maxResults || 8) > 8;
-    if (!always && (!wide || new Set(found.map((r) => sourceHost(r))).size >= 6)) break;
+    const hosts = new Set(found.map((r) => sourceHost(r))).size;
+    if (!always && (hosts >= 6 || found.length >= Math.min(keep, 6))) break;
     const asked = window === "subject-sites"
       ? clipQuery(`${q} (${domainsFor(q).slice(0, 5).map((domain) => `site:${domain}`).join(" OR ")})`)
       : q;
