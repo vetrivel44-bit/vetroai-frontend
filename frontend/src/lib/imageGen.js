@@ -1,11 +1,11 @@
 // VetroAI's only image generator: Gemini 3.1 Flash Lite Image on AI Router,
 // called through the backend (/api/image). Used for generated images in the
 // chat, the detailed version of a drawing (SketchBlock) and photo edits.
-import { resolveApiBase } from "./apiBase";
-import { authHeaders } from "./usageClient";
+import { resolveApiBase } from "./apiBase.js";
+import { authHeaders } from "./usageClient.js";
 
 const PRODUCTION_API_BASE = "https://ai-chatbot-backend-gvvz.onrender.com/api";
-const API = resolveApiBase(import.meta.env.VITE_API_BASE_URL, import.meta.env.PROD, PRODUCTION_API_BASE);
+const API = resolveApiBase(import.meta.env?.VITE_API_BASE_URL, import.meta.env?.PROD, PRODUCTION_API_BASE);
 
 export const IMAGE_MODEL_NAME = "Gemini 3.1 Flash Lite Image";
 

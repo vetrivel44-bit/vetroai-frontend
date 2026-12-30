@@ -42,5 +42,6 @@ test("edits send the input image to the chat endpoint", withFetch(
   async (calls) => {
     assert.equal(await airouterImage.editImage("make it blue", ["data:image/png;base64,ZZ"]), "data:image/png;base64,CCCC");
     assert.equal(calls[0].body.messages[0].content[1].image_url.url, "data:image/png;base64,ZZ");
+    assert.match(calls[0].body.messages[0].content[0].text, /Preserve the original person's identity/);
   },
 ));

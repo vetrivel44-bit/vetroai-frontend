@@ -11,6 +11,8 @@ import {
   stripChatPreamble,
   toPdfText,
   isPdfSafe,
+  safeFileName,
+  xlsxBlobFromMarkdown,
 } from "../src/lib/documentExport.js";
 
 test("file requests are recognised, ordinary questions are not", () => {
@@ -20,6 +22,17 @@ test("file requests are recognised, ordinary questions are not", () => {
   assert.deepEqual(requestedFileFormats("put it in pdf and word"), ["pdf", "docx"]);
   assert.deepEqual(requestedFileFormats("how do I reduce pdf size in windows"), []);
   assert.deepEqual(requestedFileFormats("what is a word"), []);
+});
+
+test("text, Markdown, HTML and JSON file requests are recognised", () => {
+  assert.deepEqual(requestedFileFormats("give this as TXT"), ["txt"]);
+  assert.deepEqual(requestedFileFormats("give this as Markdown"), ["md"]);
+  assert.deepEqual(requestedFileFormats("give this as HTML"), ["html"]);
+  assert.deepEqual(requestedFileFormats("give this as JSON"), ["json"]);
+});
+
+test("export filenames are sanitized and timestamped", () => {
+  assert.match(safeFileName("My notes!", "pdf"), /^My-notes-\d{4}-\d{2}-\d{2}T.*\.pdf$/);
 });
 
 test("the file instruction tells the model to write the document, not refuse", () => {
@@ -82,6 +95,15 @@ test("a typical structured reply parses into headings, lists, tables and code", 
 test("spreadsheet export uses real table columns, or one row per line without a table", () => {
   assert.deepEqual(spreadsheetTables("| A | B |\n|---|---|\n| **1** | 2 |"), [[["A", "B"], ["1", "2"]]]);
   assert.deepEqual(spreadsheetTables("# T\n- x\n- y"), [[["T"], ["x"], ["y"]]]);
+});
+
+test("spreadsheet export creates a real XLSX blob", async () => {
+  const blob = await xlsxBlobFromMarkdown("| A | B |\n|---|---|\n| one | 2 |");
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  assert.equal(blob.type, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+  assert.equal(bytes[0], 80);
+  assert.equal(bytes[1], 75);
+  assert.ok(bytes.length > 1000);
 });
 
 test("a nested item is one level deeper however far it is indented", () => {

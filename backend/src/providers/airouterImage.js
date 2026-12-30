@@ -6,6 +6,7 @@ const ApiError = require("../utils/apiError");
 // Lite) on AI Router. AIROUTER_IMAGE_MODEL overrides the id.
 const IMAGE_MODEL = "google/gemini-3.1-flash-lite-image";
 const TIMEOUT_MS = 120000;
+const IDENTITY_RULE = "Edit the supplied image instead of recreating it. Preserve the original person's identity, facial geometry, skin tone, hair, expression, pose, clothing, camera angle, lighting and every untouched detail. Modify only the requested region, object or background.";
 
 const imageModel = () => config.airouterImageModel || IMAGE_MODEL;
 const baseUrl = () => (config.airouterBaseUrl || "https://api.airouter.in/v1").replace(/\/+$/, "");
@@ -80,7 +81,9 @@ async function generateImage(prompt) {
 async function editImage(prompt, inputImages) {
   const images = (inputImages || []).filter((u) => typeof u === "string" && u.startsWith("data:image/"));
   if (!images.length) throw new ApiError(400, "Attach an image to edit.");
-  const image = extractImage(await viaChat(String(prompt || "Edit this image"), images));
+  const request = String(prompt || "").trim() || "Edit this image";
+  const editPrompt = /preserve/i.test(request) ? request : `${IDENTITY_RULE} ${request}`;
+  const image = extractImage(await viaChat(editPrompt, images));
   if (!image) throw new ApiError(502, "Gemini 3.1 Flash Lite Image returned no image.");
   return image;
 }

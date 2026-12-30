@@ -55,7 +55,7 @@ import { generateImage, editImage } from "./lib/imageGen";
 import { detectImagePrompt, imageBlockPrompt, personCandidate, withoutImageBlock } from "./lib/imageRequest.js";
 import { fetchPhotos, photosReply } from "./lib/photos";
 import { GeneratedImage, ImageGenLoader } from "./components/chat/GeneratedImage";
-import { isImageFollowUpEdit } from "./utils/imageEditing";
+import { isImageFollowUpEdit, isImageEditRequest, editImageWithReference, buildImageEditPrompt } from "./utils/imageEditing";
 import { drawingInstruction, drawingKind, isDrawingRequest, documentDrawingRules } from "./lib/drawingRequest";
 import { lengthWish, lengthInstruction } from "./lib/answerLength";
 import { isChunkLoadError, friendlyError, showUpdateBanner } from "./lib/staleDeploy";
@@ -3362,6 +3362,11 @@ const DOWNLOAD_FORMATS = [
   { id: "pdf", label: "PDF", ext: ".pdf" },
   { id: "docx", label: "Word", ext: ".docx" },
   { id: "xlsx", label: "Excel", ext: ".xlsx" },
+  { id: "csv", label: "CSV", ext: ".csv" },
+  { id: "txt", label: "Text", ext: ".txt" },
+  { id: "md", label: "Markdown", ext: ".md" },
+  { id: "html", label: "HTML", ext: ".html" },
+  { id: "json", label: "JSON", ext: ".json" },
 ];
 
 // Structured PDF / Word / Excel downloads for one assistant reply. `requested`
@@ -3379,7 +3384,7 @@ const filesAskedBy = (userMsg) => [...new Set([
   ...pluginFileFormats(Array.isArray(userMsg?.filePlugins) ? userMsg.filePlugins : []),
 ])];
 
-function DocumentDownloads({ content, requested = [], variant = "menu" }) {
+function DocumentDownloads({ content, requested = [], variant = "menu", onError }) {
   const [busy, setBusy] = useState(null);
   const [error, setError] = useState("");
   const [open, setOpen] = useState(false);
@@ -3391,7 +3396,9 @@ function DocumentDownloads({ content, requested = [], variant = "menu" }) {
       setOpen(false);
     } catch (err) {
       if (isChunkLoadError(err)) showUpdateBanner("VetroAI was updated and this download needs the new version. Reload, then download again.");
-      setError(friendlyError(err, "Download failed."));
+      const message = friendlyError(err, "Download failed.");
+      setError(message);
+      onError?.(message, "error", 4000);
     } finally {
       setBusy(null);
     }
@@ -5317,6 +5324,11 @@ export default function App() {
     setToasts(prev => [...prev, { id, message, type }]);
     setTimeout(() => setToasts(prev => prev.filter(t => t.id !== id)), duration);
   }, []);
+  useEffect(() => {
+    const showDownloadError = (event) => addToast(event.detail?.message || "Download failed.", "error", 4000);
+    window.addEventListener("vetroai:download-error", showDownloadError);
+    return () => window.removeEventListener("vetroai:download-error", showDownloadError);
+  }, [addToast]);
 
   // ── Session ───────────────────────────────────────────────────────────────────
   const [sessions, setSessions]             = useState([]);
@@ -9149,9 +9161,10 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
   // given, showing the animated placeholder until it arrives. `apiPrompt`,
   // when given, is what the image model is asked (a variation's wording);
   // `prompt` is what the reply shows.
-  const runImageJob = async ({ userText, prompt, sourceUrl, apiPrompt }) => {
+  const runImageJob = async ({ userText, prompt, sourceUrl, apiPrompt, inputFiles }) => {
     const ts = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-    const isEdit = Boolean(sourceUrl);
+    const attachedImages = (inputFiles || []).filter((file) => file?.type?.startsWith("image/"));
+    const isEdit = Boolean(sourceUrl || attachedImages.length);
     const userMsg = { role: "user", content: userText, timestamp: ts, sentAt: Date.now() };
     const pendingBotMsg = {
       role: "assistant", content: isEdit ? "Editing your image..." : "Generating your image...", timestamp: ts,
@@ -9177,9 +9190,11 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
       }
     }
     try {
-      const imgUrl = isEdit
-        ? await editImage(`Edit the supplied image. Keep everything that isn't mentioned exactly the same. Make this change: ${prompt}`, [sourceUrl])
-        : await generateImage(apiPrompt || prompt);
+      const imgUrl = attachedImages.length
+        ? await editImageWithReference(prompt, attachedImages)
+        : isEdit
+          ? await editImage(buildImageEditPrompt(prompt), [sourceUrl])
+          : await generateImage(apiPrompt || prompt);
       replace({
         role: "assistant",
         content: isEdit ? "Here's your edited image:" : `Here's your generated image of **"${prompt}"**:`,
@@ -9322,6 +9337,14 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
       setInput("");
       if (textareaRef.current) textareaRef.current.style.height = "auto";
       await runImageJob({ userText: text, prompt: text, sourceUrl: lastMsg.generatedImageUrl });
+      return;
+    }
+    const attachedImageFiles = selFiles.filter((file) => file?.type?.startsWith("image/"));
+    if (attachedImageFiles.length && isImageEditRequest(text)) {
+      setInput("");
+      if (textareaRef.current) textareaRef.current.style.height = "auto";
+      clearFiles();
+      await runImageJob({ userText: text, prompt: text, inputFiles: attachedImageFiles });
       return;
     }
     if (imgPrompt && !selFiles.length) {
@@ -9585,6 +9608,18 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
     navigator.clipboard.writeText(content);
     setCopiedUserIdx(i);
     setTimeout(() => setCopiedUserIdx(null), 2000);
+  };
+  const shareAiMsg = async (content) => {
+    const text = cleanForCopy(content);
+    try {
+      if (navigator.share) await navigator.share({ title: "VetroAI response", text });
+      else {
+        await navigator.clipboard.writeText(text);
+        addToast("Response copied — paste it anywhere to share", "success", 2500);
+      }
+    } catch (error) {
+      if (error?.name !== "AbortError") addToast("Could not share this response.", "error", 3000);
+    }
   };
 
   const handleRegen = idx => {
@@ -11100,7 +11135,6 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
                                ? <MediaGenCard type="video" text={m.content} />
                                : m.isImageGen && m.generatedImageUrl
                                ? <div className="generated-image-result">
-                                   <ReactMarkdown remarkPlugins={[remarkGfm]}>{m.content}</ReactMarkdown>
                                    <GeneratedImage
                                      src={m.generatedImageUrl}
                                      prompt={m.generatedImagePrompt}
@@ -11250,7 +11284,7 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
                              </div>
                            )}
                            {m.content && !isLoading && messages[i - 1]?.role === "user" && filesAskedBy(messages[i - 1]).length > 0 && (
-                             <DocumentDownloads variant="card" content={m.content} requested={filesAskedBy(messages[i - 1])} />
+                             <DocumentDownloads variant="card" content={m.content} requested={filesAskedBy(messages[i - 1])} onError={addToast} />
                            )}
                            {m.content && readingIdx === i && (
                              <ReadAloudBar
@@ -11268,6 +11302,10 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
                                <button className="msg-action-btn" onClick={() => copyAiMsg(i, m.content)} title={copiedAiIdx === i ? "Copied" : "Copy"} aria-label="Copy response">
                                  {copiedAiIdx === i ? <CheckIcon /> : <CopyIcon />}
                                </button>
+                               <button className="msg-action-btn" onClick={() => shareAiMsg(m.content)} title="Share response" aria-label="Share response">
+                                 <ShareIcon />
+                               </button>
+                               <DocumentDownloads content={m.content} onError={addToast} />
                                <button className={`msg-action-btn${readingIdx === i ? ' is-reading' : ''}`} onClick={() => readAloud(i, m.content)} title={readingIdx === i ? "Stop reading" : "Read aloud"} aria-label={readingIdx === i ? "Stop reading" : "Read aloud"} aria-pressed={readingIdx === i}>
                                  {readingIdx === i ? <Square size={14} fill="currentColor" /> : <Volume2 size={16} />}
                                </button>
