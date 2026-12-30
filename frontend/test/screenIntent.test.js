@@ -12,6 +12,9 @@ test("asks to work the computer go to the screen agent", () => {
     "type hello world in notepad", "search for cats in chrome", "close all chrome tabs", "turn up the volume", "mute the sound",
     "check my gmail on this laptop", "open calculator", "switch to excel", "book a bus ticket from chennai to bangalore tomorrow on redbus",
     "open whatsapp and send hi to mom",
+    "send a mail to ravi@gmail.com saying hello",
+    "switch mail id to me@gmail.com and send a mail to you@yahoo.com saying I will come",
+    "search ravi on whatsapp and send I'll be late",
   ]) assert.equal(wantsScreenControl(q), true, q);
 });
 
@@ -20,6 +23,7 @@ test("questions, writing and file work stay in the chat", () => {
     "what is the capital of france", "summarize the news today", "write a poem about rain", "who founded telegram", "explain how chrome works",
     "best phones under 30000", "make a slide deck about AI", "research electric scooters and make a spreadsheet", "translate this to tamil",
     "what is excel used for", "how do i open a bank account", "open the excel file I attached and summarize it",
+    "write an email to my boss asking for leave",
   ]) assert.equal(wantsScreenControl(q), false, q);
 });
 

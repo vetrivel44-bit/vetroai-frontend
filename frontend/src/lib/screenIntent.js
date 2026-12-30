@@ -50,6 +50,10 @@ const ACT_ON_COMPUTER = [
   String.raw`\b(?:open|show|go to)\s+(?:my\s+|the\s+)?(?:downloads|documents|desktop|pictures|music|videos|recycle bin|trash|c drive|d drive)(?:\s+folder)?\b`,
   // "go to chrome and search …", "go to yt", "switch over to spotify"
   String.raw`\b(?:go to|go into|head to|switch over to)\s+(?:the\s+|my\s+)?(?:${APPS})\b(?!\s+(?:file|files|document|documents|doc|docs|sheet|spreadsheet|attachment|pdf)\b)`,
+  // "send a mail to ravi", "switch mail id", "search mom on whatsapp and send hi"
+  String.raw`\b(?:send|compose)\s+(?:an?\s+|the\s+|my\s+)?(?:e-?mail|mail|gmail)\b`,
+  String.raw`\b(?:switch|change)\s+(?:the\s+|my\s+|to\s+(?:my\s+)?)?(?:mail\s*id|e-?mail(?:\s+(?:id|account))?|gmail(?:\s+account)?|google\s+account)\b`,
+  String.raw`\bwhatsapp\b[\s\S]{0,80}\b(?:search|send|message|text)\b|\b(?:search|send|message|text)\b[\s\S]{0,80}\bwhatsapp\b`,
   // "type hello in notepad", "play arijit songs on spotify", "search cats in chrome"
   // ("seach" and "serch" are how it is often typed)
   String.raw`\b(?:type|write|search|seach|serch|play|click|find|look up|book|order|send|post|check|save|download|install|pause|resume|skip)\b[\s\S]{0,60}\b(?:in|on|using|with)\s+(?:the\s+|my\s+)?(?:${APPS})\b`,

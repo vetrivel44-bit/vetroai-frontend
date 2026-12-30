@@ -91,5 +91,9 @@ test("the screen agent is told the keys, shortcuts and waiting it can use", asyn
   assert.match(prompt, /ALT\+TAB switches to the last window/);
   assert.match(prompt, /"wait": \{seconds\}/);
   assert.match(prompt, /"scroll": \{amount, x, y \(optional\)\}/);
+  assert.match(prompt, /When they asked to send, click Send/);
+  assert.match(prompt, /round profile photo/);
+  assert.match(prompt, /Never type the message into WhatsApp search/);
+  assert.doesNotMatch(prompt, /sending a message\/email/);
   assert.doesNotMatch(prompt, /a single letter A\/C\/V\/X\/Z/);
 });

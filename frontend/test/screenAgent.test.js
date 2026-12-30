@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { GRID, THUMB, gridToPixels, changedPixels, UNCHANGED_AT_MOST, grayscale, isStuck, doneVerdict, finalMessage, directBrowseUrl, parseAgentAction, scriptedDesktopPlan } from "../src/lib/screenAgent.js";
+import { GRID, THUMB, gridToPixels, changedPixels, UNCHANGED_AT_MOST, grayscale, isStuck, doneVerdict, finalMessage, directBrowseUrl, parseAgentAction, scriptedDesktopPlan, youtubePlayQuery, likedSong, mailComposeUrl, whatsAppJob, appTaskNote } from "../src/lib/screenAgent.js";
 
 test("opening an app and writing text does not need a vision model", () => {
   const plan = scriptedDesktopPlan("Open Notepad and write my shopping list: milk, eggs, bread");
@@ -31,6 +31,51 @@ test("a web search opens on the results page instead of a click in the search bo
   assert.equal(directBrowseUrl("play arijit singh songs on youtube"), "");
   assert.equal(directBrowseUrl("type hello world in notepad"), "");
   assert.equal(directBrowseUrl("research electric scooters and make a spreadsheet"), "");
+  assert.equal(directBrowseUrl("send a mail to a@b.com saying hi"), "");
+  assert.equal(directBrowseUrl("search ravi on whatsapp and send hi"), "");
+});
+
+test("a song left to VetroAI is a real song, not a search for those words", () => {
+  const day = new Date("2026-06-15T12:00:00Z");
+  const picked = likedSong(day);
+  for (const q of ["a song what you like", "song what you like", "what you like", "any song", "something you like", ""]) {
+    assert.equal(youtubePlayQuery(q, day), picked, q);
+  }
+  assert.equal(youtubePlayQuery("believer", day), "believer");
+  assert.equal(youtubePlayQuery("the believer", day), "believer");
+  assert.ok(["Shape of You Ed Sheeran", "Blinding Lights The Weeknd", "Kesariya Brahmastra", "Believer Imagine Dragons", "Apna Bana Le"].includes(picked));
+});
+
+test("a mail opens Gmail compose for that account, recipient and words", () => {
+  const switched = new URL(mailComposeUrl("switch mail id to me@gmail.com and send a mail to you@yahoo.com saying I will come tomorrow"));
+  assert.equal(switched.origin + switched.pathname, "https://mail.google.com/mail/");
+  assert.equal(switched.searchParams.get("authuser"), "me@gmail.com");
+  assert.equal(switched.searchParams.get("to"), "you@yahoo.com");
+  assert.equal(switched.searchParams.get("body"), "I will come tomorrow");
+  assert.equal(switched.searchParams.get("view"), "cm");
+  const plain = new URL(mailComposeUrl("send a mail to ravi@gmail.com saying hello how are you"));
+  assert.equal(plain.searchParams.get("authuser"), null);
+  assert.equal(plain.searchParams.get("to"), "ravi@gmail.com");
+  assert.equal(plain.searchParams.get("body"), "hello how are you");
+  const named = new URL(mailComposeUrl("send mail to mom saying I'll be late"));
+  assert.equal(named.searchParams.get("to"), "mom");
+  assert.equal(named.searchParams.get("body"), "I'll be late");
+  assert.equal(mailComposeUrl("write an email to my boss asking for leave"), "");
+  assert.equal(mailComposeUrl("check my gmail"), "");
+});
+
+test("WhatsApp searches the person and sends the words they gave", () => {
+  assert.deepEqual(whatsAppJob("open whatsapp and search ravi and send I'll be late"), { contact: "ravi", message: "I'll be late" });
+  assert.deepEqual(whatsAppJob("send hi to mom on whatsapp"), { contact: "mom", message: "hi" });
+  assert.deepEqual(whatsAppJob("on whatsapp message priya saying the meeting is at 5"), { contact: "priya", message: "the meeting is at 5" });
+  assert.equal(whatsAppJob("search ravi on whatsapp and send the message I told").message, "");
+  assert.equal(whatsAppJob("play believer on youtube"), null);
+  const note = appTaskNote("open whatsapp and search ravi and send I'll be late");
+  assert.match(note, /Search chats only for "ravi"/);
+  assert.match(note, /type exactly "I'll be late"/);
+  assert.match(note, /Never type the message into the search box/);
+  assert.match(appTaskNote("switch mail id and send a mail to a@b.com saying hi"), /round profile photo/);
+  assert.match(appTaskNote("switch mail id and send a mail to a@b.com saying hi"), /Click Send/);
 });
 
 test("grid points become pixels of the image the model saw", () => {

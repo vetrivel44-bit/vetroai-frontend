@@ -35,6 +35,7 @@ import { mergeBrowseEvent } from "../../lib/browseLog";
 import {
   CONFIRM_PROMPT, FINISH_INSTRUCTIONS, GRID_INSTRUCTIONS, OPEN_INSTRUCTIONS, EXPECT_INSTRUCTIONS, USER_MOVED_NOTE, checkLastAction, MAX_ACTION_ERRORS, STEP_RETRY_DELAYS_MS, THUMB, UNCHANGED_AT_MOST, actionErrorText, changedPixels, describeAgentAction,
   directBrowseUrl, scriptedDesktopPlan, doneVerdict, finalMessage, grayscale, screenMovedOn, waitForHandsOff, gridToPixels, isControlStopped, isStuck, normalizeKeyAction, parseAgentAction, performDesktopAction, prepareTypeAction, TYPE_INSTRUCTIONS, retryableStatus, stepLabel,
+  youtubePlayQuery, mailComposeUrl, whatsAppJob, appTaskNote,
 } from "../../lib/screenAgent";
 import { DESKTOP_CONTROL_REQUEST, LIVE_BROWSE_REQUEST, decideScreenTask, wantsScreenControl } from "../../lib/screenIntent";
 import { humanStep, isFollowUp, lastGoal, threadFor, youTubeShortcut } from "../../lib/computerRouting";
@@ -635,9 +636,7 @@ export default function ComputerUI({ onClose, onUpgrade }) {
       }
       const youtubeMatch = prompt.match(YOUTUBE_REQUEST);
       if (youtubeMatch) {
-        const musicQuery = (youtubeMatch[1] || youtubeMatch[2] || youtubeMatch[3] || prompt)
-          .replace(/^(?:a|the)\s+/i, "")
-          .trim();
+        const musicQuery = youtubePlayQuery(youtubeMatch[1] || youtubeMatch[2] || youtubeMatch[3] || "");
         const desktop = window.vetroDesktop;
         if (desktop?.playYouTube) {
           let status = await desktop.getStatus();
@@ -929,14 +928,25 @@ export default function ComputerUI({ onClose, onUpgrade }) {
     const log = [];
     const said = [];
     // A web search opens on the results page first. Clicking the search box
-    // and typing was the step that missed.
-    const searchUrl = directBrowseUrl(goal);
-    if (searchUrl && desktop.openApp) {
-      setWorking("Opening the search");
+    // and typing was the step that missed. A mail opens Gmail compose already
+    // filled in, so the only click left is Send. WhatsApp is opened so the
+    // search is of chats, not of the web.
+    const mailUrl = mailComposeUrl(goal);
+    const searchUrl = mailUrl ? "" : directBrowseUrl(goal);
+    const openUrl = mailUrl || searchUrl;
+    if (openUrl && desktop.openApp) {
+      setWorking(mailUrl ? "Opening Gmail" : "Opening the search");
       try {
-        await performDesktopAction(desktop, { action: "open", url: searchUrl });
-        log.push(`Opened the search directly: ${searchUrl}`);
-        said.push("Opened the search results");
+        await performDesktopAction(desktop, { action: "open", url: openUrl });
+        log.push(mailUrl ? `Opened Gmail compose: ${mailUrl}` : `Opened the search directly: ${searchUrl}`);
+        said.push(mailUrl ? "Opened the email, ready to send" : "Opened the search results");
+      } catch { /* the model can still open it */ }
+    } else if (!openUrl && whatsAppJob(goal) && desktop.openApp) {
+      setWorking("Opening WhatsApp");
+      try {
+        await performDesktopAction(desktop, { action: "open", app: "WhatsApp" });
+        log.push("Opened WhatsApp");
+        said.push("Opened WhatsApp");
       } catch { /* the model can still open it */ }
     }
     const live = () => ({ outcome: "running", summary: "", steps: [...said], goal });
@@ -960,7 +970,7 @@ export default function ComputerUI({ onClose, onUpgrade }) {
     try {
       // "Open Notepad and write …" is open, then type. No screenshot, no model
       // call — that call is what died once the vision model used its daily cap.
-      const script = !searchUrl && desktop.openApp ? scriptedDesktopPlan(goal) : null;
+      const script = !openUrl && desktop.openApp ? scriptedDesktopPlan(goal) : null;
       if (script) {
         try {
           for (const action of script) {
@@ -1026,6 +1036,8 @@ export default function ComputerUI({ onClose, onUpgrade }) {
             ? `${skippedCount ? `(${skippedCount} earlier step${skippedCount > 1 ? "s" : ""} omitted)\n` : ""}Most recent actions:\n${recentLog.map((line, i) => `${skippedCount + i + 1}. ${line}`).join("\n")}`
             : "No actions taken yet — this is the first step.",
           searchUrl ? `The search is already open at ${searchUrl}. Do not click a search box and do not search again. Read what is on screen and finish the rest of the goal.` : "",
+          mailUrl ? "Gmail compose is already open with the recipient and their exact words. Click Send. Do not change the words and do not search again." : "",
+          appTaskNote(goal),
           // The last action is held to what the model said it would do.
           ...(confirming ? [CONFIRM_PROMPT] : [checkLastAction(history[history.length - 1])].filter(Boolean)),
           "Reply with exactly one JSON action for the next step, per your instructions."

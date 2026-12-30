@@ -429,3 +429,118 @@ export function stepLabel(action, description) {
   const reason = String(action?.reasoning || "").replace(/\s+/g, " ").trim();
   return (reason || description || "").slice(0, 80);
 }
+
+// A choice left to VetroAI ("play a song what you like", "any song"), not a title.
+const OPEN_SONG = /^(?:(?:please|pls)\s+)?(?:(?:a|an|some|any|the)\s+)?(?:songs?|videos?|music|tune|track|something|anything)(?:\s+(?:what|that|which)\s+(?:you|u)\s+like|\s+(?:you|u)\s+like|\s+of\s+your\s+(?:choice|liking))?$|^(?:what|whatever|anything)\s+(?:you|u)\s+like$|^(?:your|ur)\s+(?:choice|favourite|favorite)(?:\s+(?:song|music))?$|^(?:you|u)\s+(?:choose|pick|like)(?:\s+(?:a|one|any))?(?:\s+(?:song|one))?$/i;
+
+const LIKED_SONGS = [
+  "Shape of You Ed Sheeran",
+  "Blinding Lights The Weeknd",
+  "Kesariya Brahmastra",
+  "Believer Imagine Dragons",
+  "Apna Bana Le",
+];
+
+/** A real song, one per day, when the person left the choice open. */
+export function likedSong(now = new Date()) {
+  const start = Date.UTC(now.getUTCFullYear(), 0, 0);
+  const day = Math.floor((Number(now) - start) / 86400000);
+  return LIKED_SONGS[((day % LIKED_SONGS.length) + LIKED_SONGS.length) % LIKED_SONGS.length];
+}
+
+/**
+ * What to search on YouTube. "a song what you like" is a choice, not the
+ * title of a song — searching those words opened the wrong results.
+ */
+export function youtubePlayQuery(raw, now = new Date()) {
+  const text = String(raw || "").replace(/\s+/g, " ").trim().replace(/[?.!]+$/, "");
+  if (!text || OPEN_SONG.test(text)) return likedSong(now);
+  return text.replace(/^(?:a|the)\s+/i, "").trim();
+}
+
+const tidyEnd = (s) => String(s || "").replace(/\s+/g, " ").replace(/[?.!]+$/, "").trim();
+
+/**
+ * Gmail compose, already filled in, for "send a mail to X saying Y" and
+ * "switch mail id to A and send to B". Empty when this is not a send.
+ */
+export function mailComposeUrl(goal) {
+  const text = String(goal || "").replace(/\s+/g, " ").trim();
+  if (!/\b(?:e-?mail|gmail|mail)\b/i.test(text) || !/\b(?:send|compose)\b/i.test(text)) return "";
+  const fromMatch = text.match(/\b(?:switch(?:\s+(?:the|my|to|mail\s*id|e-?mail|gmail|account))*|from|using)\s+([a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,})/i);
+  const from = fromMatch ? fromMatch[1] : "";
+  const toEmail = text.match(/\b(?:send|compose)\b[\s\S]{0,120}?\bto\s+(?:my\s+)?([a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,})/i);
+  const toName = !toEmail && text.match(/\b(?:send|compose)\b[\s\S]{0,120}?\bto\s+(?:my\s+)?([a-z][\w.'’-]{0,40}(?:\s+[a-z][\w.'’-]{0,40}){0,2})(?=\s+(?:saying|that|with|about|subject)\b|[?.!]|$)/i);
+  const to = (toEmail || toName)?.[1]?.trim() || "";
+  if (!to) return "";
+  const said = text.match(/\b(?:saying|that says|which says)\s+(.+)$/i);
+  let body = said ? tidyEnd(said[1]) : "";
+  const sub = text.match(/\bsubject\s*[:\-]?\s*(.+?)(?=\s+(?:saying|that says|message|body)\b|$)/i);
+  const subject = sub ? tidyEnd(sub[1]) : "";
+  if (!body) {
+    const at = text.toLowerCase().lastIndexOf(to.toLowerCase());
+    if (at >= 0) body = tidyEnd(text.slice(at + to.length).replace(/^\s*[,:\-]?\s*/, "").replace(/\bsubject\s*[:\-]?\s*.+$/i, ""));
+  }
+  if (subject) body = body.replace(/\bsubject\b[\s\S]*$/i, "").trim();
+  const params = new URLSearchParams();
+  params.set("view", "cm");
+  params.set("fs", "1");
+  params.set("to", to);
+  if (subject) params.set("su", subject);
+  if (body) params.set("body", body);
+  const auth = from ? `authuser=${encodeURIComponent(from)}&` : "";
+  return `https://mail.google.com/mail/?${auth}${params.toString()}`;
+}
+
+const unquote = (s) => tidyEnd(String(s || "").replace(/^["“']|["”']$/g, "").replace(/\s+on\s+whatsapp$/i, ""));
+
+/**
+ * Who to find on WhatsApp and the exact message. Null when this is not a
+ * WhatsApp send. "the message I told" is not itself the message.
+ */
+export function whatsAppJob(goal) {
+  const text = String(goal || "").replace(/\s+/g, " ").trim();
+  if (!/\bwhats?\s*app\b/i.test(text)) return null;
+  let contact = "";
+  let message = "";
+  const searchSend = text.match(/\bsearch\s+(?:for\s+)?(.+?)\s+and\s+(?:send|message|text)\s+(?:(?:a|the)\s+message\s+)?(?:saying\s+|that\s+)?(.+)$/i);
+  const sendTo = text.match(/\b(?:send|message|text)\s+(?:(?:a|the)\s+message\s+)?(?:saying\s+)?(.+?)\s+to\s+(.+)$/i);
+  const named = text.match(/\b(?:message|text|send)\s+(?:to\s+)?(.+?)\s+(?:saying|that|:)\s+(.+)$/i);
+  if (searchSend) {
+    contact = searchSend[1];
+    message = searchSend[2];
+  } else if (sendTo && !/\bsearch\b/i.test(text)) {
+    message = sendTo[1];
+    contact = sendTo[2];
+  } else if (named) {
+    contact = named[1];
+    message = named[2];
+  }
+  contact = unquote(contact).replace(/^(?:for|my)\s+/i, "");
+  message = unquote(message);
+  if (/^(?:(?:the|a)\s+)?(?:message\s+)?(?:i|you)\s+(?:told|said)$|^what\s+i\s+(?:told|said)$/i.test(message)) message = "";
+  return { contact, message };
+}
+
+/** Extra step-prompt lines so mail and WhatsApp do that job and not another. */
+export function appTaskNote(goal) {
+  const text = String(goal || "");
+  const lines = [];
+  if (/\b(?:switch|change)\b/i.test(text) && /\b(?:mail\s*id|gmail|e-?mail|google\s+account)\b/i.test(text)) {
+    lines.push("MAIL ACCOUNT: Switch the Google account first. Click the round profile photo at the top-right of Gmail and choose the account named in the goal. Do not search the web for \"switch mail id\".");
+  }
+  if (mailComposeUrl(text)) {
+    lines.push("MAIL: Gmail compose is already open with the recipient and their exact words. Do not change the words and do not search. Click Send.");
+  } else if (/\b(?:send|compose)\b/i.test(text) && /\b(?:e-?mail|gmail|mail)\b/i.test(text)) {
+    lines.push("MAIL: Open Gmail, click Compose, put only the person they named in To, type only the words they gave, then click Send. Do not write a different email.");
+  }
+  const wa = whatsAppJob(text);
+  if (wa) {
+    const who = wa.contact ? `Search chats only for "${wa.contact}".` : "Search chats only for the person they named.";
+    const msg = wa.message
+      ? `Click the message box at the bottom, type exactly "${wa.message}", and press Enter to send.`
+      : "Click the message box at the bottom, type exactly the message they gave, and press Enter to send.";
+    lines.push(`WHATSAPP: Stay in WhatsApp. ${who} Press Enter to open that chat. ${msg} Never type the message into the search box, and never search Google or YouTube.`);
+  }
+  return lines.join("\n");
+}
