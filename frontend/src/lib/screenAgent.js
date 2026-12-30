@@ -39,8 +39,8 @@ export const TASK_INSTRUCTIONS = `An app or a website: open it in one step, then
 /** A conversation, not one message. "Send this" stays a single send. */
 export const CHAT_INSTRUCTIONS = `Chatting with a person (the goal says chat, talk, or keep replying — not a single "send this message"): send one short, friendly, polite reply in their language, then "wait" and look again. When their new reply is on screen, answer that reply the same way. Do not repeat a message already sent, and do not message anyone else. Stop when they say goodbye, or after two waits with no new reply. A goal that only says to send one message is finished when that one message is sent.`;
 
-/** Play the game and try to win, instead of stopping once it has opened. */
-export const GAME_INSTRUCTIONS = `Playing a game: play it yourself and try to win. Do not stop when the game has only opened. Read the position, take the move that wins or that stops a loss, then look again and play the next move. Use click for a board or buttons, and key (UP, DOWN, LEFT, RIGHT, SPACE, ENTER) when the game uses keys. Stop when you have won, lost, or the game is over.`;
+/** A dialog in the way is part of the task, not a reason to stop. */
+export const BLOCKER_INSTRUCTIONS = `A dialog, banner, or update that covers the app is in the way of the goal: handle it, then go straight back to the goal. Do not stop and do not ask the human to click it. Click the button that lets the task continue — Update, Continue, Next, Install, Finish, I Agree, Accept, OK, Got it, Close, Skip, Not now, or the X. WhatsApp "Couldn't Update Automatically": click the green UPDATE button, wait, click through that updater's own Next and Install screens, then return to WhatsApp and finish the message. A cookie banner or "restore pages" box is the same: dismiss it and continue. Stop with done and success false only for a Windows UAC or admin password, a password or payment field, or a button that would delete files or send money. Say which of those the human must click.`;
 
 /**
  * Has the model say, with each action, what the screen should show if it
@@ -568,7 +568,7 @@ export function appTaskNote(goal) {
     const msg = wa.message
       ? `Click the message box at the bottom, type exactly "${wa.message}", and press Enter to send.`
       : "Click the message box at the bottom, type exactly the message they gave, and press Enter to send.";
-    lines.push(`WHATSAPP: Stay in WhatsApp. ${who} Press Enter to open that chat. ${msg} Never type the message into the search box, and never search Google or YouTube.`);
+    lines.push(`WHATSAPP: Stay in WhatsApp. If an update dialog is covering it ("Couldn't Update Automatically", a green UPDATE button), click UPDATE first, wait, and click through that updater until WhatsApp is usable again, then do the message. ${who} Press Enter to open that chat. ${msg} Never type the message into the search box, and never search Google or YouTube.`);
   }
   return lines.join("\n");
 }

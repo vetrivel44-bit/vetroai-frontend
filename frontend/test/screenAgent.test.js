@@ -77,6 +77,7 @@ test("WhatsApp searches the person and sends the words they gave", () => {
   assert.match(note, /Search chats only for "ravi"/);
   assert.match(note, /type exactly "I'll be late"/);
   assert.match(note, /Never type the message into the search box/);
+  assert.match(note, /UPDATE/);
   assert.match(appTaskNote("switch mail id and send a mail to a@b.com saying hi"), /round profile photo/);
   assert.match(appTaskNote("switch mail id and send a mail to a@b.com saying hi"), /Click Send/);
 });
