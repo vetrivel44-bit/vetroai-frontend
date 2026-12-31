@@ -16,7 +16,8 @@ const logger = require("../utils/logger");
 const { withGroqModel, quietReasoning } = require("../utils/groqModel");
 const { clockLine, describeClock } = require("./clockService");
 const { searchQueryFor } = require("./searchGrounding");
-const { needsLiveInfo, TIMELESS_MODES, LIVE_INFO_PATTERNS, CHAT_REFERENCE_PATTERNS, normalizeChatSpeak, plainReading, isAboutSelf, isSmallTalk, isFollowUpRequest, isPersonalOrCreative, isOwnTalk } = require("./liveInfoIntent");
+const { knownIn } = require("./ownSite");
+const { comparedThings, needsLiveInfo, TIMELESS_MODES, LIVE_INFO_PATTERNS, CHAT_REFERENCE_PATTERNS, normalizeChatSpeak, plainReading, isAboutSelf, isSmallTalk, isFollowUpRequest, isPersonalOrCreative, isOwnTalk } = require("./liveInfoIntent");
 const { queryTerms } = require("./searchPassages");
 const decider = require("./deciderService");
 const { HOLDER_ROLE } = require("./answerCheck");
@@ -122,6 +123,9 @@ function isClearlyCurrent(q, now = new Date()) {
   return new RegExp(`\\b(${year}|${year + 1})\\b`).test(s);
 }
 
+/** Is VetroAI compared with something else here? */
+const isVersusSelf = (q) => { const { self, names } = comparedThings(q); return self && names.length > 0; };
+
 async function decideSearch({ query, history = [], mode, clock, fast = false } = {}) {
   const q = String(query || "").trim();
   const rules = (reason) => ({ search: needsLiveInfo(q, { mode }), by: "rules", reason });
@@ -133,12 +137,15 @@ async function decideSearch({ query, history = [], mode, clock, fast = false } =
   if (fast) {
     if (!q || isAboutSelf(q) || isSmallTalk(q) || isFollowUpRequest(q)) return { search: false, by: "rules" };
     const plain = normalizeChatSpeak(q);
-    return { search: !isOwnTalk(q) && LIVE_INFO_PATTERNS.some((p) => p.test(plain)), by: "rules", reason: "voice" };
+    return { search: isVersusSelf(q) || (!isOwnTalk(q) && LIVE_INFO_PATTERNS.some((p) => p.test(plain))), by: "rules", reason: "voice" };
   }
   // Asking the assistant about itself ("Ur name", "who r u"), small talk
   // ("how r u", "thank u") and asking for the last answer another way ("in
   // tamil", "in short", "give eg") are never searched, and need no model.
   if (!q || isAboutSelf(q) || isSmallTalk(q) || isFollowUpRequest(q)) return { search: false, by: "rules" };
+  // VetroAI beside another product, or any AI product: those change every
+  // month, and the other side can't come from memory.
+  if (isVersusSelf(q) || (!isPersonalOrCreative(q) && !isCodeRequest(q) && knownIn(q).length)) return { search: true, by: "rules", reason: "product" };
   // Coding, writing and similar modes: only clearly-current questions search,
   // which the word list knows well enough.
   if (TIMELESS_MODES.has(String(mode || "").toLowerCase())) return rules("mode");
@@ -284,6 +291,14 @@ const mainWords = (q) => (wordsIn(q) > 25 ? queryTerms(q).slice(0, 18).join(" ")
 async function searchQueryForTurn({ query, history = [], clock } = {}) {
   const q = String(query || "").trim();
   const turns = (Array.isArray(history) ? history : []).filter((m) => (m?.role === "user" || m?.role === "assistant") && turnText(m));
+  // A comparison is searched one thing at a time: a page that has both is
+  // rare, and one with VetroAI in it finds nothing on the other side.
+  const sides = comparedThings(q);
+  if (sides.names.length && (sides.self || sides.names.length > 1)) {
+    const each = sides.names.slice(0, sides.self ? 2 : 3).flatMap((n, _i, all) => (sides.self && all.length === 1 ? [n, `${n} features and pricing`] : [`${n} features and pricing`]));
+    const queries = sides.self ? each : [sides.names.join(" vs "), ...(knownIn(q).length ? each : [])];
+    return { query: queries[0], ...(queries.length > 1 ? { queries } : {}), by: "sides" };
+  }
   const rules = mainWords(searchQueryFor(q, turns));
   if (!q || (!turns.some((m) => m.role === "user") && !readsAsChat(q))) return { query: rules, by: rules === q ? "as-is" : "rules" };
 

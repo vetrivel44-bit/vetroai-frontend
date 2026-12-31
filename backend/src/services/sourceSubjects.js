@@ -6,8 +6,19 @@
 // different subject. Anything that matches no subject still uses official
 // sites and established outlets only.
 
+const { knownIn } = require("./ownSite");
+
 /** @type {{ id: string, label: string, test: RegExp | ((q: string) => boolean), primary: string[], also?: string[] }[]} */
 const SUBJECTS = [
+  {
+    // Each assistant's own website first, then the technology press.
+    id: "ai",
+    label: "an AI product",
+    test: (q) => knownIn(q).length > 0,
+    primaryFor: (q) => knownIn(q).flatMap((k) => k.sites),
+    primary: [],
+    also: ["wikipedia.org", "techcrunch.com", "theverge.com", "cnbc.com", "arstechnica.com", "reuters.com", "9to5mac.com", "macrumors.com"],
+  },
   {
     id: "cricket",
     label: "cricket",
@@ -224,6 +235,13 @@ const SUBJECTS = [
     also: ["wikipedia.org", "reuters.com"],
   },
   {
+    id: "gadgets",
+    label: "gadgets",
+    test: /\b(laptops?|headphones?|earbuds|earphones|smart ?watch(?:es)?|tablets?|\bipad\b|macbook|monitors?|graphics card|\bgpu\b|smart ?tv|soundbar|power ?bank|phones? under|best phones?)\b/i,
+    primary: ["gadgets360.com", "gsmarena.com", "rtings.com", "notebookcheck.net"],
+    also: ["91mobiles.com", "techradar.com", "pcmag.com", "digit.in"],
+  },
+  {
     id: "shopping",
     label: "a product price",
     test: /\b(flipkart|amazon\.in|buy online|best price|under ₹|under rs\.?)\b/i,
@@ -237,7 +255,7 @@ function subjectFor(query) {
   if (!q.trim()) return null;
   for (const subject of SUBJECTS) {
     const hit = typeof subject.test === "function" ? subject.test(q) : subject.test.test(q);
-    if (hit) return subject;
+    if (hit) return subject.primaryFor ? { ...subject, primary: subject.primaryFor(q) } : subject;
   }
   return null;
 }

@@ -14,7 +14,8 @@ const { webSearchProfile, researchProfile, smartEffort } = require("./searchEffo
 const { searchProcedure } = require("./searchProcedure");
 const { clockLine, describeClock, detectClockQuestion, timeZoneForPlace, weekdayNote } = require("./clockService");
 const { buildAstrologyContext } = require("./astrologyContext");
-const { LIVE_INFO_PATTERNS, needsLiveInfo, isAboutSelf, isSmallTalk, isFollowUpRequest, plainReading } = require("./liveInfoIntent");
+const { versusNote, emptyRows, withoutEmptyRows } = require("./comparison");
+const { comparedThings, LIVE_INFO_PATTERNS, needsLiveInfo, isAboutSelf, isSmallTalk, isFollowUpRequest, plainReading } = require("./liveInfoIntent");
 const { decideSearch, searchQueryForTurn, isCodeRequest } = require("./searchIntentService");
 const { GROUNDING_RULE, SEARCH_ANSWER_STYLE, SEARCH_ANSWER_STYLE_SHORT, FOLLOW_UP_NOTE, leansOnContext, searchQueryFor, stripGalleryBlocks, withLocalTerms } = require("./searchGrounding");
 const { ABOUT_VETROAI } = require("../config/aboutVetroAI");
@@ -91,7 +92,7 @@ Decide from what the content is, not to make the answer look rich. Plain paragra
 - Difference between / comparing two or more things ("difference between X and Y", "X vs Y", "compare"): ALWAYS a table unless the user asks for none, laid out like this:
   1. One or two sentences on how they differ overall (bold the things' names).
   2. Only when they are real things you can see (animals, plants, foods, places, landmarks, vehicles, gadgets, products, famous people): a \`\`\`compare block, one per line, the name and one fitting emoji ("Lion 🦁" then "Tiger 🐅"). The app shows a real photo of each, side by side. Abstract things (TCP vs UDP, two laws, two theories) get no compare block.
-  3. A "## X vs Y" heading, then the table: a "Feature" column first, then one column per thing, one row per point, short cells.
+  3. A "## X vs Y" heading, then the table: a "Feature" column first, then one column per thing, one row per point, short cells. Leave out a row you can't fill for every column: never "Unknown" or "Not confirmed".
   4. When it fits, one to three short "## " questions a reader would ask ("Who is stronger?", "Which is cheaper?"), each answered in one or two bullets ("- **Tiger:** …") or a sentence. When such a question has a clear winner, put a \`\`\`verdict block holding the short answer ("Generally, Tiger") right under its heading, then one sentence why.
   5. End with one line "**Interesting fact:** …" when there is a good one.
   Asked for the comparison "in a graph", "as a chart" or "visually": steps 1 and 2 (in the compare block add a two-or-three-word caption after " — ", e.g. "iPhone 📱 — Small screen"), then a \`\`\`ratings block in place of the table, then "**Conclusion:** …" saying which suits whom. The ratings block has a "title: Feature comparison graph" line, a "note: Illustrative ratings out of 10, not official measurements" line, "items: iPhone, iPad", then one "Feature: score, score" line per feature (5 to 8 features, scores out of 10, in the items' order).
@@ -380,6 +381,7 @@ const OUT_OF_DATE_PATTERNS = [
   /\bI (don'?t|do not|can'?t|cannot) (have )?(access( to)?|browse|check|provide|offer) (the )?(real[- ]time|current|live|up[- ]to[- ]date|latest|recent)\b/i,
   /\bI (don'?t|do not) have (any )?(information|data|details|knowledge) (about|on|of) (events|developments|anything|things) (after|since|beyond)\b/i,
   /\b(unable|not able) to (browse|access|search) the (internet|web)\b/i,
+  /\bI (?:don'?t|do not) (?:currently )?have (?:any )?(?:live|verified|confirmed|specific|reliable|enough) (?:data|info(?:rmation)?|details)\b/i,
 ];
 // Modes where an answer is not a lookup (a website, code to run, the computer).
 const NO_SEARCH_RETRY_MODES = new Set(["design", "code_exec", "computer_use", "data_analysis"]);
@@ -450,7 +452,8 @@ Before your answer, write your reasoning inside a single <think>...</think> bloc
   /** The answer admits it has no current information ("as of my last update…"). */
   soundsOutOfDate(text) {
     const head = String(text || "").slice(0, 3000);
-    return OUT_OF_DATE_PATTERNS.some((rx) => rx.test(head));
+    // A table with "Unknown" down one side is the same thing.
+    return OUT_OF_DATE_PATTERNS.some((rx) => rx.test(head)) || emptyRows(text) >= 3;
   }
 
   needsVisualization(q) {
@@ -1117,6 +1120,9 @@ How to use them:
     // "in tamil", "in short", "give eg", "y?": the last answer again, another
     // way. Searched, "in tamil" found pages about the Tamil language.
     const isRedo = isFollowUpRequest(userQuery);
+    // VetroAI beside another product (comparison.js).
+    const versus = isComputerUse ? { self: false, names: [] } : comparedThings(userQuery);
+    const versusSelf = versus.self && versus.names.length > 0;
     // Explicit search-oriented modes always search. The generic "auto web search" flag from the
     // frontend is just permission, not a mandate — it only fires when the query itself looks like
     // it needs live info, otherwise short/conversational messages (e.g. "your name") were being
@@ -1468,6 +1474,7 @@ How to use them:
     if (shouldFetchImages) {
       promptExtras += `\n\n[PHOTOS SHOWN]\nReal photos for this message are shown under your answer by the app. Don't say you can't show pictures, and don't add image links; answer in words, and you may say the photos are below.`;
     }
+    if (versusSelf) promptExtras += `\n\n${versusNote(versus.names)}`;
     if (browsed) promptExtras += BROWSE_RULES;
     if (videoAsk && shouldSearch) promptExtras += VIDEO_LINKS_NOTE;
     // Plugins: their skills' instructions, then real data for the live ones
@@ -2011,6 +2018,13 @@ How to use them:
           }
         } catch (err) {
           logger.warn("AIOrchestrator.exactFactsFailed", { reqId, error: err.message });
+        }
+
+        // Table rows that only say "Unknown" are taken out (comparison.js).
+        const filled = isComputerUse || drawing ? finalText : withoutEmptyRows(finalText);
+        if (filled !== finalText) {
+          this.sendVetroEvent(res, "content_replace", { find: finalText, replace: filled });
+          finalText = filled;
         }
 
         // Append a real-image gallery if this query warranted one — fetched in parallel

@@ -79,7 +79,17 @@ minutes (`backend/src/utils/keepAwake.js`).
 - **"The ai wedding" may be news:** an open question ("tell about X", "the X")
   is also searched as "X news" (`openTopic`, `newsOnTopic`). When the reports
   are about one event those words name, that event is the answer.
-Tested in `backend/test/searchRelevance.test.js`, `answerCheck.test.js`,
+- **A product, app or company is read from its own website** (`ownSite.js`,
+  beside every search): the assistants' pricing and release notes pages are
+  listed; for others Wikipedia gives the article and Wikidata the official
+  site. "Compare VetroAI and X" (`comparedThings`) is a comparison and always
+  searched, never a question about VetroAI itself; nor is "VetroAI, what's the
+  weather?". Table rows that only say "Unknown" are taken out (`comparison.js`).
+- **Without Tavily** (no key or out of credits) every free engine is asked at
+  once (`searchKeyless`), with Wikipedia and Bing News, for each part of the
+  question; a page needs half of the question's words. Check with
+  `POST /api/web-search`: `provider` says which engine answered.
+Tested in `backend/test/ownSite.test.js`, `keylessSearch.test.js`, `searchRelevance.test.js`, `answerCheck.test.js`,
 `answerCheckChat.test.js` and `newsTopic.test.js`.
 
 ## Agents work together on a big request, only when needed (owner's request)

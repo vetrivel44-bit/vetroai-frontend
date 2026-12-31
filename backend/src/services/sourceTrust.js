@@ -22,6 +22,15 @@ const TRUSTED_HOSTS = new Set([
   "aljazeera.com", "dw.com", "snopes.com", "politifact.com", "factcheck.org",
   "arxiv.org", "developer.mozilla.org", "mozilla.org", "w3.org", "python.org",
   "rfc-editor.org", "ietf.org", "ourworldindata.org",
+  // More newsrooms with editors: with the main search down, a question outside
+  // politics and science found no page at all that could be used.
+  "timesofindia.indiatimes.com", "economictimes.indiatimes.com", "indiatoday.in", "deccanherald.com",
+  "deccanchronicle.com", "thenewsminute.com", "news18.com", "businesstoday.in", "moneycontrol.com",
+  "thehindubusinessline.com", "financialexpress.com", "cnbc.com", "cnn.com", "cbsnews.com", "nbcnews.com",
+  "abcnews.go.com", "usatoday.com", "time.com", "theatlantic.com", "scientificamerican.com", "nationalgeographic.com",
+  "techcrunch.com", "theverge.com", "arstechnica.com", "wired.com", "cnet.com", "zdnet.com", "engadget.com",
+  "pcmag.com", "techradar.com", "tomsguide.com", "gadgets360.com", "9to5mac.com", "9to5google.com", "macrumors.com",
+  "androidauthority.com", "nobelprize.org", "mayoclinic.org", "nhs.uk",
 ]);
 
 // Second search, when the open web did not return enough trusted pages.
@@ -118,6 +127,8 @@ function judgeSource(result, query = "") {
   const host = sourceHost(result);
   const title = `${result?.title || ""} ${result?.snippet || result?.content || result?.description || ""}`;
   if (!host) return { host: "", tier: "unverified", boost: 0, role: "" };
+  // Read from the thing's own website (ownSite.js).
+  if (result.official === true) return { host, tier: "trusted", boost: 0.75, role: "primary" };
   const role = subjectRole(host, query);
   if (role === "primary") return { host, tier: "trusted", boost: 0.75, role };
   if (role === "also") return { host, tier: "trusted", boost: 0.5, role };

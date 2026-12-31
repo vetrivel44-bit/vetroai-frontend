@@ -196,10 +196,74 @@ const ABOUT_SELF_SHORT = /\byour (?:age|birthday|birth ?date|gender|location|hom
 
 const wordCount = (text) => text.split(/\s+/).filter(Boolean).length;
 
+// "Compare VetroAI and ChatGPT Astra", "are you better than Gemini?": these
+// name VetroAI, but half of the answer is about someone else. Taken as
+// questions about VetroAI itself they were never searched, and the other
+// side of the table came back as "Unknown" from top to bottom.
+const SELF_SIDE = /^(?:you|your|yours|yourself|vetro ?ai|this (?:ai|app|bot|assistant)|vetro ?ai (?:app|ai))$/i;
+const OTHER_ASSISTANTS = /^(?:(?:all |any |the )*(?:others?|rest|competitors?|rivals?|alternatives?)(?: (?:popular |top |big |famous |main )?(?:ai|ais|a\.i\.|chatbots?|assistants?|apps?|tools?|models?|companies)){0,2}|(?:popular|top|big|famous|main) (?:ais?|chatbots?|assistants?)(?: (?:apps?|tools?|models?))?)$/i;
+const KNOWN_ASSISTANTS = ["ChatGPT", "Claude", "Gemini"];
+const SIDE_START = /^(?:(?:the|a|an|both|between|of|me|us|please|my|our|is|are|why|how|and|or|to|with|features?|pricing|prices?|plans?|differences?|comparison)\s+)+(?=\S)/i;
+const SIDE_END = /(?:\s+(?:in (?:a |the )?(?:table|tabular|graph|chart|detail|short|points?|terms|tamil|hindi|english|20\d\d)|for (?:me|students?|coding|a |my |daily|school|work)|on (?:price|features?|the basis)|based on|by (?:price|features?)|which|what|who|like|because|since|if|when|please|and tell|and give|and which|side by side|now|today|right now|features?|specs?|specifications?|pricing|prices?|plans?|costs?|performance|capabilities|difference|differences|comparison|table|better|best)\b.*)$/i;
+const NOT_A_SIDE = /^(?:it|that|this|them|these|those|one|ones|each|other|both|two|three|all|everything|features?|plans?|pric(?:e|es|ing)|free|pro|team|me|i|we|us|things?|not|now|before|last time|others)$/i;
+const JOINERS = /\s*,\s*(?:and\s+|or\s+)?|\s+(?:and|with|to|or|vs\.?|versus|v\/s|against|over|&)\s+/i;
+// "VetroAI or ChatGPT?" (only with VetroAI in it: "tea or coffee" is no comparison to look up).
+const EITHER = /^(.+\sor\s.+)$/i;
+const COMPARISONS = [
+  /\b(?:differences?|comparisons?|comparing|compared?)\b(?:\s+(?:me|us|table|chart|graph|between|of|for|the|both|features?|pricing|plans?))*\s+(\S.*?(?:,|\s(?:and|with|to|vs\.?|versus|against|or|&)\s).+)$/i,
+  /^(.+?\s(?:vs\.?|versus|v\/s)\s.+)$/i,
+  /\b(?:is|are)\s+(.+?)\s+(?:(?:much|really|any|a lot|far)\s+)?(?:better|faster|cheaper|smarter|stronger|worse|safer|bigger|more \w+|different)\s+(?:than|from|to)\s+(.+)$/i,
+  /^(.+?)\s+(?:is|are)\s+(?:(?:much|far)\s+)?(?:better|faster|cheaper|smarter|stronger|worse|safer|more \w+)\s+than\s+(.+)$/i,
+  /\b(?:which|who|what)(?:\s+\w+){0,2}\s+(?:is|are)\s+(?:the\s+)?(?:better|best|faster|cheaper|smarter|stronger|safer)\b[\s,:-]*(.+?\sor\s.+)$/i,
+  /\b(?:use|choose|pick|prefer|try|switch to|buy|get)\s+(.+?)\s+(?:instead of|over|rather than|or)\s+(.+)$/i,
+  /\b(?:how|what)\b.*\b(?:makes?|are|is|do|does)\s+(.+?)\s+(?:different|differ|stand out|compare)\s+(?:from|to|with|against)\s+(.+)$/i,
+  EITHER,
+];
+
+/**
+ * The things a message compares: { self, names }. `self` when VetroAI is one
+ * of them, `names` the others (four at most); no names when it compares nothing.
+ */
+function comparedThings(text) {
+  const q = normalizeChatSpeak(text).replace(/[?.!\s]+$/, "").slice(0, 400).split(/[\n?!]|\.\s/)[0].trim();
+  for (const pattern of COMPARISONS) {
+    const m = q.match(pattern);
+    if (!m) continue;
+    let self = false;
+    const names = [];
+    for (const raw of m.slice(1).filter(Boolean).flatMap((part) => part.split(JOINERS))) {
+      const side = raw.replace(/["'“”()]/g, " ").replace(/\s+/g, " ").trim().replace(SIDE_START, "").replace(/^(?:the|a|an)\s+/i, "");
+      const cut = SELF_SIDE.test(side) || OTHER_ASSISTANTS.test(side) ? side : side.replace(SIDE_END, "").trim();
+      if (SELF_SIDE.test(cut) || SELF_SIDE.test(side.split(" ").slice(0, 1).join(" "))) self = true;
+      else if (OTHER_ASSISTANTS.test(cut)) names.push(...KNOWN_ASSISTANTS);
+      else if (cut.length >= 2 && cut.split(" ").length <= 6 && !NOT_A_SIDE.test(cut)) names.push(cut);
+    }
+    const kept = names.filter((n, i) => names.findIndex((o) => o.toLowerCase() === n.toLowerCase()) === i).slice(0, 4);
+    if (pattern === EITHER && !self) continue;
+    if (kept.length + (self ? 1 : 0) >= 2 || (kept.length === 1 && /\b(?:it|that|this)\b/i.test(q))) return { self, names: kept };
+  }
+  return { self: false, names: [] };
+}
+
+// "Hey VetroAI, what's the weather in Chennai?" is spoken to VetroAI, not
+// about it: without its name it is an ordinary question.
+const CALLED_FIRST = /^(?:(?:hey|hi|hello|hai|ok|okay|dear|bro|so|please)[\s,]+)?vetro ?ai[\s,:!.-]+(?=(?:what|who|when|where|which|why|how|is|are|was|did|does|do|can|could|will|would|tell|search|find|give|show|get|check|look|explain|list|compare|i|my)\b)/i;
+const CALLED_LAST = /(?<!\b(?:is|are|was|of|about|the|in|on|with|for|by|use|using|made|make|created|built|does|called|to|from|like|than|and|vs|versus|or|tell|explain|describe|define|introduce|has|own|owns|founded))[\s,]+vetro ?ai[\s?!.]*$/i;
+const ABOUT_THE_MAKER = /\b(?:ceo|founder|owner|creator|maker|developer|company|plans?|pricing|features?)[\s?!.]*$/i;
+/** The message without VetroAI's name where it is only being called by it. */
+function withoutCalling(q) {
+  const rest = q.replace(CALLED_FIRST, "");
+  if (rest !== q) return ABOUT_THE_MAKER.test(rest) ? q : rest;
+  const before = q.replace(CALLED_LAST, "");
+  return before !== q && before.split(/\s+/).length >= 3 && !ABOUT_THE_MAKER.test(before) ? before : q;
+}
+
 /** Is the message a question to the assistant about itself? */
 function isAboutSelf(text) {
-  const q = normalizeChatSpeak(text);
+  const q = withoutCalling(normalizeChatSpeak(text));
   if (!q) return false;
+  const { self, names } = comparedThings(q);
+  if (self && names.length) return false;
   return ABOUT_SELF.test(q) || (wordCount(q) <= 6 && ABOUT_SELF_SHORT.test(q));
 }
 
@@ -304,5 +368,5 @@ function needsLiveInfo(query, { mode } = {}) {
 module.exports = {
   FEELINGS_PATTERN, LIVE_INFO_PATTERNS, CHAT_REFERENCE_PATTERNS, LOOKUP_PATTERNS, TIMELESS_PATTERNS, TIMELESS_MODES,
   CHAT_SPEAK, PLAIN_SPEAK, ABOUT_SELF, ABOUT_SELF_SHORT, SMALL_TALK, FOLLOW_UP_REQUEST,
-  normalizeChatSpeak, plainReading, isAboutSelf, isSmallTalk, isFollowUpRequest, isPersonalOrCreative, isOwnTalk, needsLiveInfo,
+  normalizeChatSpeak, plainReading, comparedThings, isAboutSelf, isSmallTalk, isFollowUpRequest, isPersonalOrCreative, isOwnTalk, needsLiveInfo,
 };

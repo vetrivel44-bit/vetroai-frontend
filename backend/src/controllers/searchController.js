@@ -9,6 +9,7 @@ const { describeClock } = require("../services/clockService");
 const { webSearchProfile } = require("../services/searchEffort");
 const { searchProcedure } = require("../services/searchProcedure");
 const { annotateTrust, trustNote, onlyTrusted, TRUSTED_DOMAINS, subjectFor, domainsFor, spreadSources, agreementNote, sourceHost } = require("../services/sourceTrust");
+const { officialPages, wikipedia } = require("../services/ownSite");
 const { relevantPassages } = require("../services/searchPassages");
 const { relevantResults, dropUnrelated, rankResults, resultDate, wordMatch } = require("../services/searchRelevance");
 const {
@@ -203,19 +204,69 @@ const searchGoogleNewsRss = (query, freshness = detectFreshness(query)) => {
   return fetchRss(`https://news.google.com/rss/search?q=${encodeURIComponent(q)}&hl=en-IN&gl=IN&ceid=IN:en`, "Google News RSS");
 };
 
-// Keyless search — first non-empty provider wins. Time-sensitive queries go
-// to Google News first: it is dated, sorted, and restricted to the window.
+// Bing News links go through a redirect that carries the real address, and,
+// unlike Google News, come with a few lines of the report.
+const searchBingNews = async (query) => (await fetchRss(`https://www.bing.com/news/search?format=rss&q=${encodeURIComponent(query)}`, "Bing News RSS")).map((r) => {
+  let url = r.url;
+  try { url = new URL(r.url).searchParams.get("url") || r.url; } catch { /* as it is */ }
+  return { ...r, url };
+}).filter((r) => /^https?:\/\//i.test(r.url) && !/(?:^|\.)bing\.com$/i.test(new URL(r.url).hostname));
+
+const searchWikipedia = async (query) => {
+  const page = await wikipedia(query, AbortSignal.timeout(5000)).catch(() => null);
+  return page ? [{ title: `${page.title} - Wikipedia`, url: page.url, description: page.text.slice(0, 500), rawContent: page.text }] : [];
+};
+
+const DATE_WORDS = /\b(?:january|february|march|april|may|june|july|august|september|october|november|december|20\d\d)\b/gi;
+/**
+ * The keyless engines give no score, and from a cloud address they sometimes
+ * answer with pages on anything ("best laptop under 60000" gave the dictionary
+ * page for "best"). A page has to have half of what was asked, or a third of
+ * a long question. The month added to a search isn't part of what was asked.
+ */
+function aboutTheQuestion(results, query) {
+  if (/[^\p{Script=Latin}\P{L}]/u.test(query)) return dropUnrelated(results, query);
+  const asked = query.replace(DATE_WORDS, " ").replace(/\s+/g, " ").trim();
+  const need = asked.split(" ").length > 6 ? 0.34 : 0.5;
+  return results.filter((r) => { const match = wordMatch(r, asked || query); return match === null || match >= need; });
+}
+
+// All of them, as each is ready: `enough` results after `softMs` is enough,
+// and a slow engine never holds up the answer.
+async function gather(searches, { enough = 5, softMs = 3500 } = {}) {
+  const lists = searches.map(() => []);
+  let count = 0;
+  const started = Date.now();
+  await new Promise((resolve) => {
+    let left = searches.length;
+    const soft = setTimeout(() => { if (count >= enough) resolve(); }, softMs);
+    searches.forEach((search, i) => Promise.resolve(search).catch(() => []).then((found) => {
+      lists[i] = found || [];
+      count += lists[i].length;
+      if (--left === 0 || (count >= enough && Date.now() - started >= softMs)) { clearTimeout(soft); resolve(); }
+    }));
+  });
+  return lists;
+}
+
+// Keyless search: every engine at once, together. The first one that answered
+// used to be the only one, which was often a single headline. Time-sensitive
+// queries put the news first: it is dated and restricted to the window.
 async function searchKeyless(question) {
   const query = clipQuery(question);
   const freshness = detectFreshness(query);
-  const order = freshness.recent
-    ? [["google-news", searchGoogleNewsRss], ["duckduckgo", searchDDG], ["bing", searchBingRss]]
-    : [["duckduckgo", searchDDG], ["bing", searchBingRss], ["google-news", searchGoogleNewsRss]];
-  for (const [name, run] of order) {
-    const results = onlyTrusted(dropUnrelated(await run(query, freshness), query), query);
-    if (results.length) return { provider: name, results: spreadSources(rankResults(results, query, freshness.recent ? freshness.timeRange : null), 12) };
-  }
-  return { provider: null, results: [] };
+  const sites = domainsFor(query).slice(0, 4);
+  const web = [["duckduckgo", searchDDG], ["bing", searchBingRss]];
+  if (sites.length) web.unshift(["bing", (q, f) => searchBingRss(`${q} (${sites.map((d) => `site:${d}`).join(" OR ")})`, f)]);
+  const news = [["google-news", searchGoogleNewsRss], ["bing", searchBingNews]];
+  const order = freshness.recent ? [...news, ...web, ["wikipedia", searchWikipedia]] : [...web, ["wikipedia", searchWikipedia], ...news];
+  const lists = await gather(order.map(([, run]) => run(query, freshness).then((found) => onlyTrusted(aboutTheQuestion(found, query), query))));
+  const seen = new Set();
+  // The same report under two addresses is one: its title says so.
+  const keyOf = (r) => String(r.title || "").toLowerCase().replace(/\s+[-|–]\s+[^-|–]*$/, "").replace(/\W+/g, " ").trim() || r.url;
+  const results = lists.flat().filter((r) => !seen.has(r.url) && !seen.has(keyOf(r)) && seen.add(r.url) && seen.add(keyOf(r)));
+  if (!results.length) return { provider: null, results: [] };
+  return { provider: order[lists.findIndex((l) => l.length)][0], results: spreadSources(rankResults(results, query, freshness.recent ? freshness.timeRange : null), 12) };
 }
 
 /**
@@ -366,12 +417,16 @@ async function searchWeb(query, { clock, effort, queries = [], question = "", nu
 
   // ── Try Tavily first ──────────────────────────────────────────────────────
   move("search");
-  const [plain, news] = await Promise.all([
+  // The own website of the product or company asked about is opened beside it.
+  const ownPages = officialPages(question || query, { timeoutMs: Math.min(7000, profile.timeoutMs - 3000) });
+  const [plain, news, own] = await Promise.all([
     Promise.all(searches.map(async (q) => ({ q, res: await searchTavily(q, profile) }))),
     // Always a light search, whatever the effort: it only has to find the event.
     queries.length ? null : newsOnTopic(query, today, (q) => searchTavily(q, { ...profile, depth: "basic", maxResults: 5 })),
+    ownPages,
   ]);
-  const found = [...(news ? [news] : []), ...plain].filter(({ res }) => res?.results?.length);
+  const searched = [...(news ? [news] : []), ...plain].filter(({ res }) => res?.results?.length);
+  const found = [...(searched.length && own.length ? [{ q: question || query, res: { results: own } }] : []), ...searched].filter(({ res }) => res?.results?.length);
 
   if (found.length) {
     // Tavily's own one-line answer is a machine summary, sometimes wrong or
@@ -382,7 +437,8 @@ async function searchWeb(query, { clock, effort, queries = [], question = "", nu
 
     const picked = takeTurns(found.map(({ q, res }) => res.results.map((r) => ({ r, q }))), found.length > 1 ? MAX_SOURCES : profile.maxResults);
     const number = picked.map(({ r }, i) => numberFor(r, i));
-    if (news) snippets.push(newsNote(news.topic, number.filter((_n, i) => news.res.results.some((r) => r.url === picked[i].r.url))));
+    // (What a product is comes from its own page, not from today's headline on it.)
+    if (news && !own.length) snippets.push(newsNote(news.topic, number.filter((_n, i) => news.res.results.some((r) => r.url === picked[i].r.url))));
     const orgText = picked.map(({ r }, i) =>
       `[${number[i]}] **${r.title}**${datedLabel(r)}\n${r.snippet || r.content?.slice(0, 300) || "(no snippet)"}\n${r.url}`
     ).join("\n\n");
@@ -413,21 +469,24 @@ async function searchWeb(query, { clock, effort, queries = [], question = "", nu
 
   // ── Fallback: keyless search (DuckDuckGo → Bing → Google News) ───────────
   logger.info("Tavily unavailable or found nothing on the subject, falling back to keyless search...");
-  const { results } = await searchKeyless(searches[0]);
+  // Every part of the question, as with Tavily: only the first was searched.
+  const lists = await Promise.all(searches.map((q) => searchKeyless(q).then((r) => r.results.map((one) => ({ r: one }))).catch(() => [])));
+  const results = takeTurns([own.map((r) => ({ r })), ...lists], Math.max(profile.maxResults, own.length)).map(({ r }) => r);
 
   if (results.length === 0) {
     snippets.push(`No page from a trusted source was found. Trusted means an official site (.gov, .edu, .nic.in, .ac.in) or an established outlet. Blogs, social posts and unknown sites are not used. There are no sources: do not state a number, date, price or name, and write no [1]-style citation numbers. Say it was not found on a trusted source.`);
     return { context: snippets.join("\n\n"), results: [] };
   }
 
-  const trusted = annotateTrust(results, question || query);
+  const trusted = annotateTrust(results.map(({ rawContent, ...r }) => r), question || query);
+  const texts = new Map(results.filter((r) => r.rawContent).map((r) => [r.url, r.rawContent]));
   const number = trusted.map((r, i) => numberFor(r, i));
   const orgText = trusted.map((r, i) =>
-    `[${number[i]}] **${r.title}**${datedLabel(r)}\n${r.description || "(no snippet)"}\n${r.url}`
+    `[${number[i]}] **${r.title}**${datedLabel(r)}\n${r.description || r.content || "(no snippet)"}\n${r.url}`
   ).join("\n\n");
   snippets.push("**Same name**: if a film and a book or manga share the name, answer the one in the news now. Collection, box office, gross, cast, runtime or review means that current film or show. An older work is not the answer unless the user asked for it.");
   snippets.push("**Many sources**: these pages were all read. The answer is what most of the different sites say. Several pages from one site count as one.");
-  snippets.push(`**Web Results for "${query}"**:\n\n${orgText}`);
+  snippets.push(`**Web Results for ${searches.map((q) => `"${q}"`).join(", ")}**:\n\n${orgText}`);
   const agreement = agreementNote(trusted);
   if (agreement) snippets.push(agreement);
   const note = trustNote(trusted, number, question || query);
@@ -436,25 +495,26 @@ async function searchWeb(query, { clock, effort, queries = [], question = "", nu
   // The keyless engines give snippets only: at Deep and Max effort the top
   // pages are read too, so the answer rests on more than a line per result.
   move("read");
-  for (const page of await readTopPages(trusted, profile, query, deadline - Date.now() - 500, number)) snippets.push(page);
+  for (const page of await readTopPages(trusted, profile, question || query, deadline - Date.now() - 500, number, texts)) snippets.push(page);
   move(has("verify") ? "verify" : has("weigh") ? "weigh" : "check");
 
   return { context: snippets.join("\n\n---\n\n"), results: trusted };
 }
 
-async function readTopPages(results, profile, query = "", timeLeftMs = 6000, number = results.map((_r, i) => i + 1)) {
+async function readTopPages(results, profile, query = "", timeLeftMs = 6000, number = results.map((_r, i) => i + 1), texts = new Map()) {
   // Only within the search's own time: a late page is skipped, never waited for.
   const waitMs = Math.min(6000, timeLeftMs);
-  if (!profile.readPages || waitMs < 1500) return [];
+  if (!profile.readPages) return [];
   const { readPage } = require("../services/pageReader");
-  const top = results.slice(0, profile.readPages);
-  const pages = await Promise.all(top.map((r) => Promise.race([
+  // Google News links open only in a browser: their places go to pages that can be read.
+  const top = results.map((r, i) => ({ ...r, n: number[i] })).filter((r) => !/^https:\/\/news\.google\.com\//i.test(r.url)).slice(0, profile.readPages);
+  const pages = await Promise.all(top.map((r) => (texts.has(r.url) ? { status: "read", text: texts.get(r.url) } : waitMs < 1500 ? null : Promise.race([
     readPage(r.url).catch(() => null),
     new Promise((resolve) => setTimeout(() => resolve(null), waitMs)),
-  ])));
+  ]))));
   return pages
     .map((page, i) => (page?.status === "read" && page.text && page.text.length > 200
-      ? `**From result [${number[i]}] — "${top[i].title}"**:\n${relevantPassages(page.text, query, profile.pageChars)}`
+      ? `**From result [${top[i].n}] — "${top[i].title}"**:\n${relevantPassages(page.text, query, profile.pageChars)}`
       : null))
     .filter(Boolean);
 }
