@@ -54,6 +54,9 @@ const ACT_ON_COMPUTER = [
   String.raw`\b(?:send|compose)\s+(?:an?\s+|the\s+|my\s+)?(?:e-?mail|mail|gmail)\b`,
   String.raw`\b(?:switch|change)\s+(?:the\s+|my\s+|to\s+(?:my\s+)?)?(?:mail\s*id|e-?mail(?:\s+(?:id|account))?|gmail(?:\s+account)?|google\s+account)\b`,
   String.raw`\bwhatsapp\b[\s\S]{0,80}\b(?:search|send|message|text)\b|\b(?:search|send|message|text)\b[\s\S]{0,80}\bwhatsapp\b`,
+  // "chat with ravi on whatsapp", "ask my teacher on whatsapp if there is class"
+  String.raw`(?<!\bhow (?:to|do i|can i|do you) )\b(?:chat(?:ting)?|talk(?:ing)?|repl(?:y|ying)|respond)\s+(?:with|to)\b[\s\S]{0,80}\bwhats?app\b|\b(?:go to|open|on|in)\s+(?:my\s+)?whats?app\b[\s\S]{0,40}\b(?:chat|talk|reply|respond)\s+(?:with|to)\b`,
+  String.raw`(?<!\bhow (?:to|do i|can i|do you) )\b(?:tell|ask|wish|remind|inform|invite|thank|congratulate|ping)\s+(?!me\b|us\b|you\b)[\s\S]{1,120}\b(?:on|in|via|through)\s+(?:my\s+)?whats?app\b`,
   // "type hello in notepad", "play arijit songs on spotify", "search cats in chrome"
   // ("seach" and "serch" are how it is often typed)
   String.raw`\b(?:type|write|search|seach|serch|play|click|find|look up|book|order|send|post|check|save|download|install|pause|resume|skip)\b[\s\S]{0,60}\b(?:in|on|using|with)\s+(?:the\s+|my\s+)?(?:${APPS})\b`,

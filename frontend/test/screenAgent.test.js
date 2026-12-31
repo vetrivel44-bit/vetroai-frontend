@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { GRID, THUMB, gridToPixels, changedPixels, UNCHANGED_AT_MOST, grayscale, isStuck, doneVerdict, finalMessage, directBrowseUrl, parseAgentAction, scriptedDesktopPlan, youtubePlayQuery, likedSong, mailComposeUrl, whatsAppJob, whatsAppSteps, appTaskNote } from "../src/lib/screenAgent.js";
+import { GRID, THUMB, gridToPixels, changedPixels, UNCHANGED_AT_MOST, grayscale, isStuck, doneVerdict, finalMessage, directBrowseUrl, parseAgentAction, scriptedDesktopPlan, youtubePlayQuery, likedSong, mailComposeUrl, appTaskNote } from "../src/lib/screenAgent.js";
+import { whatsAppJob, whatsAppSteps } from "../src/lib/whatsAppChat.js";
 
 test("opening an app and writing text does not need a vision model", () => {
   const plan = scriptedDesktopPlan("Open Notepad and write my shopping list: milk, eggs, bread");
@@ -67,7 +68,7 @@ test("a mail opens Gmail compose for that account, recipient and words", () => {
   assert.equal(mailComposeUrl("check my gmail"), "");
 });
 
-test("WhatsApp searches the person and sends the words they gave", () => {
+test("WhatsApp searches the person and knows what to say", () => {
   assert.deepEqual(whatsAppJob("open whatsapp and search ravi and send I'll be late"), { contact: "ravi", message: "I'll be late" });
   assert.deepEqual(whatsAppJob("send hi to mom on whatsapp"), { contact: "mom", message: "hi" });
   assert.deepEqual(whatsAppJob("on whatsapp message priya saying the meeting is at 5"), { contact: "priya", message: "the meeting is at 5" });
@@ -79,7 +80,9 @@ test("WhatsApp searches the person and sends the words they gave", () => {
   assert.match(note, /never the message/i);
   assert.deepEqual(whatsAppJob("send a message to ravi on whatsapp saying hi"), { contact: "ravi", message: "hi" });
   assert.deepEqual(whatsAppJob("search contact ravi in whatsapp and message him saying hello"), { contact: "ravi", message: "hello" });
-  const steps = whatsAppSteps(whatsAppJob("search ravi on whatsapp and send I'll be late"));
+  // Only words to be sent exactly are typed before the chat has been read.
+  assert.equal(whatsAppSteps(whatsAppJob("send hi to mom on whatsapp")).filter(s => s.action === "type").length, 1);
+  const steps = whatsAppSteps(whatsAppJob("search ravi on whatsapp and send I'll be late"), "I'll be late");
   assert.equal(steps.find(s => s.action === "type").text, "ravi");
   assert.equal(steps.filter(s => s.action === "type")[1].text, "I'll be late");
   assert.deepEqual(steps.filter(s => s.action === "key").map(s => s.key), ["F", "DOWN", "ENTER", "ENTER"]);

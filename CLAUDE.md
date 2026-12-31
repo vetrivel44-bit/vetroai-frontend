@@ -187,6 +187,22 @@ translate. PC: no Camera translate; + has files, Create image and Doodle
 Tested in `frontend/test/ownBrowser.test.js`, `agentBrowser.test.js`,
 `dispatchThread.test.js`, `loopWatch.test.js`, `backend/test/nearestPlaces.test.js`.
 
+## WhatsApp messages sound like the person, to that person (owner's request)
+
+`frontend/src/lib/whatsAppChat.js`: the chat is opened first and read, and only
+then is the message written (`chatVoice`): a friend like a friend, a teacher,
+boss, elder or company respectfully, but as a chat, never a letter ("Dear
+Sir/Madam"). Who it is comes from what the user said ("my teacher Priya"), then
+the chat itself, then the saved name ("Priya Mam", `whoIsIt`), then memories.
+- Language, letters, length, emoji and mood follow the other person's messages.
+- Words in quotes, or "send exactly …" (`exactWords`), go untouched. Nothing
+  else is typed before the chat has been seen.
+- No fact, promise or reason is made up; the reply quotes what was sent.
+- "Chat with …" goes on (`isConversation`): each wait watches the chat for up to
+  two minutes without the model (`waitForReply`). It asks the user what it
+  can't know, never denies being an AI, and never sends money, OTPs or passwords.
+Tested in `frontend/test/whatsAppChat.test.js`.
+
 ## Festival looks on the home screen (owner's request)
 
 The empty chat dresses up by itself for New Year's Eve (with a countdown), New

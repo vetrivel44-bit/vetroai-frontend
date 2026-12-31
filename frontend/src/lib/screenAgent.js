@@ -10,6 +10,8 @@
 // stops the run; and "done" counts only when the model says it succeeded and
 // says so again on a fresh screenshot.
 
+import { CHAT_INSTRUCTIONS, isConversation, tidyEnd, whatsAppNote } from "./whatsAppChat.js";
+
 /** Model coordinates run from 0 to GRID across the screenshot, in both directions. */
 export const GRID = 1000;
 
@@ -36,9 +38,6 @@ export const FINISH_INSTRUCTIONS = `Finish the whole goal yourself, every part o
 /** An app or a site: open it once, then do the task there, as fast as a sure click allows. */
 export const TASK_INSTRUCTIONS = `An app or a website: open it in one step, then do the task on that screen and nowhere else. Do not search for instructions and do not stop until the task is visibly finished. The person may use their own mouse while you work: that is never a reason to stop, wait or ask. A click goes to the place you give it, wherever the mouse is, so find the control in this picture and carry on.`;
 
-/** A conversation, not one message. "Send this" stays a single send. */
-export const CHAT_INSTRUCTIONS = `Chatting with a person (the goal says chat, talk, or keep replying — not a single "send this message"): send one short, friendly, polite reply in their language, then "wait" and look again. When their new reply is on screen, answer that reply the same way. Do not repeat a message already sent, and do not message anyone else. Stop when they say goodbye, or after two waits with no new reply. A goal that only says to send one message is finished when that one message is sent.`;
-
 /** Game controls and progress are checked on screen, not guessed from the goal. */
 export const GAME_INSTRUCTIONS = `A game: play it yourself and finish the goal shown on screen. Read the visible score, controls, turn, and game state before each action. Do not claim a win or finished game without visible evidence. If a prompt or dialog asks for a choice, make the sensible in-game choice and continue.`;
 
@@ -46,7 +45,7 @@ export const GAME_INSTRUCTIONS = `A game: play it yourself and finish the goal s
 export function situationNotes(goal = "") {
   const text = String(goal);
   return [
-    ...(/\b(?:chat|talk|convers\w*|keep (?:replying|texting)|reply)\b/i.test(text) ? [CHAT_INSTRUCTIONS] : []),
+    ...(isConversation(text) || /\b(?:chat|talk|convers\w*|keep (?:replying|texting)|reply)\b/i.test(text) ? [CHAT_INSTRUCTIONS] : []),
     ...(/\b(?:games?|chess|win|solitaire|minesweeper|sudoku|puzzle|level|score)\b/i.test(text) ? [GAME_INSTRUCTIONS] : []),
   ];
 }
@@ -519,8 +518,6 @@ export function youtubePlayQuery(raw, now = new Date()) {
   return text.replace(/^(?:a|the)\s+/i, "").trim();
 }
 
-const tidyEnd = (s) => String(s || "").replace(/\s+/g, " ").replace(/[?.!]+$/, "").trim();
-
 /**
  * Gmail compose, already filled in, for "send a mail to X saying Y" and
  * "switch mail id to A and send to B". Empty when this is not a send.
@@ -553,86 +550,6 @@ export function mailComposeUrl(goal) {
   return `https://mail.google.com/mail/?${auth}${params.toString()}`;
 }
 
-const unquote = (s) => tidyEnd(String(s || "").replace(/^["“']|["”']$/g, "").replace(/\s+on\s+whatsapp$/i, ""));
-
-function cleanContact(s) {
-  return unquote(s)
-    .replace(/\b(?:on|in|using|via|through)\s+whats?\s*app\b/gi, " ")
-    .replace(/\bwhats?\s*app\b/gi, " ")
-    .replace(/^(?:(?:for|to|my|the|a|an|contact|person|friend|number)\s+)+/i, "")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
-function cleanMessage(s) {
-  const message = unquote(s)
-    .replace(/^(?:him|her|them)\s+(?:saying|that)\s+/i, "")
-    .replace(/^(?:saying|that)\s+/i, "")
-    .replace(/^(?:(?:a|the)\s+)?message\s+(?:saying|that)\s+/i, "");
-  if (/^(?:(?:the|a)\s+)?(?:message\s+)?(?:i|you)\s+(?:told|said)$|^what\s+i\s+(?:told|said)$/i.test(message)) return "";
-  return message;
-}
-
-/**
- * Who to find on WhatsApp and the exact message. Null when this is not a
- * WhatsApp send. "the message I told" is not itself the message.
- */
-export function whatsAppJob(goal) {
-  const text = String(goal || "").replace(/\s+/g, " ").trim();
-  if (!/\bwhats?\s*app\b/i.test(text)) return null;
-  const searchSend = text.match(/\bsearch(?:\s+for)?\s+(.+?)\s+and\s+(?:send|message|text)\s+(?:(?:a|the)\s+message\s+)?(?:saying\s+|that\s+)?(.+)$/i);
-  const toSaying = text.match(/\b(?:send|text|message)\s+(?:(?:a|the|an)\s+)?(?:message|whatsapp|text)\s+to\s+(.+?)\s+(?:saying|that|:)\s+(.+)$/i);
-  const waNamed = text.match(/\bwhats?\s*app\s+(?:message|text|send)\s+(?:to\s+)?(.+?)\s+(?:saying|that|:)\s+(.+)$/i);
-  const named = text.match(/\b(?:message|text|send)\s+(?:to\s+)?(.+?)\s+(?:saying|that|:)\s+(.+)$/i);
-  const sendTo = text.match(/\b(?:send|text)\s+(?:saying\s+)?(.+?)\s+to\s+(.+)$/i);
-  let contact = "";
-  let message = "";
-  if (searchSend) {
-    contact = searchSend[1];
-    message = searchSend[2];
-  } else if (toSaying) {
-    contact = toSaying[1];
-    message = toSaying[2];
-  } else if (waNamed) {
-    contact = waNamed[1];
-    message = waNamed[2];
-  } else if (named && !/\bsearch\b/i.test(text)) {
-    contact = named[1];
-    message = named[2];
-  } else if (sendTo && !/\bsearch\b/i.test(text)) {
-    message = sendTo[1];
-    contact = sendTo[2];
-  }
-  return { contact: cleanContact(contact).slice(0, 80), message: cleanMessage(message).slice(0, 1000) };
-}
-
-/**
- * Keys that search a WhatsApp chat and send, without a vision model choosing
- * the box. Ctrl+F is chat search. Down and Enter open the match. The message
- * is typed only after that. No "done": the next screenshot has to show the
- * message in that chat, because a dialog may have taken the keys.
- */
-export function whatsAppSteps(job) {
-  if (!job?.contact) return null;
-  const message = String(job.message || "").replace(/\s*\n+\s*/g, " ").trim();
-  const steps = [
-    { action: "wait", seconds: 1.2 },
-    { action: "key", key: "F", modifiers: ["CTRL"] },
-    { action: "type", text: job.contact, clear: true },
-    { action: "wait", seconds: 0.9 },
-    { action: "key", key: "DOWN" },
-    { action: "key", key: "ENTER" },
-    { action: "wait", seconds: 0.5 },
-  ];
-  if (message) {
-    steps.push(
-      { action: "type", text: message, clear: true },
-      { action: "key", key: "ENTER" },
-    );
-  }
-  return steps;
-}
-
 /** Extra step-prompt lines so mail and WhatsApp do that job and not another. */
 export function appTaskNote(goal) {
   const text = String(goal || "");
@@ -645,17 +562,7 @@ export function appTaskNote(goal) {
   } else if (/\b(?:send|compose)\b/i.test(text) && /\b(?:e-?mail|gmail|mail)\b/i.test(text)) {
     lines.push("MAIL: Open Gmail, click Compose, put only the person they named in To, type only the words they gave, then click Send. Do not write a different email.");
   }
-  const wa = whatsAppJob(text);
-  if (wa && (wa.contact || wa.message)) {
-    const who = wa.contact ? `"${wa.contact}"` : "the person they named";
-    const sent = wa.message ? ` Then it typed only "${wa.message}" and pressed Enter to send.` : "";
-    lines.push(`WHATSAPP CHECK: WhatsApp was opened and the keys already ran: Ctrl+F, typed only ${who} into chat search, Down, Enter to open that chat.${sent} Look at this screenshot before any new key.
-If an Update dialog or any box covers WhatsApp, click the button that clears it, then press Ctrl+F and repeat that search. Do not type the message until the chat is open.
-The search box must contain only the contact name, never the message. If it shows anything else, Ctrl+F and type only the name again with clear true, then Down, Enter.
-Open the chat whose name matches ${who}. If several match, choose the exact name, not a group and not a different person.
-Click the bottom box that says Type a message before typing, if the cursor is not already there. Type only their message, with clear true, then Enter.
-Done with success true only when that person's chat is open and their message is in the conversation as a sent message, not still in the box. If it was sent to someone else, do not send it again: done with success false and say who received it.
-Never search Google or YouTube. Never press Escape to leave the chat. Never message anyone else.`);
-  }
+  const whatsApp = whatsAppNote(text);
+  if (whatsApp) lines.push(whatsApp);
   return lines.join("\n");
 }

@@ -35,13 +35,14 @@ import { mergeBrowseEvent } from "../../lib/browseLog";
 import {
   ACTION_ONLY_PROMPT, CONFIRM_PROMPT, FINISH_INSTRUCTIONS, GRID_INSTRUCTIONS, OPEN_INSTRUCTIONS, EXPECT_INSTRUCTIONS, USER_MOVED_NOTE, checkLastAction, KEEP_GOING_NOTE, MAX_ACTION_ERRORS, MAX_MOUSE_EXCUSES, MAX_UNREADABLE_REPLIES, STEP_RETRY_DELAYS_MS, THUMB, UNCHANGED_AT_MOST, actionErrorText, blamesMouse, changedPixels, describeAgentAction,
   directBrowseUrl, scriptedDesktopPlan, doneVerdict, finalMessage, grayscale, screenMovedOn, gridToPixels, isControlStopped, isStuck, normalizeKeyAction, parseAgentAction, performDesktopAction, prepareTypeAction, TYPE_INSTRUCTIONS, retryableStatus, stepLabel,
-  youtubePlayQuery, mailComposeUrl, whatsAppJob, whatsAppSteps, appTaskNote,
+  youtubePlayQuery, mailComposeUrl, appTaskNote,
   TASK_INSTRUCTIONS, BLOCKER_INSTRUCTIONS, situationNotes,
 } from "../../lib/screenAgent";
 import {
   BROWSER_INSTRUCTIONS, DECIDE_INSTRUCTIONS, NEAREST_INSTRUCTIONS, actionChain, batchInstructions, browserHands, carriedOnGoal, chatContext, earlierNote,
   asksHere, isOwnBrowserJob, itemList, personNote, roundPlace, startPage, wantsPlace, withItem,
 } from "../../lib/ownBrowser";
+import { exactWords, isConversation, sendsMessage, waitForReply, whatsAppJob, whatsAppSteps } from "../../lib/whatsAppChat";
 import { NOTE_INSTRUCTIONS, loopWatch, noteBook } from "../../lib/loopWatch";
 import { DESKTOP_CONTROL_REQUEST, LIVE_BROWSE_REQUEST, decideScreenTask, wantsScreenControl } from "../../lib/screenIntent";
 import { humanStep, isFollowUp, lastGoal, threadFor, youTubeShortcut } from "../../lib/computerRouting";
@@ -1063,13 +1064,15 @@ export default function ComputerUI({ onClose, onUpgrade, memories = [] }) {
     let mouseExcuses = 0;
     const notes = noteBook(); // what it saw on screens that are gone
     const loops = loopWatch(goal); // scrolling on and on, or going round in circles
+    const talking = isConversation(goal);
+    let wroteToThem = false; // a wait after this is for their reply
 
     try {
       // "Open Notepad and write …" is open, then type. No screenshot, no model
       // call — that call is what died once the vision model used its daily cap.
       const script = !own && !openUrl && desktop.openApp ? scriptedDesktopPlan(goal) : null;
       const waJob = whatsAppJob(goal);
-      const waSteps = !script && openedWhatsApp && waJob?.contact ? whatsAppSteps(waJob) : null;
+      const waSteps = !script && openedWhatsApp && waJob?.contact ? whatsAppSteps(waJob, exactWords(goal)) : null;
       if (script) {
         try {
           for (const action of script) {
@@ -1106,8 +1109,8 @@ export default function ComputerUI({ onClose, onUpgrade, memories = [] }) {
             setWorking(action.action === "type" ? (action.text === waJob.contact ? `Searching ${waJob.contact}` : "Typing the message") : (label[action.action] || "WhatsApp"));
             await performDesktopAction(desktop, action);
           }
-          const line = waJob.message
-            ? `Searched WhatsApp for "${waJob.contact}", opened the chat, and pressed Enter to send "${waJob.message}"`
+          const line = exactWords(goal)
+            ? `Searched WhatsApp for "${waJob.contact}", opened the chat, and pressed Enter to send "${exactWords(goal)}"`
             : `Searched WhatsApp for "${waJob.contact}" and opened the chat`;
           log.push(line);
           said.push(line);
@@ -1347,6 +1350,23 @@ export default function ComputerUI({ onClose, onUpgrade, memories = [] }) {
           messages: t.messages.map(m => m.id === assistantId ? { ...m, content: renderLog(), screenRun: live() } : m),
           actionHistory: [...(t.actionHistory || []), historyEntry]
         }));
+
+        // Waiting for a person: the chat is watched here for up to two minutes,
+        // and the model looks again only when something new is on it.
+        if (talking && wroteToThem && !own && chain.every(a => a.action === "wait")) {
+          setWorking("Waiting for their reply");
+          const came = await waitForReply({
+            before: thumb,
+            look: async () => screenThumb(await desktop.screenshot()),
+            differs: changedPixels,
+            stopped: () => controller.signal.aborted,
+          });
+          if (controller.signal.aborted) throw new DOMException("Stopped", "AbortError");
+          log[log.length - 1] = came ? "Waited for their reply: something new is on the screen" : "Waited 2 minutes for their reply: nothing new came";
+          said[said.length - 1] = came ? "Waited for their reply" : "Waited 2 minutes, no reply yet";
+          continue;
+        }
+        if (sendsMessage(chain, waJob?.contact, history[history.length - 1]?.action)) wroteToThem = true;
 
         setWorking(stepLabel(action, description));
         let result = null;
