@@ -64,7 +64,7 @@ export function startPage(goal = "") {
 
 /** How to work in VetroAI's own browser, instead of OPEN_INSTRUCTIONS. */
 export const BROWSER_INSTRUCTIONS = `You are in VetroAI's own browser window, with your own mouse and keyboard. There are no apps, tabs, address bar or Start menu here, only the page.
-Under "ON THE PAGE" is every button, link and field on it, each with a number. Use the number, not a position: {"action": "click", "id": 12}, {"action": "type", "id": 7, "text": "Chennai"} (it clicks into the field and types, and "clear": true replaces what is there, "enter": true presses ENTER after), {"action": "select", "id": 9, "option": "Male"} for a drop-down list. Items marked "below" or "above" are further down or up the page: use them by number all the same, with no scrolling first. Give x and y only for something you can see in the picture that has no number (a seat on a seat map, a point on a map). {"action": "open", "url": "https://…"} goes to an address; ALT+LEFT goes back. A date field takes "YYYY-MM-DD".
+Under "ON THE PAGE" is every button, link and field on it, each with a number. Use the number, not a position: {"action": "click", "id": 12}, {"action": "type", "id": 7, "text": "Chennai"} (it clicks into the field and types, and "clear": true replaces what is there, "enter": true presses ENTER after), {"action": "select", "id": 9, "option": "Male"} for a drop-down list. Items marked "below" or "above" are further down or up the page: use them by number all the same, with no scrolling first. If the picture looks blank but the list has the items you need, go by the list. Give x and y only for something you can see in the picture that has no number (a seat on a seat map, a point on a map). {"action": "open", "url": "https://…"} goes to an address; ALT+LEFT goes back. A date field takes "YYYY-MM-DD".
 A field that suggests as you type (a city, a place) needs one of its suggestions clicked, so look before going on. A cookie notice, an offer or a pop-up in the way: close it and go on. If the page asks you to prove you are human, or to sign in, stop with done, success false and "needs".`;
 
 /** More than one action in a reply: a form filled in one round trip, not one per field. */
@@ -75,7 +75,7 @@ export const batchInstructions = (own) => `Be fast: put every action you are alr
 /** Deciding instead of asking. */
 export const DECIDE_INSTRUCTIONS = `DECIDE FOR THEM. The person gave you this task so they would not be asked questions. Never stop to ask about something you can settle:
 - Use what they said, in the goal, earlier in this chat, or in ABOUT THE PERSON.
-- Name, title and gender: if their gender is given, use it. If only the name is, choose the one that name usually goes with. The same for Mr / Ms.
+- Name, title and gender: if their gender is given, use it. If only the name is, choose the one that name usually goes with, in the culture the name is from (Priya, Asha, Lakshmi: female, Ms; Arun, Karthik, Vetri: male, Mr). Never leave or pick the first option just because it comes first.
 - Time, seat, bus, price, sort order: the best rated of the reasonably priced ones, at a normal hour, a window or lower seat when there is a choice, unless they said otherwise.
 - Boarding or pick-up point: the nearest to the person. Drop point: the one nearest where they are going, or else the main one in that city.
 - Optional extras (insurance, donations, add-ons, offers, marketing messages): no.

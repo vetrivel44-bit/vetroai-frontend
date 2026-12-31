@@ -21,7 +21,7 @@ release and just run it — it leaves nothing behind.
 Windows may show a SmartScreen warning ("Windows protected your PC") because the app
 isn't code-signed yet. Click **More info → Run anyway**, or use the portable build.
 
-## Two ways it works (1.5.0 on)
+## Two ways it works (1.5.1 on)
 
 - **Websites** (booking, shopping, searching) open in VetroAI's own browser window. It
   has its own mouse and keyboard, so you can go on using the computer; your mouse does

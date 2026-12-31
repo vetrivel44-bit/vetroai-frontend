@@ -151,7 +151,7 @@ translate. PC: no Camera translate; + has files, Create image and Doodle
 ## Computer and Dispatch: its own browser, and it decides (owner's request)
 
 - **A job on a website** (`isOwnBrowserJob` in `frontend/src/lib/ownBrowser.js`)
-  runs in VetroAI's own browser window in the desktop app (1.5.0 on,
+  runs in VetroAI's own browser window in the desktop app (1.5.1 on,
   `desktop/agentBrowser.cjs`), with a mouse and keyboard of its own: the
   person's mouse does nothing to it, and no screen permission is asked. Their
   own apps, their Chrome, Gmail, WhatsApp and YouTube stay on their screen; a

@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
@@ -23,6 +24,13 @@ test("sites see an ordinary browser, and a password box is refused in words the 
   assert.equal(browserUserAgent("Mozilla/5.0 vetroai-desktop/1.5.0 Chrome/140.0 Electron/38.1.0 Safari/537.36"), "Mozilla/5.0 Chrome/140.0 Safari/537.36");
   assert.match(elementProblem("secret"), /filled in by the person/);
   assert.doesNotThrow(() => new Function(PAGE_SCRIPT));
+});
+
+// Taken from 0, 0 of the page, the picture was blank once a page was scrolled.
+test("the picture is of the part of the page in view", () => {
+  const source = readFileSync(new URL("../../desktop/agentBrowser.cjs", import.meta.url), "utf8");
+  assert.match(source, /clip: \{ x: left, y: top,/);
+  assert.match(PAGE_SCRIPT, /left: scrollX, top: scrollY/);
 });
 
 const SCREEN = { x: 0, y: 0, width: 1920, height: 1080 };
