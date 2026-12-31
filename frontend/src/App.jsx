@@ -60,6 +60,8 @@ import { drawingInstruction, drawingKind, isDrawingRequest, documentDrawingRules
 import { lengthWish, lengthInstruction } from "./lib/answerLength";
 import { isChunkLoadError, friendlyError, showUpdateBanner } from "./lib/staleDeploy";
 import { providerForTurn, effortForTurn, readsAttachedDocument } from "./lib/turnRouting";
+import { useFestival } from "./hooks/useFestival";
+import { FestivalScene, FestivalGreeting, FestivalButton } from "./components/FestivalHome";
 const AttachmentViewer = React.lazy(() => import("./components/chat/AttachmentViewer"));
 import { VISUALS_PROMPT } from "./lib/visualsPrompt";
 import { renderVisualBlock } from "./lib/visualBlocks";
@@ -9690,6 +9692,11 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
   const tokenEst    = Math.ceil(charCount / 4);
   const isEmpty     = !input.trim() && !selFiles.length;
   const avatarEl    = <span>{profileData?.avatar || "🧑"}</span>;
+  // On a festival day the empty chat wears that festival's look, and is back
+  // to normal by itself afterwards (lib/festivals.js).
+  const festival    = useFestival();
+  const canBeFestive = Boolean(festival.festival) && messages.length === 0 && !isDeepSearch && !isIncognito;
+  const isFestive   = canBeFestive && festival.on;
 
   // ── AUTH PAGE ──────────────────────────────────────────────────────────────────
 
@@ -10811,7 +10818,9 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
       </nav>
 
       {/* MAIN CONTENT */}
-      <main className="flex-1 flex flex-col relative h-full w-full overflow-hidden" style={{ backgroundColor: "var(--bg)" }}>
+      <main className={`flex-1 flex flex-col relative h-full w-full overflow-hidden${isFestive ? " is-festive" : ""}`} style={{ backgroundColor: "var(--bg)" }}
+        data-festival={isFestive ? festival.festival.id : undefined} data-tone={isFestive ? festival.festival.tone : undefined}>
+        {isFestive && <FestivalScene key={festival.festival.id} festival={festival.festival} />}
         {showComputer && (
           <div className="fixed inset-0 z-[120] flex" style={{ background: "var(--bg)" }}>
             {/* While Computer loads, its top bar is already there, so the switch doesn't jump. */}
@@ -10870,6 +10879,7 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
             <button type="button" className="claude-sb-item claude-sb-icon-btn flex items-center justify-center rounded-md" onClick={() => setShowJobs(true)} title="Jobs">
               <Briefcase size={18} />
             </button>
+            {canBeFestive && <FestivalButton festival={festival.festival} on={festival.on} onToggle={festival.toggle} />}
             <button type="button" className="claude-sb-item claude-sb-icon-btn flex items-center justify-center rounded-md" onClick={() => setShowNews(true)} title="News">
               <Newspaper size={18} />
             </button>
@@ -10954,13 +10964,15 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
         )}
 
         {/* Content Area */}
-        <div className={`flex-1 flex flex-col w-full relative ${messages.length === 0 ? 'items-center overflow-y-auto px-4' : 'overflow-hidden'}`}
+        <div className={`flex-1 flex flex-col w-full relative ${messages.length === 0 ? 'items-center overflow-y-auto px-4' : 'overflow-hidden'}${isFestive ? ' fest-content' : ''}`}
           style={isIncognito && messages.length > 0 ? { background: 'linear-gradient(180deg, var(--accent-soft) 0%, transparent 120px)' } : {}}>
              {messages.length === 0 ? (
                 <div className="vetro-empty flex flex-col items-center justify-center w-full max-w-3xl mx-auto py-10" style={{ marginTop: "auto", marginBottom: "auto" }}>
                   <div className="vetro-empty-greeting mb-8 text-center animate-fade-in w-full mt-10 md:mt-16">
                     {isDeepSearch
                       ? <DeepSearchIntro />
+                      : isFestive
+                      ? <FestivalGreeting festival={festival.festival} />
                       : <h2 className="text-[30px] sm:text-[40px] md:text-[44px] font-normal px-2" style={{ fontFamily: "var(--font-serif)", color: "var(--ink)" }}>{getDynamicGreeting()}</h2>}
                     {/* The reminder: cards come back just before they'd be forgotten. */}
                     {flashcardsDue > 0 && !isDeepSearch && (
