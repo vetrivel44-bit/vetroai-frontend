@@ -153,3 +153,12 @@ test("a screen step's own words are never read as a chat message", async (t) => 
   assert.doesNotMatch(system, /\[THIS MESSAGE\]|\[MATHS PROBLEM|\[NO SOURCES|run_code/);
   assert.match(written.join(""), /"action/);
 });
+
+test("a long page reaches the computer agent whole", () => {
+  const { normalizeMessages, COMPUTER_STEP_LIMIT } = require("../src/controllers/chatController");
+  const step = `${"rules ".repeat(2000)}${"[1] button \"Seat\"\n".repeat(1500)}[999] button "Next"`;
+  const out = normalizeMessages(JSON.stringify([{ role: "user", content: step }]), step, COMPUTER_STEP_LIMIT);
+  assert.equal(out.length, 1, "and once, not twice");
+  assert.ok(out[0].content.endsWith('"Next"'));
+  assert.equal(normalizeMessages([{ role: "user", content: step }], "")[0].content.length, 12000, "a chat message is as before");
+});

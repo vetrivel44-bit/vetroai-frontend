@@ -34,6 +34,7 @@ const { decideSearch } = require("../services/searchIntentService");
 const { decideMode } = require("../services/deciderService");
 const { isTeamJob } = require("../services/agentTeam");
 const { decideScreen } = require("../services/screenIntentService");
+const { checkSite } = require("../services/siteCheck");
 const airouterTts = require("../services/airouterTtsService");
 const sarvamRealtimeTts = require("../services/sarvamRealtimeTtsService");
 const { claimHead } = require("../services/voiceHead");
@@ -74,7 +75,13 @@ const SAFE_PATTERNS = [
   /developer instructions/gi,
 ];
 
-function normalizeMessages(rawMessages, input) {
+// A step of the Computer agent is one message: its rules, what it did so far
+// and every button and field on the page. Cut at 12,000 characters, the end of
+// that list was lost, and the agent couldn't find the box it was looking at.
+const MESSAGE_LIMIT = 12000;
+const COMPUTER_STEP_LIMIT = 60000;
+
+function normalizeMessages(rawMessages, input, limit = MESSAGE_LIMIT) {
   let parsed = [];
   if (rawMessages) {
     if (typeof rawMessages === "string") {
@@ -93,12 +100,12 @@ function normalizeMessages(rawMessages, input) {
   const kept = parsed
     .filter((m) => m && typeof m.content === "string" && ["system", "user", "assistant"].includes(m.role))
     .slice(-50);
-  const clean = kept.map((m) => ({ role: m.role, content: m.content.slice(0, 12000) }));
+  const clean = kept.map((m) => ({ role: m.role, content: m.content.slice(0, limit) }));
 
   if (input && typeof input === "string" && input.trim()) {
     const last = clean[clean.length - 1];
     if (!last || last.role !== "user" || last.content.trim() !== input.trim()) {
-      clean.push({ role: "user", content: input.trim().slice(0, 12000) });
+      clean.push({ role: "user", content: input.trim().slice(0, limit) });
     }
   }
 
@@ -283,7 +290,7 @@ async function chat(req, res) {
   
   // Basic input sanitization
   const input = sanitizePrompt(req.body?.input || "", safeMode);
-  const messages = normalizeMessages(req.body?.messages, input);
+  const messages = normalizeMessages(req.body?.messages, input, req.body?.mode === "computer_use" ? COMPUTER_STEP_LIMIT : MESSAGE_LIMIT);
   
   let memories = [];
   if (req.body?.memories) {
@@ -733,4 +740,10 @@ async function screenIntent(req, res) {
   return successResponse(res, "Screen decision", { screen: decision.screen, by: decision.by });
 }
 
-module.exports = { sanitizePrompt, SYSTEM_PROMPT_LIMIT, chat, attachImages, quizCard, generateTitle, followUps, flashcards, getHealth, medicalAnswer, textToSpeech, getAttachmentContext, normalizeMessages, searchIntent, screenIntent };
+// POST /api/site-check { host } — is it the official website of a known
+// organisation? verified is null when that couldn't be looked up.
+async function siteCheck(req, res) {
+  return successResponse(res, "Site check", await checkSite(req.body?.host));
+}
+
+module.exports = { siteCheck, sanitizePrompt, SYSTEM_PROMPT_LIMIT, chat, attachImages, quizCard, generateTitle, followUps, flashcards, getHealth, medicalAnswer, textToSpeech, getAttachmentContext, normalizeMessages, COMPUTER_STEP_LIMIT, searchIntent, screenIntent };
