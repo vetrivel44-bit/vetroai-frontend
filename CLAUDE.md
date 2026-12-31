@@ -177,6 +177,11 @@ translate. PC: no Camera translate; + has files, Create image and Doodle
   ends the task with the reason. A task that is scrolling ("scroll my feed")
   may. It sees one picture a step, so it keeps notes (`note` in its reply,
   `noteBook`) of what it saw; without them it went back to look again.
+- **Whatever comes up in between is dealt with** (`BLOCKER_INSTRUCTIONS`: an
+  update, an error, a call, another window), then the task goes on. WhatsApp's
+  quick keys type the message only once the name typed shows on screen
+  (`landed`); waiting for an update uses up no steps; a screen that can't be
+  seen (locked, a Windows permission box) is tried again, then asked about.
 - **No questions in the middle:** the PC asks for its location only before the
   work starts, and only for "nearest" or "near me" (`asksHere`), never for a
   task from the phone.

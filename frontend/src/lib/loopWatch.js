@@ -6,14 +6,16 @@
 // The model is warned first, then the step is refused and it is told what to
 // do instead, and only when it keeps at it does the run end.
 
-import { THUMB, changedPixels } from "./screenAgent.js";
+import { THUMB, UNCHANGED_AT_MOST, changedPixels } from "./screenAgent.js";
 
 /** Scrolls (less the useful steps between them) before a warning, and before a refusal. */
 export const SCROLL_WARN = 4;
 export const SCROLL_MAX = 7;
-/** Waits in a row before a warning. A download may really take that long, so waiting is not refused before WAIT_MAX. */
+/** Waits in a row on a screen where nothing moves: before a warning, and before a refusal. */
 export const WAIT_WARN = 6;
 export const WAIT_MAX = 20;
+/** While something moves (a download, an update) it may wait longer, but not for ever. */
+export const WAIT_MAX_MOVING = 60;
 /** The same step on the same screen, with other steps in between: this many times is a circle. */
 export const REPEAT_MAX = 3;
 /** Refusals in a row, and in the whole run, before it ends. */
@@ -74,7 +76,9 @@ export function loopWatch(goal = "") {
   const mayScroll = wantsScrolling(goal);
   const taken = []; // { sign, thumb, page }
   let scrolled = 0;
-  let waited = 0;
+  let waited = 0; // in a row, all of them
+  let still = 0; // those on a screen where nothing moved
+  let waitThumb = null;
   let inARow = 0;
   let inAll = 0;
 
@@ -88,13 +92,15 @@ export function loopWatch(goal = "") {
   return {
     warning() {
       if (!mayScroll && scrolled >= SCROLL_WARN) return SCROLL_WARNING;
-      return waited >= WAIT_WARN ? WAIT_WARNING : "";
+      return still >= WAIT_WARN ? WAIT_WARNING : "";
     },
     judge(chain, { thumb = null, page = "", lastChanged = null } = {}) {
       const doing = chain.filter((a) => !idle(a));
       if (!doing.length) {
-        if (waited >= WAIT_MAX) return refuse(WAIT_REFUSED, "it waited a long time and nothing more loaded.");
+        if (still >= WAIT_MAX || waited >= WAIT_MAX_MOVING) return refuse(WAIT_REFUSED, "it waited a long time and nothing more loaded.");
         waited++;
+        if (!(waitThumb && thumb && changedPixels(waitThumb, thumb) > UNCHANGED_AT_MOST)) still++;
+        waitThumb = thumb;
         return { ok: true };
       }
       const scrolling = doing.every(scrolls);
@@ -114,6 +120,8 @@ export function loopWatch(goal = "") {
       }
       taken.push(now);
       waited = 0;
+      still = 0;
+      waitThumb = null;
       inARow = 0;
       // One useful step doesn't wipe out a long scroll: scroll, click, scroll,
       // click is the same loop, only slower.

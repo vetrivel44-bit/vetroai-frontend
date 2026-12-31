@@ -33,7 +33,7 @@ import { SHEET_INSTRUCTIONS, deckInput, isResearchFileRequest, sheetInput, sheet
 import { settleResearch } from "../../lib/research";
 import { mergeBrowseEvent } from "../../lib/browseLog";
 import {
-  ACTION_ONLY_PROMPT, CONFIRM_PROMPT, FINISH_INSTRUCTIONS, GRID_INSTRUCTIONS, OPEN_INSTRUCTIONS, EXPECT_INSTRUCTIONS, USER_MOVED_NOTE, checkLastAction, KEEP_GOING_NOTE, MAX_ACTION_ERRORS, MAX_MOUSE_EXCUSES, MAX_UNREADABLE_REPLIES, STEP_RETRY_DELAYS_MS, THUMB, UNCHANGED_AT_MOST, actionErrorText, blamesMouse, changedPixels, describeAgentAction,
+  ACTION_ONLY_PROMPT, CONFIRM_PROMPT, FINISH_INSTRUCTIONS, GRID_INSTRUCTIONS, OPEN_INSTRUCTIONS, EXPECT_INSTRUCTIONS, USER_MOVED_NOTE, checkLastAction, KEEP_GOING_NOTE, MAX_ACTION_ERRORS, MAX_MOUSE_EXCUSES, MAX_UNREADABLE_REPLIES, STEP_RETRY_DELAYS_MS, STUCK_NOTE, CANT_SEE_NEEDS, THUMB, isBlank, lookPatiently, showedUp, untilSettled, UNCHANGED_AT_MOST, actionErrorText, blamesMouse, changedPixels, describeAgentAction,
   directBrowseUrl, scriptedDesktopPlan, doneVerdict, finalMessage, grayscale, screenMovedOn, gridToPixels, isControlStopped, isStuck, normalizeKeyAction, parseAgentAction, performDesktopAction, prepareTypeAction, TYPE_INSTRUCTIONS, retryableStatus, stepLabel,
   youtubePlayQuery, mailComposeUrl, whatsAppJob, whatsAppSteps, appTaskNote,
   TASK_INSTRUCTIONS, BLOCKER_INSTRUCTIONS, situationNotes,
@@ -1061,12 +1061,17 @@ export default function ComputerUI({ onClose, onUpgrade, memories = [] }) {
     let actionErrors = 0;
     let replans = 0;
     let mouseExcuses = 0;
+    let waits = 0;
+    let stuckAt = 0; // how many actions there were when it was told so
     const notes = noteBook(); // what it saw on screens that are gone
     const loops = loopWatch(goal); // scrolling on and on, or going round in circles
 
     try {
       // "Open Notepad and write …" is open, then type. No screenshot, no model
       // call — that call is what died once the vision model used its daily cap.
+      const seen = async () => screenThumb(await desktop.screenshot());
+      let beforeTyping = null;
+      let keysRan = false; // WhatsApp's quick keys, all of them
       const script = !own && !openUrl && desktop.openApp ? scriptedDesktopPlan(goal) : null;
       const waJob = whatsAppJob(goal);
       const waSteps = !script && openedWhatsApp && waJob?.contact ? whatsAppSteps(waJob) : null;
@@ -1086,10 +1091,16 @@ export default function ComputerUI({ onClose, onUpgrade, memories = [] }) {
               ...t,
               messages: t.messages.map(m => m.id === assistantId ? { ...m, content: renderLog(), screenRun: live() } : m),
             }));
-            await new Promise(resolve => setTimeout(resolve, action.action === "open" ? 900 : 200));
+            if (action.action === "open") beforeTyping = await untilSettled(seen);
+            else {
+              await new Promise(resolve => setTimeout(resolve, 300));
+              // Something over the app took the keys: not done, so look.
+              if (!showedUp(beforeTyping, await seen())) throw new Error("the text didn't show up");
+            }
           }
         } catch (error) {
           if (error?.name === "AbortError" || isControlStopped(error)) throw error;
+          log.push(`The direct steps didn't finish (${actionErrorText(error)}): something may be in the way`);
           said.push("The direct steps didn't finish, so it looked at the screen");
         }
       } else if (waSteps) {
@@ -1103,9 +1114,19 @@ export default function ComputerUI({ onClose, onUpgrade, memories = [] }) {
         try {
           for (const action of waSteps) {
             if (controller.signal.aborted) throw new DOMException("Stopped", "AbortError");
+            if (action.action === "settle") {
+              setWorking("Waiting for WhatsApp");
+              beforeTyping = await untilSettled(seen);
+              continue;
+            }
+            if (action.action === "landed") {
+              if (!showedUp(beforeTyping, await seen())) throw new Error("the name didn't show up");
+              continue;
+            }
             setWorking(action.action === "type" ? (action.text === waJob.contact ? `Searching ${waJob.contact}` : "Typing the message") : (label[action.action] || "WhatsApp"));
             await performDesktopAction(desktop, action);
           }
+          keysRan = true;
           const line = waJob.message
             ? `Searched WhatsApp for "${waJob.contact}", opened the chat, and pressed Enter to send "${waJob.message}"`
             : `Searched WhatsApp for "${waJob.contact}" and opened the chat`;
@@ -1117,18 +1138,19 @@ export default function ComputerUI({ onClose, onUpgrade, memories = [] }) {
           }));
         } catch (error) {
           if (error?.name === "AbortError" || isControlStopped(error)) throw error;
-          log.push("The WhatsApp keys did not all land, so it is checking the screen");
-          said.push("The WhatsApp keys did not all land, so it is checking the screen");
+          log.push("Something is in the way in WhatsApp: the search didn't work and the message is not sent yet");
+          said.push("Something was in the way in WhatsApp, so it looked at the screen");
         }
       }
       // One step past the limit only to check a "done" given on the last step.
-      for (let step = 0; (step < MAX_AGENT_STEPS || confirming) && !outcome; step++) {
+      // (Waiting for an update or a download doesn't use the steps up; loopWatch limits it.)
+      for (let step = 0; (step - waits < MAX_AGENT_STEPS || confirming) && !outcome; step++) {
         if (controller.signal.aborted) throw new DOMException("Stopped", "AbortError");
 
         // Its own browser also says what is on the page: each button, link
         // and field by name, so nothing has to be aimed at.
-        const page = own ? await browser.look() : null;
-        const shotDataUrl = page ? page.image : await desktop.screenshot();
+        const page = own ? await lookPatiently(() => browser.look(), { tries: 3 }) : null;
+        const shotDataUrl = page ? page.image : await lookPatiently(() => desktop.screenshot(), { ready: async (shot) => !isBlank(await screenThumb(shot)) });
         // The pointer stays where it was until the next move, so it glides on from there.
         setAgentView(prev => ({ taskId, own, screenshot: shotDataUrl, action: null, step: step + 1, target: prev?.taskId === taskId && !prev.done ? prev.target : null }));
         const [{ blob: shotBlob, scale: shotScale, width: shotWidth, height: shotHeight }, thumb] = await Promise.all([
@@ -1149,7 +1171,11 @@ export default function ComputerUI({ onClose, onUpgrade, memories = [] }) {
         }
         previousThumb = thumb;
         previousPage = pageKey;
-        if (isStuck(history)) {
+        // The model is told once to go about it another way before the run ends.
+        if (isStuck(history) && (!stuckAt || history.length >= stuckAt + 3)) {
+          stuckAt = history.length;
+          log.push(STUCK_NOTE);
+        } else if (isStuck(history) && history.length > stuckAt) {
           const tried = humanStep(history[history.length - 1].action).toLowerCase();
           outcome = { kind: "failed", summary: `the same step (${tried}) changed nothing three times, so it stopped instead of guessing.` };
           setAgentView(prev => (prev ? { ...prev, action: "Stopped: the same action changed nothing three times", target: null } : prev));
@@ -1176,7 +1202,7 @@ export default function ComputerUI({ onClose, onUpgrade, memories = [] }) {
             : "No actions taken yet — this is the first step.",
           searchUrl ? `The search is already open at ${searchUrl}. Do not click a search box and do not search again. Read what is on screen and finish the rest of the goal.` : "",
           mailUrl ? "Gmail compose is already open with the recipient and their exact words. Click Send. Do not change the words and do not search again." : "",
-          appTaskNote(goal),
+          appTaskNote(goal, { keysRan }),
           // The last action is held to what the model said it would do.
           ...(confirming ? [CONFIRM_PROMPT] : [checkLastAction(history[history.length - 1])].filter(Boolean)),
           ...(page ? [`THE PAGE: ${page.title || "(no title)"} — ${page.url || "(nothing open yet)"}\nON THE PAGE:\n${itemList(page.items) || "(nothing to click yet; use the picture, or wait)"}`] : []),
@@ -1286,6 +1312,7 @@ export default function ComputerUI({ onClose, onUpgrade, memories = [] }) {
           if (judged.stop) outcome = { kind: "failed", summary: `${judged.stop} Tell me what to choose, or what to look for, and I'll go on from here.` };
           continue;
         }
+        if (action.action === "wait") waits++;
 
         // The screen itself changed while this step was being planned (the
         // person opened or closed something): look again at once and go on
@@ -1406,12 +1433,13 @@ export default function ComputerUI({ onClose, onUpgrade, memories = [] }) {
     } catch (error) {
       // Stop in the app, on the pill, or Ctrl+Shift+X: "Stopped", not a failure.
       const stopped = error.name === "AbortError" || isControlStopped(error);
+      const needs = error.cantSee ? CANT_SEE_NEEDS : "";
       patchTask(taskId, t => ({
         ...t,
         status: stopped ? "stopped" : "failed",
         steps: t.steps.map(s => s.status === "active" ? { ...s, status: stopped ? "pending" : "failed" } : s),
         messages: t.messages.map(m => m.id === assistantId
-          ? { ...m, content: finalMessage({ outcome: stopped ? "stopped" : "failed", summary: stopped ? "" : error.message, steps: said }), screenRun: { outcome: stopped ? "stopped" : "failed", summary: stopped ? "" : error.message, steps: [...said], goal }, finishedAt: Date.now() }
+          ? { ...m, content: finalMessage({ outcome: stopped ? "stopped" : "failed", summary: stopped ? "" : error.message, needs, steps: said }), screenRun: { outcome: stopped ? "stopped" : "failed", summary: stopped ? "" : error.message, ...(needs ? { needs } : {}), steps: [...said], goal }, finishedAt: Date.now() }
           : m)
       }));
     } finally {

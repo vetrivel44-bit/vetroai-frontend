@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { END_REFUSED, NEAREST_REFUSED, REFUSED_IN_A_ROW, REPEAT_REFUSED, SCROLL_MAX, SCROLL_REFUSED, SCROLL_WARN, WAIT_MAX, WAIT_WARN, loopWatch, noteBook, wantsScrolling } from "../src/lib/loopWatch.js";
+import { END_REFUSED, NEAREST_REFUSED, REFUSED_IN_A_ROW, REPEAT_REFUSED, SCROLL_MAX, SCROLL_REFUSED, SCROLL_WARN, WAIT_MAX, WAIT_MAX_MOVING, WAIT_WARN, loopWatch, noteBook, wantsScrolling } from "../src/lib/loopWatch.js";
 import { THUMB } from "../src/lib/screenAgent.js";
 
 const down = [{ action: "scroll", amount: 600 }];
@@ -113,4 +113,13 @@ test("what it noted is given back, once each, the latest kept", () => {
   for (let i = 0; i < 30; i++) book.add(`shoe ${i}`);
   assert.equal(book.text().split("\n").length, 15);
   assert.match(book.text(), /shoe 29$/);
+});
+
+test("an update that is moving along may take longer than a screen where nothing happens", () => {
+  const bar = (i) => { const a = new Uint8Array(THUMB.width * THUMB.height); a.fill(255, 0, i * 6); return a; };
+  const w = loopWatch("open whatsapp");
+  const wait = [{ action: "wait", seconds: 10 }];
+  let i = 0;
+  while (w.judge(wait, { thumb: bar(i) }).ok) { i++; assert.equal(w.warning(), ""); }
+  assert.equal(i, WAIT_MAX_MOVING);
 });

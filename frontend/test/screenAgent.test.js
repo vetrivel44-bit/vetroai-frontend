@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { GRID, THUMB, gridToPixels, changedPixels, UNCHANGED_AT_MOST, grayscale, isStuck, doneVerdict, finalMessage, directBrowseUrl, parseAgentAction, scriptedDesktopPlan, youtubePlayQuery, likedSong, mailComposeUrl, whatsAppJob, whatsAppSteps, appTaskNote } from "../src/lib/screenAgent.js";
+import { GRID, THUMB, gridToPixels, changedPixels, UNCHANGED_AT_MOST, grayscale, isStuck, doneVerdict, finalMessage, directBrowseUrl, parseAgentAction, scriptedDesktopPlan, youtubePlayQuery, likedSong, mailComposeUrl, whatsAppJob, whatsAppSteps, appTaskNote, BLOCKER_INSTRUCTIONS, isBlank, lookPatiently, showedUp, untilSettled } from "../src/lib/screenAgent.js";
 
 test("opening an app and writing text does not need a vision model", () => {
   const plan = scriptedDesktopPlan("Open Notepad and write my shopping list: milk, eggs, bread");
@@ -12,6 +12,9 @@ test("opening an app and writing text does not need a vision model", () => {
   ]);
   assert.equal(scriptedDesktopPlan("Open Chrome and search for cats"), null);
   assert.deepEqual(scriptedDesktopPlan("Open Calculator").map(s => s.action), ["open", "done"]);
+  // It opened an "app" of this name, said Done, and sent nothing.
+  for (const goal of ["open whatsapp and send hi to Kumar", "open whatsapp and write hi to Kumar", "open whatsapp", "open telegram and send hi to Ravi",
+    "open settings and turn on bluetooth", "open notepad then calculator", "open notepad and write hi and save it"]) assert.equal(scriptedDesktopPlan(goal), null, goal);
 });
 
 test("a click is read when the model wraps it or quotes the coordinates", () => {
@@ -289,4 +292,55 @@ test("a sum's × and ÷ are typed as * and /, and text typed again replaces the 
   assert.deepEqual(desktop.calls, [["pressKey", "A", ["CTRL"]], ["typeText", "hi"]]);
   assert.equal(describeAgentAction({ action: "type", text: "hi", clear: true }), 'Replace the text with "hi"');
   assert.match(TYPE_INSTRUCTIONS, /"clear": true/);
+});
+
+// ── Something comes up in between (an update box over WhatsApp) ─────────────
+const picture = (shade, typed = 0, row = 0.5) => { const a = new Uint8Array(THUMB.width * THUMB.height).fill(shade); const at = Math.round(THUMB.height * row) * THUMB.width; a.fill(255, at, at + typed); return a; };
+const now = async () => {};
+
+test("the message is typed only after the name typed is seen on screen", () => {
+  const order = whatsAppSteps(whatsAppJob("open whatsapp and send hi to Kumar")).map((s) => s.text || s.action);
+  assert.equal(order[0], "settle");
+  assert.ok(order.indexOf("Kumar") < order.indexOf("landed") && order.indexOf("landed") < order.indexOf("hi"));
+  assert.equal(showedUp(picture(100), picture(100, 300)), true);
+  assert.equal(showedUp(picture(100), picture(100, 12)), false, "a blinking cursor isn't the name");
+  assert.equal(showedUp(picture(100), picture(100, 300, 0.97)), false, "nor is the clock in the taskbar");
+  assert.equal(showedUp(null, picture(1)), true, "can't tell: the next look decides");
+});
+
+test("the model isn't told the message was sent when it wasn't", () => {
+  const goal = "open whatsapp and send hi to Kumar";
+  assert.match(appTaskNote(goal), /keys already ran/);
+  const blocked = appTaskNote(goal, { keysRan: false });
+  assert.doesNotMatch(blocked, /already ran/);
+  assert.match(blocked, /NOT sent/);
+  assert.match(blocked, /"Kumar"/);
+});
+
+test("an app is waited for until it has finished opening, not for ever", async () => {
+  const looks = [picture(0), picture(90), picture(200), picture(200, 5)];
+  let n = 0;
+  assert.equal(await untilSettled(async () => looks[n++], { sleep: now }), looks[3]);
+  n = 0;
+  await untilSettled(async () => picture((n++ * 50) % 250), { tries: 5, sleep: now });
+  assert.equal(n, 5);
+});
+
+test("a screen that can't be seen for a moment is looked at again; then the person is told", async () => {
+  let n = 0;
+  const flaky = async () => { if (n++ < 2) throw new Error("no picture"); return "shot"; };
+  assert.equal(await lookPatiently(flaky, { sleep: now }), "shot");
+  n = 0;
+  assert.equal(await lookPatiently(async () => n++, { ready: async (shot) => shot === 3, sleep: now }), 3);
+  assert.equal(isBlank(picture(0)), true);
+  assert.equal(isBlank(picture(0, 40)), false);
+  assert.equal(isBlank(null), false);
+  await assert.rejects(lookPatiently(async () => { throw new Error("no"); }, { sleep: now }), (e) => e.cantSee === true && /locked/.test(e.message));
+  let asked = 0; // Stop was pressed: no trying again
+  await assert.rejects(lookPatiently(async () => { asked++; throw new Error("Computer control is disabled."); }, { sleep: now }), /disabled/);
+  assert.equal(asked, 1);
+});
+
+test("whatever comes up is dealt with, without harm", () => {
+  for (const said of [/update/i, /Remind me later/, /not responding/, /Microsoft Store/, /never Don't save/, /Never restart/, /Never buy/, /sent twice/, /"needs"/]) assert.match(BLOCKER_INSTRUCTIONS, said);
 });

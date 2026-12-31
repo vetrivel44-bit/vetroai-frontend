@@ -51,8 +51,15 @@ export function situationNotes(goal = "") {
   ];
 }
 
-/** A dialog in the way is part of the task, not a reason to stop. */
-export const BLOCKER_INSTRUCTIONS = `A dialog, banner, or update that covers the app is in the way of the goal: handle it, then go straight back to the goal. Do not stop and do not ask the human to click it. Click the button that lets the task continue — Update, Continue, Next, Install, Finish, I Agree, Accept, OK, Got it, Close, Skip, Not now, or the X. WhatsApp "Couldn't Update Automatically": click the green UPDATE button, wait, click through that updater's own Next and Install screens, then return to WhatsApp and finish the message. A cookie banner or "restore pages" box is the same: dismiss it and continue. Stop with done and success false only for a Windows UAC or admin password, a password or payment field, or a button that would delete files or send money. Say which of those the human must click.`;
+/** Whatever comes up in between is part of the task, not a reason to stop. */
+export const BLOCKER_INSTRUCTIONS = `ANYTHING CAN COME UP IN BETWEEN: an update, a notice, an error, a permission question, an advert, a call, another app's window. Deal with it yourself, whatever it is, then go back and finish the goal from where it was cut off. Check on screen what was already done, so nothing is done or sent twice.
+- Something covers the app: click the button that lets the task go on (Update, Continue, Next, Install, Finish, I Agree, Accept, OK, Got it), or the one that puts it off when the task doesn't need it (Not now, Remind me later, Skip, Decline for a call, Close, the X).
+- The app itself must be updated ("Couldn't Update Automatically"): click UPDATE and go through what opens: its installer's Next and Install, or the Microsoft Store's Update or Get. While it downloads, "wait" 10 seconds at a time. Then open the app again and do the part that was lost.
+- An error, "not connected" or "not responding": Retry, or wait, once or twice; then close and open the app again; then find another way to the same result.
+- Another window came to the front: bring the right app back and carry on.
+- Never lose the person's work: leave an unsaved file alone, or choose Save or Cancel, never Don't save. Never restart or shut down the computer.
+- Never buy, renew, pay or delete anything to get past it, and never install something the app didn't ask for.
+Stop only for what the person alone can do: signing in, scanning a QR code, a password or OTP, a Windows permission (admin) box. Then reply done with success false, and in "needs" say in plain words exactly what to click or do.`;
 
 /**
  * Has the model say, with each action, what the screen should show if it
@@ -146,6 +153,12 @@ export function scriptedDesktopPlan(goal) {
   const text = String(goal || "").replace(/\s+/g, " ").trim();
   if (!text || text.length > 600) return null;
   if (/\b(search|google|click|scroll|website|https?:|youtube|amazon)\b/i.test(text)) return null;
+  // A message goes to a person, and the app may first want an update: that
+  // needs looking at. "open whatsapp and send hi to Kumar" was taken for an
+  // app of that name.
+  if (/\b(?:whats?\s*app|telegram|signal|instagram|messenger|teams|slack|discord|skype)\b/i.test(text)) return null;
+  // More to do after the typing ("… and save it"): not one step.
+  if (/\b(?:and|then)\s+(?:then\s+)?(?:send|save|print|close|press|open|share|e-?mail|mail|copy|delete)\b/i.test(text)) return null;
 
   const write = text.match(/^(?:please\s+)?(?:open|launch|start)\s+(?:the\s+|my\s+)?(.+?)\s+and\s+(?:write|type|put|enter|add)\s+(.+)$/i);
   if (write) {
@@ -166,7 +179,8 @@ export function scriptedDesktopPlan(goal) {
   const onlyOpen = text.match(/^(?:please\s+)?(?:open|launch|start)\s+(?:the\s+|my\s+)?([a-z0-9][\w .+-]{1,40})$/i);
   if (!onlyOpen) return null;
   const app = onlyOpen[1].replace(/\s+(?:app|application)$/i, "").trim();
-  if (!app) return null;
+  // Words that join a second thing on are not part of an app's name.
+  if (!app || /\b(?:and|then|to|so|which|that|n)\b/i.test(app)) return null;
   return [
     { action: "open", app },
     { action: "done", success: true, summary: `Opened ${app}.` },
@@ -294,6 +308,56 @@ export function grayscale(rgba) {
   for (let i = 0, j = 0; j < out.length; i += 4, j++) out[j] = (rgba[i] * 299 + rgba[i + 1] * 587 + rgba[i + 2] * 114) / 1000;
   return out;
 }
+
+/** Fewer changed pixels than this in the app is a cursor, not typed text. */
+export const TYPED_AT_LEAST = 40;
+// The app without the taskbar and the menu bar: a clock ticking there passed
+// for the name having been typed.
+const appArea = (thumb) => (thumb?.length === THUMB.width * THUMB.height ? thumb.subarray(Math.round(THUMB.height * 0.035) * THUMB.width, Math.round(THUMB.height * 0.93) * THUMB.width) : null);
+/** Did what was typed show up? Copies that can't be compared count as yes. */
+export const showedUp = (before, after) => changedPixels(appArea(before), appArea(after)) >= TYPED_AT_LEAST;
+/** A picture with nothing in it: the screen is locked, off, or behind a Windows permission box. */
+export const isBlank = (thumb) => Boolean(thumb?.length) && thumb.every((v) => v < 8);
+export const CANT_SEE = "I can't see your screen. It may be locked, or Windows may be asking for permission.";
+export const CANT_SEE_NEEDS = "unlock the computer, or answer the Windows box, then reply “continue”";
+
+/**
+ * Waits until two pictures in a row are the same (an app has finished
+ * opening), at most `tries` looks. Gives the last one.
+ */
+export async function untilSettled(look, { tries = 8, gapMs = 450, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
+  let last = await look();
+  for (let i = 1; i < tries; i++) {
+    await sleep(gapMs);
+    const now = await look();
+    if (!showedUp(last, now)) return now;
+    last = now;
+  }
+  return last;
+}
+
+/**
+ * The screen, tried again when it can't be seen for a moment: a lock screen or
+ * a permission box used to end the whole task. `ready(shot)` says it shows something.
+ */
+export async function lookPatiently(look, { ready = async () => true, tries = 5, gapMs = 2000, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
+  let problem = null;
+  for (let i = 0; i < tries; i++) {
+    if (i) await sleep(gapMs);
+    try {
+      const shot = await look();
+      if (await ready(shot)) return shot;
+      problem = null;
+    } catch (error) {
+      if (isControlStopped(error)) throw error;
+      problem = error;
+    }
+  }
+  throw Object.assign(new Error(CANT_SEE), { cantSee: true, cause: problem });
+}
+
+/** Told once before a run that repeats a step with no effect is ended. */
+export const STUCK_NOTE = "That did nothing three times. Do it another way: the keyboard (TAB to the button, then ENTER), another button or the X, close and open the app again, or another route to the same result";
 
 /** What makes two actions "the same thing again" (coordinates within a small radius). */
 function sameAction(a, b) {
@@ -615,11 +679,15 @@ export function whatsAppJob(goal) {
 export function whatsAppSteps(job) {
   if (!job?.contact) return null;
   const message = String(job.message || "").replace(/\s*\n+\s*/g, " ").trim();
+  // "settle" waits until the app has stopped loading; "landed" goes on only if
+  // the name typed shows on screen. Without it, an update box over WhatsApp
+  // took the keys, and the message was typed and sent into nothing.
   const steps = [
-    { action: "wait", seconds: 1.2 },
+    { action: "settle" },
     { action: "key", key: "F", modifiers: ["CTRL"] },
     { action: "type", text: job.contact, clear: true },
     { action: "wait", seconds: 0.9 },
+    { action: "landed" },
     { action: "key", key: "DOWN" },
     { action: "key", key: "ENTER" },
     { action: "wait", seconds: 0.5 },
@@ -634,7 +702,7 @@ export function whatsAppSteps(job) {
 }
 
 /** Extra step-prompt lines so mail and WhatsApp do that job and not another. */
-export function appTaskNote(goal) {
+export function appTaskNote(goal, { keysRan = true } = {}) {
   const text = String(goal || "");
   const lines = [];
   if (/\b(?:switch|change)\b/i.test(text) && /\b(?:mail\s*id|gmail|e-?mail|google\s+account)\b/i.test(text)) {
@@ -649,7 +717,9 @@ export function appTaskNote(goal) {
   if (wa && (wa.contact || wa.message)) {
     const who = wa.contact ? `"${wa.contact}"` : "the person they named";
     const sent = wa.message ? ` Then it typed only "${wa.message}" and pressed Enter to send.` : "";
-    lines.push(`WHATSAPP CHECK: WhatsApp was opened and the keys already ran: Ctrl+F, typed only ${who} into chat search, Down, Enter to open that chat.${sent} Look at this screenshot before any new key.
+    lines.push(`WHATSAPP CHECK: ${keysRan
+      ? `WhatsApp was opened and the keys already ran: Ctrl+F, typed only ${who} into chat search, Down, Enter to open that chat.${sent} Look at this screenshot before any new key.`
+      : `The message is NOT sent, unless your own actions listed above sent it. Once WhatsApp shows its chats: Ctrl+F, type only ${who} with clear true, then Down, Enter to open that chat.`}
 If an Update dialog or any box covers WhatsApp, click the button that clears it, then press Ctrl+F and repeat that search. Do not type the message until the chat is open.
 The search box must contain only the contact name, never the message. If it shows anything else, Ctrl+F and type only the name again with clear true, then Down, Enter.
 Open the chat whose name matches ${who}. If several match, choose the exact name, not a group and not a different person.
