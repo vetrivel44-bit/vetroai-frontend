@@ -374,3 +374,14 @@ div:has(> .chat-user-bubble) { max-width: min(85%, 620px); }
     transform: translate(-50%, -50%) !important;
   }
 }
+
+/* PC home screen in a short window (a small laptop, or zoomed in): the empty
+   space round the greeting shrinks, so the page fits. Otherwise it scrolls a
+   little and the message box moves with it. At 720px high it's the usual gap. */
+@media (min-width: 769px) and (max-height: 720px) {
+  main .vetro-empty { padding-block: clamp(4px, calc((100vh - 440px) * .143), 40px); }
+  main .vetro-empty-greeting {
+    margin-top: clamp(4px, calc((100vh - 440px) * .229), 64px);
+    margin-bottom: clamp(10px, calc((100vh - 440px) * .114), 32px);
+  }
+}
