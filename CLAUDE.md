@@ -83,7 +83,7 @@ minutes (`backend/src/utils/keepAwake.js`).
   beside every search): the assistants' pricing and release notes pages are
   listed; for others Wikipedia gives the article and Wikidata the official
   site. "Compare VetroAI and X" (`comparedThings`) is a comparison and always
-  searched, never a question about VetroAI itself; nor is "VetroAI, what's the
+  searched, never a question about VetroAI itself (the council's members get `ABOUT_VETROAI` too, or they say it doesn't exist); nor is "VetroAI, what's the
   weather?". Table rows that only say "Unknown" are taken out (`comparison.js`).
 - **Without Tavily** (no key or out of credits) every free engine is asked at
   once (`searchKeyless`), with Wikipedia and Bing News, for each part of the
@@ -210,6 +210,13 @@ translate. PC: no Camera translate; + has files, Create image and Doodle
   date, number of people or seat is never swapped; when it isn't available the
   agent stops with the closest choices. A click on another seat is refused in
   code, and every booking is checked against the goal once before "done".
+- **Chess is played by an engine, not the model** (owner's request: fast, and
+  win on a clock; `chessPlayer.js`): the model only gets to the board and
+  replies `play_chess` with its edges, colour, position and clock. The squares
+  are then read from the picture here, Stockfish (lite) picks the move and two
+  clicks play it, 1 to 2 s a move, until the game ends or the board fits no
+  legal move. Against the computer only: chess sites close the accounts of
+  people who use an engine on real players, so such a game is refused.
 - **Chosen well** (owner's request, `bestChoice.js`): a bus, hotel or product is
   taken only after its rating and what people wrote were looked at (`reviewed`
   in the reply; `reviewCheck` holds the button back until then, and warns once
@@ -261,7 +268,7 @@ translate. PC: no Camera translate; + has files, Create image and Doodle
   on (`carriedOnGoal`).
 Tested in `frontend/test/ownBrowser.test.js`, `agentBrowser.test.js`,
 `dispatchThread.test.js`, `loopWatch.test.js`, `trustedSites.test.js`,
-`personFacts.test.js`, `exactBooking.test.js`, `chatForThem.test.js`, `carefulSteps.test.js`, `bestChoice.test.js`,
+`personFacts.test.js`, `exactBooking.test.js`, `chatForThem.test.js`, `carefulSteps.test.js`, `bestChoice.test.js`, `chessPlayer.test.js`,
 `backend/test/nearestPlaces.test.js`, `siteCheck.test.js`, `siteFind.test.js`.
 
 ## Festival looks on the home screen (owner's request)

@@ -310,3 +310,9 @@ test("a model the person picked answers alone unless the effort is Deep or Max",
   assert.equal(council.needsCouncil({ query: q, effort: "deep", picked: true }), true);
   assert.equal(council.needsCouncil({ query: q, effort: "balanced" }), true);
 });
+
+test("the members are told what VetroAI is when it is asked about", () => {
+  const history = [{ role: "user", content: "compare VetroAI and ChatGPT" }];
+  assert.match(council.memberMessages({ history, about: "Founder: Vetrivel." })[0].content, /never call it unknown:\nFounder: Vetrivel\./);
+  assert.doesNotMatch(council.memberMessages({ history })[0].content, /What is known about VetroAI/);
+});

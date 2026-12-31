@@ -44,6 +44,7 @@ import { SCREEN_TABS, tabsNote,
 } from "../../lib/ownBrowser";
 import { NOTE_INSTRUCTIONS, loopWatch, noteBook } from "../../lib/loopWatch";
 import { reviewCheck, reviewInstructions, seatInstructions } from "../../lib/bestChoice";
+import { chessNote, CHESS_INSTRUCTIONS, fullFen, isChessJob, playChess } from "../../lib/chessPlayer";
 import AgentPointer from "./AgentPointer";
 import { steadySleep } from "../../lib/steadyTimer";
 import { BOOKING_CHECK, EXACT_INSTRUCTIONS, isBookingJob, wrongSeat } from "../../lib/exactBooking";
@@ -185,6 +186,49 @@ async function prepareScreenshotForModel(dataUrl) {
   const resized = await new Promise(resolve => canvas.toBlob(resolve, "image/jpeg", 0.86));
   // Couldn't be drawn: the original, rather than losing the step.
   return { blob: resized || await (await fetch(dataUrl)).blob(), width, height };
+}
+
+// The board on the screen, played by the chess engine (lib/chessPlayer.js).
+// Resolves to what the AI is told about it.
+async function chessOnScreen({ action, seenAt, own, look, hands, signal, onMove, onLook }) {
+  const [{ Chess }, { stockfishMove, stopStockfishPondering }] = await Promise.all([import("chess.js"), import("../../utils/stockfish")]);
+  const me = /black/i.test(String(action.me)) ? "black" : "white";
+  const edges = (Array.isArray(action.board) ? action.board : []).map(Number);
+  if (edges.length !== 4 || edges.some(n => !Number.isFinite(n))) return 'Give "board" as [left, top, right, bottom] on the 0-1000 grid';
+  const fen = fullFen(action.fen, /black/i.test(String(action.turn)) ? "black" : "white");
+  let chess;
+  try { chess = new Chess(fen); } catch { return 'That "fen" isn\'t a position: give the pieces again, rank by rank'; }
+  const canvas = document.createElement("canvas");
+  const pen = canvas.getContext("2d", { willReadFrequently: true });
+  let shown = 0;
+  const picture = async () => {
+    const shot = await look();
+    const img = await loadImageElement(shot);
+    canvas.width = img.naturalWidth;
+    canvas.height = img.naturalHeight;
+    pen.drawImage(img, 0, 0);
+    if (Date.now() - shown > 1000) { shown = Date.now(); onLook(shot); }
+    return pen.getImageData(0, 0, canvas.width, canvas.height);
+  };
+  const click = async (x, y, last) => {
+    // Its own browser waits for the page to be still, and a ticking clock never is.
+    if (!own) return performDesktopAction(hands, { action: "click", x: Math.round(x), y: Math.round(y) });
+    const done = performDesktopAction(hands, { action: "click", x: Math.round(x), y: Math.round(y) });
+    done.catch(() => {});
+    return Promise.race([done, steadySleep(last ? 60 : 340)]);
+  };
+  const gameSeed = `screen-${Date.now()}`;
+  try {
+    const result = await playChess({
+      chess, me, look: picture, click, onMove, stopped: () => signal.aborted, sleep: steadySleep,
+      board: (img) => [edges[0] * img.width / GRID, edges[1] * img.height / GRID, edges[2] * img.width / GRID, edges[3] * img.height / GRID],
+      clock: Number(action.clock) > 0 ? Math.max(1, Number(action.clock) - (Date.now() - seenAt) / 1000) : null,
+      think: (game, movetime) => stockfishMove(game, { movetime, signal, gameSeed, ponder: true }),
+    });
+    return chessNote(result, chess, me);
+  } finally {
+    stopStockfishPondering();
+  }
 }
 
 // The top YouTube video for a search, opened playing; the results page when
@@ -1056,6 +1100,9 @@ export default function ComputerUI({ onClose, onUpgrade, memories = [] }) {
     let searches = 0;
     let leftButtons = 0;
     let otherSeats = 0;
+    let chessTurns = 0;
+    // Its download is done by the time the board is on the screen.
+    if (isChessJob(goal)) import("../../utils/stockfish").then(m => m.warmUpStockfish("lite")).catch(() => {});
     const reviewsSeen = reviewCheck(goal);
     const careful = carefulSteps(goal, { check: isBookingJob(goal) ? BOOKING_CHECK : "", official: isOfficialJob(goal) });
     let heldBack = 0;
@@ -1239,6 +1286,7 @@ export default function ComputerUI({ onClose, onUpgrade, memories = [] }) {
           if (page.url) lastSafe = page.url;
         }
         const shotDataUrl = page ? page.image : await lookPatiently(() => desktop.screenshot(), { ready: async (shot) => !isBlank(await screenThumb(shot)) });
+        const shotAt = Date.now();
         // The pointer stays where it was until the next move, so it glides on from there.
         setAgentView(prev => ({ taskId, own, screenshot: shotDataUrl, action: null, step: step + 1, target: prev?.taskId === taskId && !prev.done ? prev.target : null }));
         const [{ blob: shotBlob, width: shotWidth, height: shotHeight }, thumb] = await Promise.all([
@@ -1297,6 +1345,7 @@ export default function ComputerUI({ onClose, onUpgrade, memories = [] }) {
           ...(templeUrls.length ? [templeNote(templeUrls)] : []),
           ...(own || wantsPlace(goal) ? [NEAREST_INSTRUCTIONS] : []),
           ...situationNotes(goal),
+          isChessJob(goal) ? CHESS_INSTRUCTIONS : "",
           recentLog.length
             ? `${skippedCount ? `(${skippedCount} earlier step${skippedCount > 1 ? "s" : ""} omitted)\n` : ""}Most recent actions:\n${recentLog.map((line, i) => `${skippedCount + i + 1}. ${line}`).join("\n")}`
             : "No actions taken yet — this is the first step.",
@@ -1548,6 +1597,34 @@ export default function ComputerUI({ onClose, onUpgrade, memories = [] }) {
           continue;
         }
         replans = 0;
+
+        // Chess: the engine plays it from here, a move in a second or less.
+        if (action.action === "play_chess") {
+          if (/person|human|player/i.test(String(action.opponent || ""))) {
+            outcome = { kind: "failed", summary: "This game is against a real person. Chess sites close the accounts of people who let a computer play for them, so I didn't.", needs: "say “play the computer” and I'll win that one" };
+            continue;
+          }
+          said.push("Playing chess");
+          log.push("Handed the board to the chess engine");
+          const note = await chessOnScreen({
+            action, seenAt: shotAt, own, look: () => (own ? browser.look().then(p => p.image) : desktop.screenshot()), hands: desktop, signal: controller.signal,
+            onMove: ({ san, mine, moves }) => {
+              const text = `Chess, move ${Math.ceil(moves.length / 2)}: ${mine ? "I played" : "they played"} ${san}`;
+              setWorking(text);
+              said[said.length - 1] = `Played chess: ${Math.ceil(moves.length / 2)} moves`;
+              setAgentView(prev => (prev ? { ...prev, action: text } : prev));
+            },
+            onLook: (image) => setAgentView(prev => (prev ? { ...prev, screenshot: image, target: null } : prev)),
+          }).catch((error) => {
+            if (isControlStopped(error) || controller.signal.aborted) throw new DOMException("Stopped", "AbortError");
+            return `The engine couldn't play here: ${actionErrorText(error)}`;
+          });
+          if (controller.signal.aborted) throw new DOMException("Stopped", "AbortError");
+          log[log.length - 1] += `. ${note}`;
+          if (/YOU WON/.test(note)) said[said.length - 1] += ", and won by checkmate";
+          if (++chessTurns > 14 && !/YOU WON|Checkmate|draw/i.test(note)) outcome = { kind: "failed", summary: "I couldn't follow the board well enough to finish the game." };
+          continue;
+        }
 
         // Which of these places is nearest: measured on the map, and told to
         // the model in the log for its next step.

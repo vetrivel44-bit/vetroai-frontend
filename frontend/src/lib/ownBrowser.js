@@ -6,6 +6,7 @@
 // Also here: what the agent is told so it can decide for itself instead of
 // asking — who the person is, where they are, and what was said before.
 
+import { isChessJob } from "./chessPlayer.js";
 import { chatJob } from "./chatForThem.js";
 import { isLiveSiteRequest } from "./liveSites.js";
 import { LIVE_BROWSE_REQUEST, wantsScreenControl } from "./screenIntent.js";
@@ -31,6 +32,7 @@ export function isOwnBrowserJob(goal = "") {
   if (chatJob(text)) return false;
   if (THEIR_OWN.test(official ? text.replace(/\bdownload\b/gi, " ") : text)) return false;
   if (official) return true;
+  if (isChessJob(text)) return !/\b(?:app|this board|on (?:the|my) screen|already open|friend)\b/i.test(text);
   return LIVE_BROWSE_REQUEST.test(text) || isLiveSiteRequest(text) || BOOKING.test(text) || WEB_ADDRESS.test(text) || Boolean(directBrowseUrl(text));
 }
 
@@ -43,6 +45,7 @@ const SITES = [
   [/\bcroma\b/i, "https://www.croma.com/"], [/\bswiggy\b/i, "https://www.swiggy.com/"], [/\bzomato\b/i, "https://www.zomato.com/"],
   [/\bbig ?basket\b/i, "https://www.bigbasket.com/"], [/\bblinkit\b/i, "https://blinkit.com/"], [/\bzepto\b/i, "https://www.zeptonow.com/"],
 ];
+const CHESS_SITE = "https://www.chess.com/play/computer";
 const KINDS = [
   [/\bbus(?:es)?\b/i, "https://www.redbus.in/"], [/\btrains?\b/i, "https://www.ixigo.com/trains"], [/\bflights?\b/i, "https://www.google.com/travel/flights"],
   [/\bhotels?\b/i, "https://www.booking.com/"], [/\bmovie\b/i, "https://in.bookmyshow.com/"],
@@ -60,6 +63,7 @@ export function startPage(goal = "") {
   if (/amazon\.in\/s/.test(searched)) return searched;
   const named = SITES.find(([re]) => re.test(text));
   if (named) return named[1];
+  if (isChessJob(text)) return /\blichess\b/i.test(text) ? "https://lichess.org/?any#ai" : CHESS_SITE;
   const office = officialStart(text);
   if (office) return office;
   if (BOOKING.test(text) || LIVE_BROWSE_REQUEST.test(text)) {

@@ -136,11 +136,13 @@ const textOf = (message) => (typeof message?.content === "string" ? message.cont
  * are any, and the last few turns of the conversation ending with the
  * question.
  */
-function memberMessages({ history = [], webContext = "", clockText = "" } = {}) {
+function memberMessages({ history = [], webContext = "", clockText = "", about = "" } = {}) {
   const system = [
     "You're one member of a council of AI models. Each member answers the user's latest message on their own; then another model compares every answer and writes the final reply.",
     "Give your honest best answer in under 220 words: the key facts and reasoning, a clear conclusion or recommendation, and anything you're unsure of or that is easy to get wrong. Plain sentences or a short list; no tables, code or headings unless the question needs them. Don't mention the council.",
     clockText,
+    // Without these, the members said VetroAI doesn't exist, or made up what it is.
+    about ? `What is known about VetroAI (this app). Use only this for it, and never call it unknown:\n${about}` : "",
     webContext ? `Live search results, fetched just now. Trust them over your memory:\n${String(webContext).slice(0, 5000)}` : "",
   ].filter(Boolean).join("\n\n");
   const turns = history

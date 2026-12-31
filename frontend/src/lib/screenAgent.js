@@ -37,7 +37,7 @@ export const FINISH_INSTRUCTIONS = `Finish the whole goal yourself, every part o
 export const TASK_INSTRUCTIONS = `An app or a website: open it in one step, then do the task on that screen and nowhere else. Do not search for instructions and do not stop until the task is visibly finished. The person may use their own mouse while you work: that is never a reason to stop, wait or ask. A click goes to the place you give it, wherever the mouse is, so find the control in this picture and carry on.`;
 
 /** Game controls and progress are checked on screen, not guessed from the goal. */
-export const GAME_INSTRUCTIONS = `A game: play it yourself and finish the goal shown on screen. Read the visible score, controls, turn, and game state before each action. Do not claim a win or finished game without visible evidence. If a prompt or dialog asks for a choice, make the sensible in-game choice and continue.`;
+export const GAME_INSTRUCTIONS = `A game: play it yourself and finish the goal shown on screen. Read the visible score, controls, turn, and game state before each action. Do not claim a win or finished game without visible evidence. If a prompt or dialog asks for a choice, make the sensible in-game choice and continue. Play fast, above all when there is a clock: decide at once, and put every move you are already sure of in one reply ("then"), as in a puzzle, a sudoku or a card game where nobody plays in between; one move at a time only when the other side answers. Look at the clock, and never let it run out over a perfect move. Play the computer, not a real person online, unless the goal says so.`;
 
 /** Game rules go only to the goals they are about: every line of the prompt is read again on every step. */
 export function situationNotes(goal = "") {
@@ -78,13 +78,22 @@ const LOCAL_APP = /\b(notepad|word|excel|powerpoint|spotify|calculator|vlc|whats
  * opens the video itself).
  */
 export function parseAgentAction(text) {
-  const action = firstJsonObject(String(text || "").replace(/```(?:json)?/gi, ""));
+  const action = firstJsonObject(String(text || "").replace(/```(?:json)?/gi, "")) || taggedAction(text);
   if (!action || typeof action.action !== "string") return null;
   const out = { ...action };
   for (const key of ["x", "y", "fromX", "fromY", "toX", "toY", "amount"]) {
     if (out[key] != null && out[key] !== "" && Number.isFinite(Number(out[key]))) out[key] = Number(out[key]);
   }
   return out;
+}
+
+/** The same action written as tags (<parameter name="action">click</parameter>), which some models slip into. */
+function taggedAction(text) {
+  const out = {};
+  for (const [, name, value] of String(text || "").matchAll(/<parameter name="(\w+)">([\s\S]*?)<\/parameter>/g)) {
+    try { out[name] = JSON.parse(value); } catch { out[name] = value.trim(); }
+  }
+  return Object.keys(out).length ? out : null;
 }
 
 /** How often a reply that isn't an action is asked for again before stopping. */

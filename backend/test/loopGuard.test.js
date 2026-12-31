@@ -101,3 +101,10 @@ test("a model that loops while drawing is stopped, and the next model finishes t
   assert.equal(soFar.content, HEAD);
   assert.match(ask.content, /started repeating itself/);
 });
+
+test("a table cell filled with spaces for ever is cut back to the start of its row", () => {
+  const { loopCut } = require("../src/utils/loopGuard");
+  const before = "Here is a comparison:\n\n";
+  assert.equal(loopCut(`${before}| Feature | ChatGPT${" ".repeat(400)}`), before.length);
+  assert.equal(loopCut(`${before}| Feature | ChatGPT${" ".repeat(60)}| VetroAI |`), -1);
+});

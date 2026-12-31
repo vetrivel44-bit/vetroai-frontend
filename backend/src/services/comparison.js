@@ -11,7 +11,7 @@ This is a comparison, not a question about who you are. VetroAI's side comes onl
 - If the results give nothing on it, say in one sentence that no official information was found under that name, and compare with the closest product they do describe. No table then.`;
 }
 
-const EMPTY = /^(?:unknown|unclear|unverified|n\/?a|tbd|\?+|not (?:known|sure|confirmed|verified|specified|found|stated|disclosed|listed|mentioned|given|provided)\b.*|no (?:data|info(?:rmation)?|details?)\b.*|(?:couldn'?t|could not|can'?t|cannot|unable to) (?:confirm|verify|find|be (?:confirmed|verified|found))\b.*)$/i;
+const EMPTY = /^(?:unknown|unclear|unverified|n\/?a|tbd|\?+|not (?:known|sure|confirmed|verified|specified|found|stated|disclosed|listed|mentioned|given|provided|covered)\b.*|no (?:data|info(?:rmation)?|details?)\b.*|(?:couldn'?t|could not|can'?t|cannot|unable to) (?:confirm|verify|find|be (?:confirmed|verified|found))\b.*)$/i;
 const cellsOf = (line) => line.trim().replace(/^\||\|$/g, "").split("|").map((c) => c.replace(/\[\d+\]|[*_`]/g, "").replace(/[\s.]+$/, "").trim());
 const isRow = (line) => /^\s*\|.*\|\s*$/.test(line);
 const isRule = (line) => /^\s*\|(?:\s*:?-{2,}:?\s*\|)+\s*$/.test(line);

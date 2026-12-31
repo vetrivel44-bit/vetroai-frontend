@@ -1696,7 +1696,7 @@ How to use them:
         const result = await council.runCouncil({
           seats,
           labelFor: (seat) => (seat.provider === "airouter" ? airouterAdapter.displayName(airouterModelOf(seat)) : this.providerLabel(seat.provider)),
-          messages: council.memberMessages({ history, webContext, clockText: clockLine(params.clock || {}) }),
+          messages: council.memberMessages({ history, webContext, clockText: clockLine(params.clock || {}), about: versusSelf || isIdentityQuestion || /vetro ?ai/i.test(userQuery) ? ABOUT_VETROAI : "" }),
           ask: (seat, councilMessages, signal) => this.askQuietly(seat.provider, councilMessages, { ...(seat.provider === "airouter" ? { airouterModel: airouterModelOf(seat) } : {}), signal }),
           onUpdate: (snapshot) => this.sendVetroEvent(res, "council", snapshot),
           signal: params.signal,

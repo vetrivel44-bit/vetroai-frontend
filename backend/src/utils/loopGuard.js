@@ -41,6 +41,14 @@ function openSketchAt(text) {
  */
 function loopCut(text) {
   const t = String(text || "");
+  // Padding that never ends (a table cell filled with spaces): the row is
+  // written again from its start, so the table isn't left with half a header.
+  const pad = /[ \t\u00a0]{250,}$/.exec(t.slice(-4000));
+  if (pad) {
+    const at = t.length - pad[0].length;
+    const row = t.lastIndexOf("\n", at - 1) + 1;
+    return /^\s*\|/.test(t.slice(row, at)) ? row : at;
+  }
   const sketch = openSketchAt(t);
   if (sketch >= 0) {
     const lt = t.lastIndexOf("<");
