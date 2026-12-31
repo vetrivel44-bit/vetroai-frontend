@@ -60,8 +60,6 @@ import { drawingInstruction, drawingKind, isDrawingRequest, documentDrawingRules
 import { lengthWish, lengthInstruction } from "./lib/answerLength";
 import { isChunkLoadError, friendlyError, showUpdateBanner } from "./lib/staleDeploy";
 import { providerForTurn, effortForTurn, readsAttachedDocument } from "./lib/turnRouting";
-import { festiveThemeFor } from "./lib/festiveTheme";
-import FestiveScene from "./components/FestiveScene";
 const AttachmentViewer = React.lazy(() => import("./components/chat/AttachmentViewer"));
 import { VISUALS_PROMPT } from "./lib/visualsPrompt";
 import { renderVisualBlock } from "./lib/visualBlocks";
@@ -9692,12 +9690,6 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
   const tokenEst    = Math.ceil(charCount / 4);
   const isEmpty     = !input.trim() && !selFiles.length;
   const avatarEl    = <span>{profileData?.avatar || "🧑"}</span>;
-  const [festiveToday, setFestiveToday] = useState(() => new Date());
-  useEffect(() => {
-    const timer = window.setInterval(() => setFestiveToday(new Date()), 60000);
-    return () => window.clearInterval(timer);
-  }, []);
-  const festiveTheme = festiveThemeFor(festiveToday);
 
   // ── AUTH PAGE ──────────────────────────────────────────────────────────────────
 
@@ -10962,18 +10954,14 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
         )}
 
         {/* Content Area */}
-        <div className={`flex-1 flex flex-col w-full relative ${messages.length === 0 ? 'items-center overflow-y-auto px-4' : 'overflow-hidden'} ${messages.length === 0 && festiveTheme ? 'festive-home' : ''}`}
-          data-festive={messages.length === 0 ? festiveTheme?.id : undefined}
+        <div className={`flex-1 flex flex-col w-full relative ${messages.length === 0 ? 'items-center overflow-y-auto px-4' : 'overflow-hidden'}`}
           style={isIncognito && messages.length > 0 ? { background: 'linear-gradient(180deg, var(--accent-soft) 0%, transparent 120px)' } : {}}>
-             {messages.length === 0 && festiveTheme && <FestiveScene theme={festiveTheme.id} />}
              {messages.length === 0 ? (
                 <div className="vetro-empty flex flex-col items-center justify-center w-full max-w-3xl mx-auto py-10" style={{ marginTop: "auto", marginBottom: "auto" }}>
                   <div className="vetro-empty-greeting mb-8 text-center animate-fade-in w-full mt-10 md:mt-16">
                     {isDeepSearch
                       ? <DeepSearchIntro />
-                      : (
-                          festiveTheme ? <div className="festive-greeting-keep-space" aria-hidden="true" /> : <h2 className="text-[30px] sm:text-[40px] md:text-[44px] font-normal px-2" style={{ fontFamily: "var(--font-serif)", color: "var(--ink)" }}>{getDynamicGreeting()}</h2>
-                        )}
+                      : <h2 className="text-[30px] sm:text-[40px] md:text-[44px] font-normal px-2" style={{ fontFamily: "var(--font-serif)", color: "var(--ink)" }}>{getDynamicGreeting()}</h2>}
                     {/* The reminder: cards come back just before they'd be forgotten. */}
                     {flashcardsDue > 0 && !isDeepSearch && (
                       <button type="button" className="fc-reminder" onClick={() => setShowFlashcards(true)}>
