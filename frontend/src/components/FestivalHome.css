@@ -40,7 +40,9 @@ main.is-festive > .chat-header.chat-header {
   backdrop-filter: none !important; -webkit-backdrop-filter: none !important;
 }
 main.is-festive > .chat-header::after { display: none !important; }
-main.is-festive .fest-content { z-index: 1; }
+/* Never sideways: anything wider than the screen would let a finger slide the
+   whole page, message box and all. */
+main.is-festive .fest-content { z-index: 1; overflow-x: hidden; overscroll-behavior-x: none; }
 /* The switch and the tools sit on soft glass, so they read over a garland or a roof. */
 main.is-festive .chat-header .vetro-mode-switch,
 main.is-festive .chat-header .vetro-mode-chat-pill {
@@ -66,9 +68,10 @@ main.is-festive .chat-header .active-space-pill { background: rgba(255, 252, 246
 /* ── The greeting ───────────────────────────────────────────────────────── */
 .fest-greeting { position: relative; display: flex; flex-direction: column; align-items: center; padding: 0 12px; }
 /* A breath of the sky's colour behind the words, for screens where the
-   painting reaches in under them. */
+   painting reaches in under them. It may reach out only as far as the page's
+   own margin, or the page gets wider than a phone. */
 .fest-greeting::before {
-  content: ""; position: absolute; inset: -34px -30px; z-index: -1; border-radius: 50%;
+  content: ""; position: absolute; inset: -34px -14px; z-index: -1; border-radius: 50%;
   background: radial-gradient(closest-side, var(--fest-halo), transparent);
 }
 main.is-festive[data-tone="dark"] .fest-greeting::before { opacity: .75; }

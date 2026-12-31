@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { FESTIVALS, festivalFor, festivalFromUrl, msToMidnight, untilNewYear } from "../src/lib/festivals.js";
 
 const on = (y, m, d, h = 12) => festivalFor(new Date(y, m - 1, d, h))?.id || null;
@@ -70,4 +70,12 @@ test("every festival has its three paintings", () => {
       assert.ok(existsSync(new URL(`../src/assets/festivals/${id}-${shape}.webp`, import.meta.url)), `${id}-${shape}`);
     }
   }
+});
+
+test("the page can't be slid sideways, message box and all", () => {
+  const css = readFileSync(new URL("../src/components/FestivalHome.css", import.meta.url), "utf8");
+  assert.match(css, /main\.is-festive \.fest-content \{[^}]*overflow-x: hidden/);
+  // The glow behind the greeting stays within the page's 16px margin.
+  const reach = css.match(/\.fest-greeting::before \{[^}]*inset: -\d+px -(\d+)px/);
+  assert.ok(Number(reach[1]) < 16);
 });
