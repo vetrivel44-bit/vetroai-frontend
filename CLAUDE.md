@@ -169,6 +169,9 @@ translate. PC: no Camera translate; + has files, Create image and Doodle
   VetroAI, maths, letters) are never added to a `computer_use` prompt, or the
   model introduces itself instead of acting. A reply that isn't an action is
   asked for again twice before the task stops.
+- **Their mouse never stops it**, on any desktop app version: no pause, no "you
+  used the mouse". Only a screen that really changed is looked at again, at
+  once (`screenMovedOn`); giving up because of the mouse is refused (`blamesMouse`).
 - **No questions in the middle:** the PC asks for its location only before the
   work starts, and only for "nearest" or "near me" (`asksHere`), never for a
   task from the phone.

@@ -33,8 +33,8 @@ import { SHEET_INSTRUCTIONS, deckInput, isResearchFileRequest, sheetInput, sheet
 import { settleResearch } from "../../lib/research";
 import { mergeBrowseEvent } from "../../lib/browseLog";
 import {
-  ACTION_ONLY_PROMPT, CONFIRM_PROMPT, FINISH_INSTRUCTIONS, GRID_INSTRUCTIONS, OPEN_INSTRUCTIONS, EXPECT_INSTRUCTIONS, USER_MOVED_NOTE, checkLastAction, MAX_ACTION_ERRORS, MAX_UNREADABLE_REPLIES, STEP_RETRY_DELAYS_MS, THUMB, UNCHANGED_AT_MOST, actionErrorText, changedPixels, describeAgentAction,
-  directBrowseUrl, scriptedDesktopPlan, doneVerdict, finalMessage, grayscale, screenMovedOn, waitForHandsOff, gridToPixels, isControlStopped, isStuck, normalizeKeyAction, parseAgentAction, performDesktopAction, prepareTypeAction, TYPE_INSTRUCTIONS, retryableStatus, stepLabel,
+  ACTION_ONLY_PROMPT, CONFIRM_PROMPT, FINISH_INSTRUCTIONS, GRID_INSTRUCTIONS, OPEN_INSTRUCTIONS, EXPECT_INSTRUCTIONS, USER_MOVED_NOTE, checkLastAction, KEEP_GOING_NOTE, MAX_ACTION_ERRORS, MAX_MOUSE_EXCUSES, MAX_UNREADABLE_REPLIES, STEP_RETRY_DELAYS_MS, THUMB, UNCHANGED_AT_MOST, actionErrorText, blamesMouse, changedPixels, describeAgentAction,
+  directBrowseUrl, scriptedDesktopPlan, doneVerdict, finalMessage, grayscale, screenMovedOn, gridToPixels, isControlStopped, isStuck, normalizeKeyAction, parseAgentAction, performDesktopAction, prepareTypeAction, TYPE_INSTRUCTIONS, retryableStatus, stepLabel,
   youtubePlayQuery, mailComposeUrl, whatsAppJob, whatsAppSteps, appTaskNote,
   TASK_INSTRUCTIONS, BLOCKER_INSTRUCTIONS, situationNotes,
 } from "../../lib/screenAgent";
@@ -1059,6 +1059,7 @@ export default function ComputerUI({ onClose, onUpgrade, memories = [] }) {
     let outcome = null; // { kind: "done" | "failed", summary }
     let actionErrors = 0;
     let replans = 0;
+    let mouseExcuses = 0;
 
     try {
       // "Open Notepad and write …" is open, then type. No screenshot, no model
@@ -1233,6 +1234,13 @@ export default function ComputerUI({ onClose, onUpgrade, memories = [] }) {
         }
         const action = chain[0];
 
+        // "The user is moving the mouse, so I stopped" isn't an ending.
+        if (blamesMouse(action) && mouseExcuses < MAX_MOUSE_EXCUSES) {
+          mouseExcuses++;
+          log.push(KEEP_GOING_NOTE);
+          continue;
+        }
+
         if (action.action === "done") {
           const failed = doneVerdict(action) === "failure";
           // The screen it just looked at already shows its last step working:
@@ -1265,18 +1273,13 @@ export default function ComputerUI({ onClose, onUpgrade, memories = [] }) {
         }
         confirming = false;
 
-        // The person used the mouse (or the screen changed) while this step
-        // was being planned: it was planned on a screen that is gone. Wait
-        // for them to let go, then look again, instead of carrying it out.
-        // At most twice in a row, so a playing video can't hold it forever.
-        if (action.action !== "wait" && replans < 2 && await screenMovedOn(desktop, thumb, screenThumb)) {
+        // The screen itself changed while this step was being planned (the
+        // person opened or closed something): look again at once and go on
+        // from there. Their mouse moving is no reason to, and it never waits
+        // for them. Once in a row, so a playing video can't hold it up.
+        if (action.action !== "wait" && replans < 1 && await screenMovedOn(desktop, thumb, screenThumb)) {
           replans++;
-          setWorking("Paused — you're using the mouse");
-          setAgentView(prev => (prev ? { ...prev, action: "Paused while you use the mouse — it looks again when you stop", target: null } : prev));
-          await waitForHandsOff(desktop, { aborted: () => controller.signal.aborted });
-          log.push("Not done: the person at the computer used the mouse meanwhile, so the screen was looked at again");
-          said.push("Waited while you used the mouse, then looked again");
-          patchTask(taskId, t => ({ ...t, messages: t.messages.map(m => m.id === assistantId ? { ...m, content: renderLog(), screenRun: live() } : m) }));
+          log.push(`${describeAgentAction(action)} — not done yet: the screen changed just before it. Go by this new picture and carry on`);
           setWorking("Looking at the screen…");
           continue;
         }

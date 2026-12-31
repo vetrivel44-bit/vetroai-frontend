@@ -34,7 +34,7 @@ export const OPEN_INSTRUCTIONS = `One more action is allowed here, whatever else
 export const FINISH_INSTRUCTIONS = `Finish the whole goal yourself, every part of it, in order: searching, opening a result, clicking a video so it plays, scrolling to find something are all yours to do, never the human's. Say "done" with success true only when the last part is visibly done (the video is playing, the page asked for is open). Never type placeholder words like "song name" or "query": when the goal leaves a choice open ("play a song", "a video about X"), pick a sensible popular one yourself and go on.`;
 
 /** An app or a site: open it once, then do the task there, as fast as a sure click allows. */
-export const TASK_INSTRUCTIONS = `An app or a website: open it in one step, then do the task on that screen and nowhere else. Do not search for instructions and do not stop until the task is visibly finished. Your pointer is yours. A person moving their own mouse does not move it, so point at the control and click; do not pause because their mouse moved.`;
+export const TASK_INSTRUCTIONS = `An app or a website: open it in one step, then do the task on that screen and nowhere else. Do not search for instructions and do not stop until the task is visibly finished. The person may use their own mouse while you work: that is never a reason to stop, wait or ask. A click goes to the place you give it, wherever the mouse is, so find the control in this picture and carry on.`;
 
 /** A conversation, not one message. "Send this" stays a single send. */
 export const CHAT_INSTRUCTIONS = `Chatting with a person (the goal says chat, talk, or keep replying — not a single "send this message"): send one short, friendly, polite reply in their language, then "wait" and look again. When their new reply is on screen, answer that reply the same way. Do not repeat a message already sent, and do not message anyone else. Stop when they say goodbye, or after two waits with no new reply. A goal that only says to send one message is finished when that one message is sent.`;
@@ -261,21 +261,19 @@ export function changedPixels(a, b, tolerance = 10) {
 export const UNCHANGED_AT_MOST = 4;
 
 /**
- * Before each action: has the screen moved on since the step was planned?
- * With the desktop app 1.3.0 on, the app says whether the person used the
- * mouse since the screenshot; with an older app, a fresh copy of the screen
- * is compared with the one the plan was made on (2% of it changed counts).
- * Either way the step is not carried out blind: the run waits for the person
- * to let go, then looks again. `thumbOf(dataUrl)` makes the comparison copy.
+ * Before each action: is the screen still the one the step was planned on?
+ * The person moving their mouse never holds a run up: a click carries its own
+ * place and puts the pointer there itself. Only a screen that really looks
+ * different (2% of it: they opened or closed something) is looked at again
+ * before acting. Desktop apps up to 1.3 say when the mouse moved, so there the
+ * screen is compared only then; later ones never do, their pointer is their
+ * own. `thumbOf(dataUrl)` makes the comparison copy.
  */
 export const CHANGED_BY_HAND = Math.round(THUMB.width * THUMB.height * 0.02);
 export async function screenMovedOn(desktop, plannedThumb, thumbOf) {
-  // Its own pointer: the person can move their mouse and the click still
-  // lands where it was aimed, so the run does not stop and look again.
-  if (desktop?.ownMouse) return false;
+  if (desktop?.ownMouse || !plannedThumb || !thumbOf) return false;
   try {
-    if (desktop?.handsOn) return Boolean((await desktop.handsOn())?.moved);
-    if (!plannedThumb || !thumbOf) return false;
+    if (desktop?.handsOn && !(await desktop.handsOn())?.moved) return false;
     const now = await thumbOf(await desktop.screenshot());
     return changedPixels(plannedThumb, now) > CHANGED_BY_HAND;
   } catch {
@@ -283,17 +281,12 @@ export async function screenMovedOn(desktop, plannedThumb, thumbOf) {
   }
 }
 
-/** Waits until the person has left the mouse alone for `quietMs` (at most `maxMs`). */
-export async function waitForHandsOff(desktop, { quietMs = 1500, maxMs = 60000, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), aborted = () => false } = {}) {
-  if (!desktop?.handsOn) { await sleep(quietMs); return; }
-  const until = Date.now() + maxMs;
-  while (Date.now() < until && !aborted()) {
-    await sleep(quietMs);
-    let moved = false;
-    try { moved = Boolean((await desktop.handsOn())?.moved); } catch { return; }
-    if (!moved) return;
-  }
-}
+/** A run that gives up because the person used their mouse is sent on, at most this often. */
+export const MAX_MOUSE_EXCUSES = 2;
+export const KEEP_GOING_NOTE = "Not stopped: the person using their own mouse is fine and is never a reason to stop, wait or ask. Find what you need in this picture and carry on with the goal";
+/** Did it give up only because the mouse was moved? */
+export const blamesMouse = (action) => action?.action === "done" && doneVerdict(action) === "failure"
+  && /\b(?:you|user|person|human|someone|they|by hand|manual(?:ly)?)\b[^.]*\b(?:mouse|cursor|pointer)\b|\b(?:mouse|cursor|pointer)\b[^.]*\b(?:mov(?:ed|ing|ement)|in use|being used|used|by hand|taken)\b|\bmov(?:e|ed|ing) (?:your|the|their) (?:mouse|cursor|pointer)\b/i.test(`${action.needs || ""} ${action.summary || ""} ${action.reasoning || ""}`);
 
 /** Grayscale copy of RGBA pixel data, for changedPixels. */
 export function grayscale(rgba) {
@@ -461,7 +454,7 @@ export async function performDesktopAction(desktop, action, { sleep = (ms) => ne
 }
 
 /** Added to an action's line in the log when the person moved the mouse during it. */
-export const USER_MOVED_NOTE = " — the person at the computer moved the mouse meanwhile and may have changed what is on screen: go by this screenshot, not by what you expected";
+export const USER_MOVED_NOTE = " — the person at the computer moved their mouse meanwhile, which is fine: go by this screenshot and carry on";
 
 /** The desktop app refused because control was turned off (Stop, Ctrl+Shift+X). */
 export const isControlStopped = (error) => /computer control is disabled/i.test(String(error?.message || error || ""));

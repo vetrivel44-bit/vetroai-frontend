@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import { humanStep, isFollowUp, lastGoal, threadFor, youTubeShortcut } from "../src/lib/computerRouting.js";
-import { CHANGED_BY_HAND, THUMB, screenMovedOn, waitForHandsOff } from "../src/lib/screenAgent.js";
+import { CHANGED_BY_HAND, THUMB, blamesMouse, screenMovedOn } from "../src/lib/screenAgent.js";
 import { wantsScreenControl } from "../src/lib/screenIntent.js";
 
 const YT = /(?:\b(?:open|go to)\s+(?:youtube|yt)\b[\s\S]*?\bplay\s+(.+)|\bplay\s+(.+?)\s+(?:on|in)\s+(?:youtube|yt)\b|\b(?:youtube|yt)\s+(?:play|search)\s+(.+))/i;
@@ -53,30 +53,30 @@ test("steps are told in plain words, not grid positions", () => {
   assert.equal(humanStep({ action: "type", text: "weather" }), "Typed “weather”");
 });
 
-// A step planned before the person moved the mouse was carried out anyway.
-test("its own pointer is not disturbed by the person's mouse", async () => {
-  assert.equal(await screenMovedOn({ ownMouse: true, handsOn: async () => ({ moved: true }) }), false);
-  assert.equal(await screenMovedOn({ handsOn: async () => ({ moved: true }) }), true);
-});
-
-// A step planned before the person moved the mouse was carried out anyway.
-test("a step isn't carried out after the person used the mouse", async () => {
-  assert.equal(await screenMovedOn({ handsOn: async () => ({ moved: true }) }), true);
-  assert.equal(await screenMovedOn({ handsOn: async () => ({ moved: false }) }), false);
-  // An older desktop app: the screen itself is compared.
+// Moving the mouse paused the run for up to a minute, twice, and the model was
+// told "not done: the person used the mouse", so it sometimes gave up.
+test("the person moving their mouse never holds a run up; a screen that changed is looked at again", async () => {
   const size = THUMB.width * THUMB.height;
   const planned = new Uint8Array(size);
   const same = async () => new Uint8Array(size);
   const changed = async () => { const a = new Uint8Array(size); a.fill(200, 0, CHANGED_BY_HAND + 10); return a; };
-  const old = { screenshot: async () => "data:" };
-  assert.equal(await screenMovedOn(old, planned, same), false);
-  assert.equal(await screenMovedOn(old, planned, changed), true);
-  assert.equal(await screenMovedOn({ handsOn: async () => { throw new Error("gone"); } }), false);
+  const screenshot = async () => "data:";
+  const moved = { screenshot, handsOn: async () => ({ moved: true }) }; // desktop app 1.3
+  assert.equal(await screenMovedOn(moved, planned, same), false, "only the mouse moved: go on");
+  assert.equal(await screenMovedOn(moved, planned, changed), true, "they opened something: look again");
+  assert.equal(await screenMovedOn({ screenshot, handsOn: async () => ({ moved: false }) }, planned, changed), false);
+  assert.equal(await screenMovedOn({ screenshot }, planned, same), false);
+  assert.equal(await screenMovedOn({ screenshot }, planned, changed), true);
+  assert.equal(await screenMovedOn({ ownMouse: true, ...moved }, planned, changed), false);
+  assert.equal(await screenMovedOn({ screenshot, handsOn: async () => { throw new Error("gone"); } }, planned, changed), false);
 });
 
-test("it waits until the mouse is left alone", async () => {
-  const answers = [true, true, false];
-  let asked = 0;
-  await waitForHandsOff({ handsOn: async () => ({ moved: answers[asked++] }) }, { sleep: async () => {} });
-  assert.equal(asked, 3);
+test("giving up because of the mouse isn't accepted; a real reason is", () => {
+  const stop = (summary, more = {}) => ({ action: "done", success: false, summary, ...more });
+  assert.equal(blamesMouse(stop("The user moved the mouse, so I stopped.")), true);
+  assert.equal(blamesMouse(stop("Stopped because the mouse is being used by someone.")), true);
+  assert.equal(blamesMouse(stop("", { needs: "please stop moving your mouse" })), true);
+  assert.equal(blamesMouse(stop("The seat map needs a sign-in.", { needs: "your phone number" })), false);
+  assert.equal(blamesMouse({ action: "done", success: true, summary: "You can see the mouse settings page." }), false);
+  assert.equal(blamesMouse({ action: "click", reasoning: "the user moved the mouse" }), false);
 });
