@@ -39,6 +39,9 @@ export const TASK_INSTRUCTIONS = `An app or a website: open it in one step, then
 /** A conversation, not one message. "Send this" stays a single send. */
 export const CHAT_INSTRUCTIONS = `Chatting with a person (the goal says chat, talk, or keep replying — not a single "send this message"): send one short, friendly, polite reply in their language, then "wait" and look again. When their new reply is on screen, answer that reply the same way. Do not repeat a message already sent, and do not message anyone else. Stop when they say goodbye, or after two waits with no new reply. A goal that only says to send one message is finished when that one message is sent.`;
 
+/** Game controls and progress are checked on screen, not guessed from the goal. */
+export const GAME_INSTRUCTIONS = `A game: play it yourself and finish the goal shown on screen. Read the visible score, controls, turn, and game state before each action. Do not claim a win or finished game without visible evidence. If a prompt or dialog asks for a choice, make the sensible in-game choice and continue.`;
+
 /** A dialog in the way is part of the task, not a reason to stop. */
 export const BLOCKER_INSTRUCTIONS = `A dialog, banner, or update that covers the app is in the way of the goal: handle it, then go straight back to the goal. Do not stop and do not ask the human to click it. Click the button that lets the task continue — Update, Continue, Next, Install, Finish, I Agree, Accept, OK, Got it, Close, Skip, Not now, or the X. WhatsApp "Couldn't Update Automatically": click the green UPDATE button, wait, click through that updater's own Next and Install screens, then return to WhatsApp and finish the message. A cookie banner or "restore pages" box is the same: dismiss it and continue. Stop with done and success false only for a Windows UAC or admin password, a password or payment field, or a button that would delete files or send money. Say which of those the human must click.`;
 
