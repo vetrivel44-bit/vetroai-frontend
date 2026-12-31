@@ -1,0 +1,164 @@
+.vetro-app-shell[data-season] {
+  --seasonal-glow: color-mix(in srgb, var(--seasonal-accent) 22%, transparent);
+  --seasonal-soft: color-mix(in srgb, var(--seasonal-accent) 13%, transparent);
+  --seasonal-border: color-mix(in srgb, var(--seasonal-accent) 30%, transparent);
+  --bg: color-mix(in srgb, var(--seasonal-accent) 5%, #090b10);
+  --bg-sidebar: color-mix(in srgb, var(--seasonal-accent) 3%, #07090d);
+  --bg-elevated: color-mix(in srgb, var(--seasonal-accent) 7%, #12151c);
+  --bg-hover: color-mix(in srgb, var(--seasonal-accent) 12%, #191d25);
+  --bg-active: color-mix(in srgb, var(--seasonal-accent) 18%, #20252f);
+  --accent: var(--seasonal-accent);
+  --accent-secondary: var(--seasonal-accent-2);
+  --accent-soft: var(--seasonal-soft);
+  --accent-mid: var(--seasonal-border);
+  --accent-glow: var(--seasonal-glow);
+  --accent-rgb: var(--seasonal-rgb);
+  --glass-bg: color-mix(in srgb, var(--seasonal-accent) 5%, rgba(9, 11, 16, .88));
+}
+
+:root[data-theme="light"] .vetro-app-shell[data-season] {
+  --bg: color-mix(in srgb, var(--seasonal-accent) 7%, #faf8f4);
+  --bg-sidebar: color-mix(in srgb, var(--seasonal-accent) 4%, #ffffff);
+  --bg-elevated: #ffffff;
+  --bg-hover: color-mix(in srgb, var(--seasonal-accent) 12%, #f1ede7);
+  --bg-active: color-mix(in srgb, var(--seasonal-accent) 18%, #e9e3da);
+  --accent: color-mix(in srgb, var(--seasonal-accent) 82%, #1f1e1d);
+  --accent-secondary: color-mix(in srgb, var(--seasonal-accent-2) 65%, #1f1e1d);
+  --glass-bg: color-mix(in srgb, var(--seasonal-accent) 5%, rgba(250, 248, 244, .92));
+}
+
+.vetro-app-shell[data-season="new-year"] { --seasonal-accent: #8b7cff; --seasonal-accent-2: #5eead4; --seasonal-rgb: 139, 124, 255; }
+.vetro-app-shell[data-season="christmas"] { --seasonal-accent: #f26d6d; --seasonal-accent-2: #ffd166; --seasonal-rgb: 242, 109, 109; }
+.vetro-app-shell[data-season="pongal"] { --seasonal-accent: #f59e0b; --seasonal-accent-2: #fde68a; --seasonal-rgb: 245, 158, 11; }
+.vetro-app-shell[data-season="diwali"] { --seasonal-accent: #f97316; --seasonal-accent-2: #facc15; --seasonal-rgb: 249, 115, 22; }
+.vetro-app-shell[data-season="halloween"] { --seasonal-accent: #a78bfa; --seasonal-accent-2: #fb923c; --seasonal-rgb: 167, 139, 250; }
+.vetro-app-shell[data-season="thanksgiving"] { --seasonal-accent: #d97757; --seasonal-accent-2: #fbbf24; --seasonal-rgb: 217, 119, 87; }
+.vetro-app-shell[data-season="easter"] { --seasonal-accent: #34d399; --seasonal-accent-2: #f9a8d4; --seasonal-rgb: 52, 211, 153; }
+
+.vetro-app-shell[data-season] .vetro-empty {
+  position: relative;
+  isolation: isolate;
+}
+
+.vetro-app-shell[data-season] .vetro-empty::before {
+  content: "";
+  position: absolute;
+  inset: -12% -18%;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    radial-gradient(circle at 50% 18%, var(--seasonal-glow), transparent 42%),
+    radial-gradient(circle at 12% 82%, var(--seasonal-soft), transparent 34%),
+    radial-gradient(circle at 88% 76%, var(--seasonal-soft), transparent 34%);
+}
+
+.seasonal-greeting {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 100%;
+  text-align: center;
+}
+
+.seasonal-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border: 1px solid var(--seasonal-border, rgba(217, 119, 87, .3));
+  border-radius: 999px;
+  color: var(--accent, #d97757);
+  background: var(--seasonal-soft, rgba(217, 119, 87, .1));
+  font-size: 12.5px;
+  font-weight: 650;
+  letter-spacing: .02em;
+}
+
+.seasonal-art {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 104px;
+  height: 104px;
+  margin: 14px 0 10px;
+}
+
+.seasonal-art::before {
+  content: "";
+  position: absolute;
+  inset: 4px;
+  border: 1px solid var(--seasonal-border, rgba(217, 119, 87, .3));
+  border-radius: 32px;
+  background: linear-gradient(145deg, var(--seasonal-soft, rgba(217, 119, 87, .12)), transparent 72%);
+  transform: rotate(-7deg);
+}
+
+.seasonal-art::after {
+  content: "";
+  position: absolute;
+  inset: 14px;
+  border-radius: 50%;
+  background: var(--seasonal-glow, rgba(217, 119, 87, .16));
+  filter: blur(12px);
+}
+
+.seasonal-art-symbol {
+  position: relative;
+  z-index: 1;
+  font-size: 54px;
+  line-height: 1;
+  filter: drop-shadow(0 10px 22px var(--seasonal-glow, rgba(217, 119, 87, .25)));
+  animation: seasonalFloat 5s ease-in-out infinite;
+}
+
+.seasonal-particle {
+  position: absolute;
+  z-index: 2;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--seasonal-accent-2, #ffd166);
+  box-shadow: 0 0 12px var(--seasonal-accent, #d97757);
+  animation: seasonalTwinkle 2.8s ease-in-out infinite;
+}
+
+.seasonal-title {
+  margin: 0;
+  color: var(--ink);
+  font-family: var(--font-serif, Georgia, serif);
+  font-size: clamp(32px, 6vw, 48px);
+  font-weight: 400;
+  line-height: 1.12;
+  letter-spacing: -.02em;
+}
+
+.seasonal-subtitle {
+  max-width: 540px;
+  margin: 10px 0 0;
+  color: var(--ink-3);
+  font-size: 15px;
+  line-height: 1.55;
+}
+
+@keyframes seasonalFloat {
+  0%, 100% { transform: translateY(0) rotate(-2deg); }
+  50% { transform: translateY(-7px) rotate(2deg); }
+}
+
+@keyframes seasonalTwinkle {
+  0%, 100% { opacity: .25; transform: scale(.7); }
+  50% { opacity: 1; transform: scale(1.25); }
+}
+
+@media (max-width: 640px) {
+  .seasonal-art { width: 82px; height: 82px; margin: 10px 0 8px; }
+  .seasonal-art-symbol { font-size: 44px; }
+  .seasonal-title { font-size: clamp(28px, 8vw, 36px); }
+  .seasonal-subtitle { max-width: 340px; font-size: 14px; }
+  .seasonal-particle { width: 4px; height: 4px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .seasonal-art-symbol,
+  .seasonal-particle { animation: none; }
+}
