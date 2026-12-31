@@ -93,6 +93,8 @@ import { FOLLOW_UP_NOTE, GROUNDING_RULE, SEARCH_ANSWER_STYLE, leansOnContext, se
 import { searchPlanFor } from "./lib/searchProcedure";
 import { VETROAI_IDENTITY } from "./lib/aboutVetroAI";
 import StructuredResponseRenderer from "./components/structured/StructuredResponseRenderer";
+import SeasonalGreeting from "./components/SeasonalGreeting";
+import { getSeasonalEvent } from "./lib/seasonal";
 
 const STRUCT_TYPE_RE = /"type"\s*:\s*"(location|route|chart|timeline|comparison_table|comparison|metrics|architecture|gallery|visual_gallery|collapsible|editor|results|onboarding|mcq)"/;
 const hasStructuredContent = (text) => !!text && STRUCT_TYPE_RE.test(text);
@@ -5124,7 +5126,14 @@ function getRelativeTime(id) {
 export default function App() {
   const [theme, setTheme]         = useState(() => localStorage.getItem("vetroai_theme") || "dark");
   const [langCode, setLangCode]   = useState(() => localStorage.getItem("vetroai_lang") || "en");
+  const [seasonalDate, setSeasonalDate] = useState(() => new Date());
   const t = LANGS[langCode]?.t || LANGS.en.t;
+  const seasonalEvent = useMemo(() => getSeasonalEvent(seasonalDate), [seasonalDate]);
+
+  useEffect(() => {
+    const timer = setInterval(() => setSeasonalDate(new Date()), 60000);
+    return () => clearInterval(timer);
+  }, []);
 
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", theme);
@@ -5513,7 +5522,9 @@ export default function App() {
           "Current stock market",
           "Recent AI news",
         ]
-        : (t.suggestions || []);
+        : seasonalEvent
+          ? seasonalEvent.suggestions
+          : (t.suggestions || []);
 
   // ── YouTube ───────────────────────────────────────────────────────────────────
   const [isYtFetching, setIsYtFetching]     = useState(false);
@@ -10489,9 +10500,11 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
     </div>
   );
 
+  const seasonalHome = messages.length === 0 && !isDeepSearch && !isYtMode && !isWebMode ? seasonalEvent : null;
+
   // ── MAIN UI ────────────────────────────────────────────────────────────────────
   return (
-    <div className={`vetro-app-shell flex w-screen overflow-hidden font-sans${activeArtifact ? " artifact-workspace-open" : ""}`} style={{ background: 'var(--bg)', color: 'var(--ink)' }}>
+    <div className={`vetro-app-shell flex w-screen overflow-hidden font-sans${activeArtifact ? " artifact-workspace-open" : ""}`} data-season={seasonalHome?.id} style={{ background: 'var(--bg)', color: 'var(--ink)' }}>
       <Toast toasts={toasts} />
       {showGlobalSearch && (
         <Suspense fallback={<ScreenLoader />}>
@@ -10961,7 +10974,9 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
                   <div className="vetro-empty-greeting mb-8 text-center animate-fade-in w-full mt-10 md:mt-16">
                     {isDeepSearch
                       ? <DeepSearchIntro />
-                      : <h2 className="text-[30px] sm:text-[40px] md:text-[44px] font-normal px-2" style={{ fontFamily: "var(--font-serif)", color: "var(--ink)" }}>{getDynamicGreeting()}</h2>}
+                      : seasonalHome
+                        ? <SeasonalGreeting event={seasonalHome} />
+                        : <h2 className="text-[30px] sm:text-[40px] md:text-[44px] font-normal px-2" style={{ fontFamily: "var(--font-serif)", color: "var(--ink)" }}>{getDynamicGreeting()}</h2>}
                     {/* The reminder: cards come back just before they'd be forgotten. */}
                     {flashcardsDue > 0 && !isDeepSearch && (
                       <button type="button" className="fc-reminder" onClick={() => setShowFlashcards(true)}>
@@ -10981,7 +10996,7 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
                   {!isDeepSearch && suggestionOptions.length > 0 && (
                     <div className="vetro-empty-pills claude-suggestion-pills-row">
                       <div className="claude-suggestion-pills" style={{ justifyContent: "center", padding: 0 }}>
-                        {!(isYtMode || isDeepSearch || isWebMode) && suggestionOptions.length >= 5
+                        {!seasonalHome && !(isYtMode || isDeepSearch || isWebMode) && suggestionOptions.length >= 5
                           ? claudeStylePills.map(({ label, icon: Icon, srcIdx, pick }) => (
                               <button key={label} type="button" className="claude-pill" onClick={() => sendMessage(null, pick ? pick() : suggestionOptions[srcIdx])}>
                                 <Icon size={16} />
