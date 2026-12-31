@@ -32,13 +32,15 @@ const dispatchCol = (uid) => collection(db, "users", uid, "dispatch");
 const dispatchDoc = (uid, id) => doc(db, "users", uid, "dispatch", id);
 const deviceDoc = (uid, id) => doc(db, "users", uid, "devices", id);
 
-export async function sendDispatch(uid, { text, target = "any", from = "" }) {
+/** `place`: where the phone is, when the task turns on it (to about 100 m). */
+export async function sendDispatch(uid, { text, target = "any", from = "", place = null }) {
   const id = `d_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
   await setDoc(dispatchDoc(uid, id), {
     id,
     text: clipToBytes(String(text).trim()),
     target,
     from,
+    ...(place ? { place } : {}),
     status: "queued",
     createdAt: Date.now(),
     updatedAt: Date.now(),

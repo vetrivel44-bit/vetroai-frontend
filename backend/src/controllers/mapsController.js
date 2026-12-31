@@ -2,6 +2,7 @@ const ApiError = require("../utils/apiError");
 const { config } = require("../config/env");
 const { searchImages } = require("./searchController");
 const nearby = require("../services/nearbyService");
+const { nearestPlaces } = require("../services/nearestPlaces");
 
 const GOOGLE_MAPS_API_KEY = process.env.GOOGLE_MAPS_API_KEY || process.env.GOOGLE_PLACES_API_KEY || "";
 const USE_GOOGLE = Boolean(GOOGLE_MAPS_API_KEY);
@@ -286,4 +287,12 @@ const placePhoto = async (req, res) => {
   return res.redirect(302, location);
 };
 
-module.exports = { searchPlaces, placeDetails, getDirections, getMapImages, placePhoto };
+// Which of a booking page's stops is closest to the person (services/nearestPlaces.js).
+// POST, so where they are isn't written to access logs as part of the address.
+const nearestOf = async (req, res) => {
+  const { places, lat, lng, near, city } = req.body || {};
+  const data = await nearestPlaces({ places, from: { lat, lng }, near, city });
+  return res.json({ success: true, data });
+};
+
+module.exports = { nearestOf, searchPlaces, placeDetails, getDirections, getMapImages, placePhoto };

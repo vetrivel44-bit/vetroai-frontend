@@ -2,7 +2,7 @@ const { contextBridge, ipcRenderer } = require("electron");
 
 contextBridge.exposeInMainWorld("vetroDesktop", Object.freeze({
   platform: process.platform,
-  version: "1.4.0",
+  version: "1.5.0",
   // Its pointer is separate: a click is put back where the person left the
   // mouse, so their moving it does not move VetroAI's click.
   ownMouse: true,
@@ -32,6 +32,14 @@ contextBridge.exposeInMainWorld("vetroDesktop", Object.freeze({
   // Opens a Start menu app by name, or a web address in the default browser.
   openApp: (app = "", url = "") => ipcRenderer.invoke("computer:open", { app, url }),
   playYouTube: (query) => ipcRenderer.invoke("computer:youtube-play", { query }),
+  // VetroAI's own browser window: its own mouse and keyboard, never the person's.
+  browser: Object.freeze({
+    start: (label = "") => ipcRenderer.invoke("agent-browser:start", { label }),
+    look: () => ipcRenderer.invoke("agent-browser:look"),
+    act: (action) => ipcRenderer.invoke("agent-browser:act", action),
+    label: (label = "") => ipcRenderer.invoke("agent-browser:label", { label }),
+    finish: (show = false) => ipcRenderer.invoke("agent-browser:finish", { show }),
+  }),
   onStatus: (callback) => {
     const handler = (_event, status) => callback(status);
     ipcRenderer.on("computer:status-changed", handler);

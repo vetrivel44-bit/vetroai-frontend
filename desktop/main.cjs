@@ -1,10 +1,12 @@
-const { app, BrowserWindow, dialog, globalShortcut, ipcMain, screen, clipboard } = require("electron");
+const { app, BrowserWindow, desktopCapturer, dialog, globalShortcut, ipcMain, screen, clipboard } = require("electron");
 const screenshot = require("screenshot-desktop");
 const { mouse, keyboard, Button, Key, Point } = require("@nut-tree-fork/nut-js");
 const os = require("os");
 const {
   GLOW_HTML, PILL_HTML, PILL_SIZE, STOP_TITLE, pillLabel, resolveKeys, shouldPaste, scrollAmount, glideDuration, glidePath, createPacer, pickApp, canExcludeFromCapture,
 } = require("./control.cjs");
+const { createAgentBrowser } = require("./agentBrowser.cjs");
+const { giveBack, windowsMouse } = require("./ownMouse.cjs");
 
 const APP_URL = process.env.VETROAI_URL || "https://vetroai-frontend.pages.dev";
 let mainWindow;
@@ -18,6 +20,11 @@ let stopped = false;
 // control, as before.
 let working = null;
 const pace = createPacer(20);
+// Clicks the person's own hand can't shift (Windows; ownMouse.cjs), or null.
+const ownMouse = windowsMouse();
+// VetroAI's own browser window, with a mouse and keyboard of its own
+// (agentBrowser.cjs). The person closing it, or Stop, ends what it was doing.
+const agentBrowser = createAgentBrowser({ onClosed: () => { stopped = true; broadcast(); } });
 // Left out of screen captures where the OS can; elsewhere hidden for the
 // moment of each screenshot instead.
 const EXCLUDE_FROM_CAPTURE = canExcludeFromCapture(process.platform, os.release());
@@ -139,10 +146,11 @@ async function withoutOverlays(capture) {
 
 // Runs `act` with the pill hidden when the cursor is on it (or `always`), so
 // the click, scroll or drag reaches the app underneath instead of the pill.
-async function clearOfIndicator(act, { always = false } = {}) {
+// `at`: where the action lands, when the cursor isn't there yet.
+async function clearOfIndicator(act, { always = false, at = null } = {}) {
   const pill = indicatorWindow && !indicatorWindow.isDestroyed() && indicatorWindow.isVisible() ? indicatorWindow : null;
   if (!pill) return act();
-  const cursor = screen.getCursorScreenPoint();
+  const cursor = !at ? screen.getCursorScreenPoint() : MOUSE_IN_PHYSICAL_PIXELS ? screen.screenToDipPoint(at) : at;
   const b = pill.getBounds();
   const onPill = cursor.x >= b.x - 6 && cursor.x <= b.x + b.width + 6 && cursor.y >= b.y - 6 && cursor.y <= b.y + b.height + 6;
   if (!always && !onPill) return act();
@@ -159,6 +167,7 @@ function emergencyStop() {
   stopped = true;
   controlEnabled = false;
   working = working === null ? null : false;
+  agentBrowser.stop();
   keyboard.releaseKey(Key.LeftControl, Key.LeftShift, Key.LeftAlt).catch(() => {});
   broadcast();
   // Back in front, so the stop (and what VetroAI did) is seen.
@@ -193,7 +202,11 @@ async function withOwnMouse(point, fn) {
     await fn();
   } finally {
     if (controlEnabled && !stopped) {
-      try { await mouse.setPosition(new Point(before.x, before.y)); } catch { /* cursor given back if it can be */ }
+      // Back to where their hand has it by now, not to where it was.
+      try {
+        const back = giveBack(before, point, await mouse.getPosition());
+        await mouse.setPosition(new Point(back.x, back.y));
+      } catch { /* cursor given back if it can be */ }
     }
   }
 }
@@ -257,10 +270,13 @@ function createWindow() {
   });
   mainWindow.removeMenu();
   // The indicator windows would otherwise keep the app running with no window.
-  mainWindow.on("closed", () => showIndicator(false));
+  mainWindow.on("closed", () => { showIndicator(false); agentBrowser.close(); });
   // A reload or a crash of the app ends any run it had going: no glow left
   // saying VetroAI is working when nothing is.
-  const runEnded = () => { if (working) { working = false; broadcast(); } };
+  const runEnded = () => {
+    agentBrowser.finish().catch(() => {});
+    if (working) { working = false; broadcast(); }
+  };
   mainWindow.webContents.on("did-navigate", runEnded);
   mainWindow.webContents.on("render-process-gone", runEnded);
   const allowedOrigin = new URL(APP_URL).origin;
@@ -442,16 +458,34 @@ ipcMain.handle("computer:disable", () => {
   broadcast();
   return status();
 });
+// The screen as a picture no wider than the model is shown (1280 px), taken by
+// Electron itself. screenshot-desktop starts a program and hands back the whole
+// screen as a PNG, several MB on a large display, only to be shrunk again:
+// most of a second on every step.
+const SHOT_WIDTH = 1280;
+async function quickShot() {
+  const display = screen.getPrimaryDisplay();
+  const full = { width: display.bounds.width * (display.scaleFactor || 1), height: display.bounds.height * (display.scaleFactor || 1) };
+  const shrink = Math.min(1, SHOT_WIDTH / full.width);
+  const sources = await desktopCapturer.getSources({ types: ["screen"], thumbnailSize: { width: Math.round(full.width * shrink), height: Math.round(full.height * shrink) } });
+  const source = sources.find((s) => s.display_id === String(display.id)) || (sources.length === 1 ? sources[0] : null);
+  if (!source || source.thumbnail.isEmpty()) return null;
+  const { width } = source.thumbnail.getSize();
+  return { url: `data:image/jpeg;base64,${source.thumbnail.toJPEG(82).toString("base64")}`, scale: width / (MOUSE_IN_PHYSICAL_PIXELS ? full.width : display.bounds.width) };
+}
 ipcMain.handle("computer:screenshot", async () => {
   await requireControl();
-  const image = await withoutOverlays(() => screenshot({ format: "png" }));
+  const shot = await withoutOverlays(async () => {
+    const quick = await quickShot().catch(() => null);
+    if (quick) return quick;
+    const image = await screenshot({ format: "png" });
+    return { url: `data:image/png;base64,${image.toString("base64")}`, scale: MOUSE_IN_PHYSICAL_PIXELS ? 1 : screen.getPrimaryDisplay().scaleFactor || 1 };
+  });
   // Recorded so the next move/click call knows what to divide by — see the
   // comment on screenshotScaleFactor above.
-  screenshotScaleFactor = MOUSE_IN_PHYSICAL_PIXELS ? 1 : screen.getPrimaryDisplay().scaleFactor || 1;
-  // The step is planned on this picture: from here on, a mouse moved by
-  // hand means the screen may no longer be what the plan was made for.
+  screenshotScaleFactor = shot.scale;
   try { agentCursor = await mouse.getPosition(); userMoved = false; } catch { /* position unknown */ }
-  return `data:image/png;base64,${image.toString("base64")}`;
+  return shot.url;
 });
 // Has the person used the mouse since the last screenshot? VetroAI's pointer
 // is its own, so their mouse does not pause the run or move the next click.
@@ -473,7 +507,10 @@ ipcMain.handle("computer:click", async (_event, action) => {
   const buttons = { left: Button.LEFT, right: Button.RIGHT, middle: Button.MIDDLE };
   const button = buttons[action.button] || Button.LEFT;
   const target = action.x !== undefined && action.y !== undefined ? screenPoint(action.x, action.y) : null;
-  if (target) {
+  if (target && ownMouse) {
+    agentCursor = target;
+    await clearOfIndicator(() => ownMouse.click(target, { button: action.button, double: Boolean(action.double) }), { at: target });
+  } else if (target) {
     await withOwnMouse(target, () => clearOfIndicator(async () => {
       await (action.double ? mouse.doubleClick(button) : mouse.click(button));
     }));
@@ -532,7 +569,9 @@ ipcMain.handle("computer:scroll", async (_event, action) => {
   const amount = scrollAmount(finite(action.amount, "amount"), process.platform);
   const scroll = () => (amount > 0 ? mouse.scrollDown(amount) : mouse.scrollUp(Math.abs(amount)));
   if (action.x !== undefined && action.y !== undefined) {
-    await withOwnMouse(screenPoint(action.x, action.y), () => clearOfIndicator(scroll));
+    const target = screenPoint(action.x, action.y);
+    if (ownMouse) await clearOfIndicator(() => ownMouse.scroll(target, amount), { at: target });
+    else await withOwnMouse(target, () => clearOfIndicator(scroll));
   } else {
     await clearOfIndicator(scroll);
   }
@@ -669,3 +708,18 @@ ipcMain.handle("computer:youtube-play", async (_event, action) => {
   youtubeWindow.focus();
   return { ok: true, opened: true, clicked, query };
 });
+
+// VetroAI's own browser. None of these touch the person's mouse, keyboard,
+// files or apps, so they don't need the "control your mouse" permission: a run
+// starts only from a task the person sent, works only in this window, and
+// Stop, Ctrl+Shift+X or closing the window ends it. Passwords, cards, PINs and
+// OTPs are refused in agentPage.cjs, whatever the model asks for.
+ipcMain.handle("agent-browser:start", async (_event, info) => {
+  stopped = false;
+  await agentBrowser.start({ label: info?.label });
+  return { ok: true };
+});
+ipcMain.handle("agent-browser:look", () => agentBrowser.look());
+ipcMain.handle("agent-browser:act", (_event, action) => agentBrowser.act(action));
+ipcMain.handle("agent-browser:label", (_event, info) => { agentBrowser.label(info?.label); });
+ipcMain.handle("agent-browser:finish", (_event, info) => agentBrowser.finish({ show: Boolean(info?.show) }));

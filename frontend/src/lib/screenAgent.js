@@ -42,6 +42,15 @@ export const CHAT_INSTRUCTIONS = `Chatting with a person (the goal says chat, ta
 /** Game controls and progress are checked on screen, not guessed from the goal. */
 export const GAME_INSTRUCTIONS = `A game: play it yourself and finish the goal shown on screen. Read the visible score, controls, turn, and game state before each action. Do not claim a win or finished game without visible evidence. If a prompt or dialog asks for a choice, make the sensible in-game choice and continue.`;
 
+/** Chat and game rules go only to the goals they are about: every line of the prompt is read again on every step. */
+export function situationNotes(goal = "") {
+  const text = String(goal);
+  return [
+    ...(/\b(?:chat|talk|convers\w*|keep (?:replying|texting)|reply)\b/i.test(text) ? [CHAT_INSTRUCTIONS] : []),
+    ...(/\b(?:games?|chess|win|solitaire|minesweeper|sudoku|puzzle|level|score)\b/i.test(text) ? [GAME_INSTRUCTIONS] : []),
+  ];
+}
+
 /** A dialog in the way is part of the task, not a reason to stop. */
 export const BLOCKER_INSTRUCTIONS = `A dialog, banner, or update that covers the app is in the way of the goal: handle it, then go straight back to the goal. Do not stop and do not ask the human to click it. Click the button that lets the task continue — Update, Continue, Next, Install, Finish, I Agree, Accept, OK, Got it, Close, Skip, Not now, or the X. WhatsApp "Couldn't Update Automatically": click the green UPDATE button, wait, click through that updater's own Next and Install screens, then return to WhatsApp and finish the message. A cookie banner or "restore pages" box is the same: dismiss it and continue. Stop with done and success false only for a Windows UAC or admin password, a password or payment field, or a button that would delete files or send money. Say which of those the human must click.`;
 
@@ -290,7 +299,7 @@ export function grayscale(rgba) {
 function sameAction(a, b) {
   if (!a || !b || a.action !== b.action) return false;
   const near = (k) => Math.abs((Number(a[k]) || 0) - (Number(b[k]) || 0)) <= 15;
-  return near("x") && near("y") && String(a.text ?? "") === String(b.text ?? "") && String(a.key ?? "") === String(b.key ?? "");
+  return near("x") && near("y") && ["text", "key", "id", "option", "url"].every((k) => String(a[k] ?? "") === String(b[k] ?? ""));
 }
 
 /**
@@ -301,7 +310,9 @@ function sameAction(a, b) {
 export function isStuck(history, times = 3) {
   if (!history || history.length < times) return false;
   const last = history.slice(-times);
-  return last.every((h) => h.changed === false && sameAction(h.action, last[0].action));
+  const chain = (h) => h.chain || [h.action];
+  const first = chain(last[0]);
+  return last.every((h) => h.changed === false && chain(h).length === first.length && chain(h).every((a, i) => sameAction(a, first[i])));
 }
 
 /**
@@ -321,8 +332,9 @@ export const CONFIRM_PROMPT = "You said the goal is reached. This is a fresh scr
  * task), then the steps it took.
  * outcome: "done" | "failed" | "stopped".
  */
-export function finalMessage({ outcome, summary = "", steps = [] }) {
-  const head = outcome === "done" ? `**Done:** ${summary || "the goal is reached."}`
+export function finalMessage({ outcome, summary = "", steps = [], needs = "" }) {
+  const head = needs ? `**I need this from you:** ${needs}${summary ? `\n\n${summary}` : ""}\n\nReply here and I'll carry on from where I stopped.`
+    : outcome === "done" ? `**Done:** ${summary || "the goal is reached."}`
     : outcome === "stopped" ? `**Stopped.** ${summary}`.trim()
     : `**Couldn't finish:** ${summary || "the task wasn't completed."}`;
   if (!steps.length) return head;
@@ -335,9 +347,12 @@ export function finalMessage({ outcome, summary = "", steps = [] }) {
 export function describeAgentAction(action) {
   const at = (x, y) => `(${Math.round(x)}, ${Math.round(y)})`;
   switch (action.action) {
-    case "click": return `${action.double ? "Double-click" : "Click"} ${action.button || "left"} at ${at(action.x, action.y)}`;
+    case "click": if (action.id != null) return `${action.double ? "Double-click" : "Click"} [${action.id}] "${action.item || ""}"`;
+      return `${action.double ? "Double-click" : "Click"} ${action.button || "left"} at ${at(action.x, action.y)}`;
     case "move": return `Move to ${at(action.x, action.y)}`;
-    case "type": return `${action.clear ? "Replace the text with" : "Type"} "${String(action.text || "").slice(0, 40)}"`;
+    case "type": return `${action.clear ? "Replace the text with" : "Type"} "${String(action.text || "").slice(0, 40)}"${action.id != null ? ` in [${action.id}] "${action.item || ""}"` : ""}${action.enter ? " and press ENTER" : ""}`;
+    case "select": return `Choose "${String(action.option || "").slice(0, 60)}" in [${action.id}] "${action.item || ""}"`;
+    case "nearest": return `Measure which is nearest: ${(Array.isArray(action.places) ? action.places : []).join(", ").slice(0, 200)}`;
     case "key": return `Press ${[...(action.modifiers || []), action.key].join("+")}`;
     case "scroll": return `Scroll ${Number(action.amount) > 0 ? "down" : "up"}${typeof action.x === "number" && typeof action.y === "number" ? ` at ${at(action.x, action.y)}` : ""}`;
     case "drag": return `Drag from ${at(action.fromX, action.fromY)} to ${at(action.toX, action.toY)}`;
@@ -376,6 +391,12 @@ export function normalizeKeyAction(action) {
  * Coordinates are already real screenshot pixels. "wait" only waits.
  */
 export async function performDesktopAction(desktop, action, { sleep = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
+  // VetroAI's own browser carries out the action, and waits for the page, itself.
+  if (desktop.ownBrowser) {
+    if (action.action === "wait") return sleep(waitSeconds(action) * 1000);
+    if (action.action === "open" && !action.url) throw new Error("only websites open here: give a \"url\"");
+    return desktop.act(action);
+  }
   switch (action.action) {
     case "move": return desktop.moveMouse(Number(action.x), Number(action.y), action.duration);
     case "click":
@@ -385,12 +406,21 @@ export async function performDesktopAction(desktop, action, { sleep = (ms) => ne
       await desktop.moveMouse(Number(action.x), Number(action.y), 150);
       return desktop.click(action.button || "left", Boolean(action.double));
     case "type":
+      // With a position: into that field first, as one action.
+      if (typeof action.x === "number" && typeof action.y === "number") {
+        await performDesktopAction(desktop, { action: "click", x: action.x, y: action.y }, { sleep });
+        await sleep(80);
+      }
       // Select what the field holds first, so the text replaces it.
       if (action.clear) {
         await desktop.pressKey("A", ["CTRL"]);
         await sleep(80);
       }
-      return desktop.typeText(String(action.text || "").slice(0, 2000));
+      {
+        const typed = await desktop.typeText(String(action.text || "").slice(0, 2000));
+        if (action.enter === true || action.enter === "true") await desktop.pressKey("ENTER", []);
+        return typed;
+      }
     case "key": return desktop.pressKey(action.key, action.modifiers || []);
     case "scroll": {
       const amount = Number(action.amount) || 0;

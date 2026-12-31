@@ -17,14 +17,14 @@ test("short go-aheads carry on the task; real asks don't", () => {
   }
 });
 
-test("a follow-up reruns the last goal; a new goal after a screen run gets its own task", () => {
+test("a follow-up reruns the last goal; a new goal stays in the same chat", () => {
   const screenTask = {
     kind: "screen", status: "failed", goal: "open yt and play a song",
     messages: [{ role: "user", content: "open yt and play a song" }, { role: "assistant", content: "…" }],
   };
   assert.equal(threadFor(screenTask, "do now"), "continue");
   assert.equal(lastGoal(screenTask), "open yt and play a song");
-  assert.equal(threadFor(screenTask, "go to chrome and search about apj abdul kalam"), "new");
+  assert.equal(threadFor(screenTask, "go to chrome and search about apj abdul kalam"), "same");
   assert.equal(threadFor({ ...screenTask, status: "running" }, "something else"), "same");
   const chat = { kind: "chat", messages: [{ role: "user", content: "write a poem" }, { role: "user", content: "go ahead" }] };
   assert.equal(threadFor(chat, "make it shorter"), "same");

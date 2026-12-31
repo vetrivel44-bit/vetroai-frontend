@@ -97,3 +97,29 @@ test("the screen agent is told the keys, shortcuts and waiting it can use", asyn
   assert.doesNotMatch(prompt, /sending a message\/email/);
   assert.doesNotMatch(prompt, /a single letter A\/C\/V\/X\/Z/);
 });
+
+// The step message explains how to search and play YouTube, so every click was
+// taken for "give me video links" and waited for a web search (and a second
+// model reading the screenshot for its topic) before the next one.
+test("a screen-control step never searches the web, reads a horoscope or tells the time first", async (t) => {
+  const { asksForVideoLinks } = require("../src/services/videoLinks");
+  const { OPEN_INSTRUCTIONS } = await import("../../frontend/src/lib/screenAgent.js");
+  const input = `Goal: my horoscope and today's date in London\n\n${OPEN_INSTRUCTIONS}`;
+  assert.equal(asksForVideoLinks(input), true, "the words alone would search");
+  const calls = [];
+  const original = global.fetch;
+  const savedKey = config.geminiApiKey;
+  t.after(() => { global.fetch = original; config.geminiApiKey = savedKey; });
+  config.geminiApiKey = "test-key";
+  const reply = JSON.stringify([{ candidates: [{ content: { parts: [{ text: '{"action":"wait","seconds":1}' }] }, finishReason: "STOP" }] }]);
+  global.fetch = async (url) => { calls.push(String(url)); return new Response(reply, { status: 200 }); };
+  const sent = [];
+  const res = { write: (s) => { sent.push(s); return true; }, end: () => {}, on: () => {}, locals: {} };
+  await orchestrator.processRequest("r1", {
+    mode: "computer_use", provider: "auto", memories: [], hasAttachments: true, options: {},
+    messages: [{ role: "user", content: input, images: [{ data: "aGk=", mimeType: "image/jpeg" }] }],
+  }, res);
+  assert.ok(sent.join("").includes('\\"action\\":\\"wait\\"'), "the step's action came back");
+  assert.equal(calls.length, 1, calls.join("\n"));
+  assert.match(calls[0], /generativelanguage/);
+});

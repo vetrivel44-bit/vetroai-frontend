@@ -95,6 +95,8 @@ export function toDispatchUpdate(task) {
     const { text, website } = summarizeForPhone(reply?.content || "");
     update.result = text || (status === "done" ? "Done." : "");
     update.website = website;
+    // What it needs from the person to carry on; their next message answers it.
+    update.needs = reply?.screenRun?.needs || "";
     update.finishedAt = reply?.finishedAt || Date.now();
   }
   return update;
@@ -123,10 +125,26 @@ export function describeDispatch(d, devices = [], now = Date.now()) {
     case "claimed": return `${name} picked this up`;
     case "running": return device && !isOnline(device, now) ? `${name} went offline while working on this` : d.progress || `Working on ${name}…`;
     case "done": return `Done on ${name}`;
-    case "failed": return d.error || "Couldn't finish this";
+    case "failed": return d.needs ? "Needs something from you — reply here and it carries on" : d.error || "Couldn't finish this";
     case "cancelled": return "Cancelled";
     default: return "";
   }
+}
+
+/**
+ * The one chat on the computer that every task from the phone runs in, ready
+ * for its next one. Each used to open a chat of its own, so a result was
+ * always somewhere new, and "male" or "the later bus" meant nothing there.
+ * `fresh` makes the chat the first time.
+ */
+export const DISPATCH_TITLE = "Dispatch";
+export const DISPATCH_KEEP = 60;
+export function dispatchTask(tasks, dispatchId, fresh) {
+  const found = (tasks || []).find((t) => t.dispatchThread);
+  const task = found || { ...fresh(), title: DISPATCH_TITLE, dispatchThread: true };
+  // "ready", with no steps: left at "completed", the last task's reply was
+  // sent to the phone as this one's.
+  return { ...task, dispatchId, status: "ready", steps: [], updatedAt: Date.now(), messages: (task.messages || []).slice(-DISPATCH_KEEP) };
 }
 
 // ─── Pairing a phone with a computer ──────────────────────────────────────

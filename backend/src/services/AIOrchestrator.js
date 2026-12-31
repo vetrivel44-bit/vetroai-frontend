@@ -608,6 +608,8 @@ OUTPUT FORMAT (strict)
 Respond with ONLY one raw JSON object — no markdown fences, no prose before or after it:
 {"action": "click", "x": 412, "y": 87, "button": "left", "reasoning": "one short sentence"}
 
+The step message may list more actions and fields than these (choosing by "id", "select", "nearest", "then", "needs"). When it does, they are allowed too.
+
 Allowed "action" values and their fields:
 - "move": {x, y}
 - "click": {x, y, button: "left"|"right"|"middle" (default left), double: true|false (optional)} — moves to (x, y), then clicks.
@@ -620,6 +622,9 @@ Allowed "action" values and their fields:
 - "paste": {text (optional)} — if "text" is given, writes it to the clipboard first, then presses Ctrl+V; with no "text", pastes whatever the clipboard already holds (e.g. from a prior "copy"). Click into the destination field first.
 - "done": {success: true|false, summary} — stop. success true only when the screenshot you were just given shows the goal achieved; the summary then says what on the screen shows it. success false when you can't or mustn't go on; the summary then says what is in the way, or what the human has to do.
 
+DECIDE, DON'T ASK
+You were given the task so that nobody has to answer questions. Every small choice (seat, boarding point, time, title, gender, sort order, which of several similar results) is yours: use what the goal, the conversation and the details about the person say, else take the sensible option, go on, and name your choice in the final summary. Stop for the human only for what you cannot know and must not make up (a phone number nobody gave you), or for the stops in rule 3.
+
 SHORTCUTS (faster and surer than hunting for a small button)
 - Browser: CTRL+L focuses the address bar; then "type" a web address, or words to search the web, and "key" ENTER. CTRL+T opens a new tab, CTRL+W closes this tab, CTRL+TAB goes to the next tab, CTRL+SHIFT+T reopens a closed tab, F5 reloads, CTRL+F finds text on the page, ALT+LEFT goes back.
 - Windows and apps: ALT+TAB switches to the last window; META, then type an app's name, then ENTER opens any app.
@@ -628,7 +633,7 @@ RULES
 1. One action per reply. Never invent extra keys or actions outside this list.
 2. You may freely open apps, browse, search, fill in fields, download files, and click through a normal software installer's own screens (Next, Continue, I Agree, Finish, choosing an install location) — none of that needs a pause. To open an app or a website, use {"action":"open","app":"Google Chrome"} or {"action":"open","url":"https://..."} when that action is allowed. To search the web, open the results in one step: {"action":"open","url":"https://www.google.com/search?q=the+query"}. Do not click a search box and type the query when you can open that address. Only if "open" is not allowed, press META, type the app's name, then ENTER.
 3. Searching, opening links and results, playing a video or a song, scrolling, and sending a message or email the user explicitly asked you to send are ordinary steps: do them yourself. When they asked to send, click Send (Gmail) or press Enter in the chat box (WhatsApp) once the recipient and their exact words are in the right fields. Do not rewrite the message, do not send it to anyone else, and do not send a second one. An update or dialog the app itself is showing so you can keep using it is part of the task: click Update, then that updater's Next, Install and Finish, then return to the original goal. Still NEVER take these yourself: a Windows UAC or admin password, or typing a password or payment, or a button that deletes files or sends money. Stop with "done" and success false and say what the human must click.
-3b. Gmail: to switch the mail id, click the round profile photo at the top-right and choose the account they named. Do not search the web for "switch mail id". To send, use Compose, put only their recipient in To and only their words in the body, then click Send. WhatsApp: if a dialog covers it, clear that first. Chat search is Ctrl+F, then only the contact name, then Down and Enter to open that chat. The message is typed only in the bottom "Type a message" box, then Enter sends it. Never put the message in the search box, never press Escape to leave the chat, and never search YouTube or Google for it. Done only when that chat shows the message as sent.
+3b. Gmail: to switch the mail id, click the round profile photo at the top-right and choose the account they named. Do not search the web for "switch mail id". To send, use Compose, put only their recipient in To and only their words in the body, then click Send. WhatsApp: if a dialog covers it, clear that first. Chat search is Ctrl+F, then only the contact name, then Down and Enter to open that chat. The message is typed only in the bottom "Type a message" box, then Enter sends it. Never type the message into WhatsApp search, never press Escape to leave the chat, and never search YouTube or Google for it. Done only when that chat shows the message as sent.
 3c. Your pointer is yours. The person moving their mouse does not move your click, so do not stop or redo a step because of that. Open an app or a site in one step, then finish the task on that screen. If they asked you to chat with a person, do not stop after one message: send a short friendly polite reply, wait, and answer their next reply until they say goodbye or two waits show nothing new. A single "send this" is one message, then done. If they asked you to play a game, play it and try to win; do not stop when it has only opened. Take the move that wins or stops a loss, then the next, until the game is over.
 4. A dialog, banner, cookie notice, or "couldn't update" box that is simply in the way is not a failure: click the button that clears it (Update, Continue, Accept, OK, Got it, Close, Skip, Not now) and carry on with the goal. Reply "done" with success false only when the screen is the wrong app and you cannot get back, a login you cannot pass, or one of the stops in rule 3. Say what you see.
 5. Before choosing, look in the screenshot for the effect of your last action: did the menu open, the text appear, the page change? When the action log says nothing on the screen changed after an action, it missed or did nothing: look again and pick a different point, or another way there (a keyboard shortcut, a search box, the Start menu). Never repeat unchanged an action that changed nothing.
@@ -1119,7 +1124,7 @@ How to use them:
     // "What is today's date" / "time in London": answered from the clock, not
     // from web pages written in another timezone on another day — and without
     // the seconds a search costs.
-    const clockQuestion = detectClockQuestion(userQuery);
+    const clockQuestion = isComputerUse ? null : detectClockQuestion(userQuery);
     let clockNote = "";
     if (clockQuestion?.place) {
       try {
@@ -1142,7 +1147,10 @@ How to use them:
     // "I am happy" was searched and answered with facts about a song.
     // Asking for a video to learn from ("give me a yt link in Tamil") is a
     // request for real links, so it is searched even with a picture attached.
-    const videoAsk = asksForVideoLinks(userQuery) && !voiceMode;
+    // Never a screen-control step: its instructions talk about searching and
+    // YouTube, so every single click was taken for a request for video links
+    // and waited for a web search first.
+    const videoAsk = !isComputerUse && asksForVideoLinks(userQuery) && !voiceMode;
     // A YouTube video linked in this message, or earlier in the chat.
     const linkedVideo = isAgenticModeOf(mode) || isComputerUse || params.browse === true ? null : videoReader.videoIn(userQuery);
     const saidBefore = messages.slice(0, -1).filter((m) => m?.role === "user" && typeof m.content === "string").reverse().slice(0, 8);
@@ -1152,7 +1160,7 @@ How to use them:
     // when the message says so.
     const aboutEarlierVideo = Boolean(earlierVideo) && (/\b(?:video|clip|speaker|youtuber)\b/i.test(userQuery)
       || (videoAgo <= 1 && (isRedo || leansOnContext(userQuery) || /\b(?:he|she|they|him|her|them)\b/i.test(userQuery))));
-    const searchAllowed = !aboutDoc && !linkedVideo && !aboutEarlierVideo && !isGreeting && !isIdentityQuestion && !isRedo && !answeredByClock && (!params.hasAttachments || videoAsk);
+    const searchAllowed = !isComputerUse && !aboutDoc && !linkedVideo && !aboutEarlierVideo && !isGreeting && !isIdentityQuestion && !isRedo && !answeredByClock && (!params.hasAttachments || videoAsk);
     let shouldSearch = searchAllowed && (params.forceSearch || isExplicitSearchMode || videoAsk);
     // A request with several parts may be worth a team of agents
     // (agentTeam.js). Planned while the search judge decides, on Auto only.
@@ -1223,7 +1231,7 @@ How to use them:
 
     // Astrology: ProKerala data (and the rasi chart) for every model — the
     // same builder backs /api/astrology/context for browser models.
-    const astrology = await buildAstrologyContext(messages, userQuery, { reqId });
+    const astrology = isComputerUse ? { status: "none" } : await buildAstrologyContext(messages, userQuery, { reqId });
     if (astrology.status !== "none") {
       this.sendVetroEvent(res, "status", "Consulting ProKerala's Vedic astrology API...");
       if (astrology.chartBlock) this.sendVetroEvent(res, "content", astrology.chartBlock);
@@ -1567,7 +1575,8 @@ How to use them:
       this.sendVetroEvent(res, "research", research);
     };
 
-    console.log(`[ORCHESTRATOR DEBUG] User Query: "${userQuery}"`);
+    // A screen step carries the person's details (name, age, where they are): not for the log.
+    if (!isComputerUse) console.log(`[ORCHESTRATOR DEBUG] User Query: "${userQuery}"`);
     // Only the start: it can carry a Space's whole knowledge files.
     console.log(`[ORCHESTRATOR DEBUG] Frontend custom systemPrompt (${(params.systemPrompt || "").length} chars): "${(params.systemPrompt || "").slice(0, 300)}"`);
     console.log(`[ORCHESTRATOR DEBUG] Generated System Prompt (first 600 chars):\n${finalSysPrompt.slice(0, 600)}\n...`);

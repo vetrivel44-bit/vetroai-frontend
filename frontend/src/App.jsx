@@ -10816,7 +10816,7 @@ Write the definitive, comprehensive answer with proper markdown formatting (head
           <div className="fixed inset-0 z-[120] flex" style={{ background: "var(--bg)" }}>
             {/* While Computer loads, its top bar is already there, so the switch doesn't jump. */}
             <Suspense fallback={<header className="chat-header" style={{ position: "absolute", top: 0, left: 0, right: 0, height: 60, borderBottom: 0 }}><div className="ch-left"><span style={{ width: 34, height: 30 }} /></div><div className="ch-center"><ModeSwitch mode="computer" /></div></header>}>
-              <ComputerUI onClose={() => { setShowComputer(false); setActiveNav("chats"); }} onUpgrade={() => setShowUpgrade(true)} />
+              <ComputerUI onClose={() => { setShowComputer(false); setActiveNav("chats"); }} onUpgrade={() => setShowUpgrade(true)} memories={isMemoryEnabled() ? toPromptList(memories) : []} />
             </Suspense>
           </div>
         )}

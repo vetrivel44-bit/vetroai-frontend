@@ -25,7 +25,7 @@ import ScheduledPanel from "./ScheduledPanel";
 import DispatchPanel from "./DispatchPanel";
 import { claimDispatch, dispatchReady, getDeviceId, heartbeat, updateDispatch, watchDevices, watchDispatches } from "../../lib/dispatch";
 import { isLiveSiteRequest } from "../../lib/liveSites";
-import { FINISHED, HEARTBEAT_MS, deviceLabel, isOnline, nextQueued, orphanedRuns, peekPair, toDispatchUpdate } from "../../lib/dispatchCore";
+import { FINISHED, HEARTBEAT_MS, deviceLabel, dispatchTask, isOnline, nextQueued, orphanedRuns, peekPair, toDispatchUpdate } from "../../lib/dispatchCore";
 import { watchAuthState } from "../../lib/firebaseAuth";
 import { SCHEDULE_REQUEST, schedulesApi } from "../../lib/schedules";
 import { startComputerRun } from "../../lib/usageClient";
@@ -36,8 +36,12 @@ import {
   CONFIRM_PROMPT, FINISH_INSTRUCTIONS, GRID_INSTRUCTIONS, OPEN_INSTRUCTIONS, EXPECT_INSTRUCTIONS, USER_MOVED_NOTE, checkLastAction, MAX_ACTION_ERRORS, STEP_RETRY_DELAYS_MS, THUMB, UNCHANGED_AT_MOST, actionErrorText, changedPixels, describeAgentAction,
   directBrowseUrl, scriptedDesktopPlan, doneVerdict, finalMessage, grayscale, screenMovedOn, waitForHandsOff, gridToPixels, isControlStopped, isStuck, normalizeKeyAction, parseAgentAction, performDesktopAction, prepareTypeAction, TYPE_INSTRUCTIONS, retryableStatus, stepLabel,
   youtubePlayQuery, mailComposeUrl, whatsAppJob, whatsAppSteps, appTaskNote,
-  TASK_INSTRUCTIONS, CHAT_INSTRUCTIONS, GAME_INSTRUCTIONS, BLOCKER_INSTRUCTIONS,
+  TASK_INSTRUCTIONS, BLOCKER_INSTRUCTIONS, situationNotes,
 } from "../../lib/screenAgent";
+import {
+  BROWSER_INSTRUCTIONS, DECIDE_INSTRUCTIONS, NEAREST_INSTRUCTIONS, actionChain, batchInstructions, browserHands, carriedOnGoal, chatContext, earlierNote,
+  isOwnBrowserJob, itemList, personNote, roundPlace, startPage, wantsPlace, withItem,
+} from "../../lib/ownBrowser";
 import { DESKTOP_CONTROL_REQUEST, LIVE_BROWSE_REQUEST, decideScreenTask, wantsScreenControl } from "../../lib/screenIntent";
 import { humanStep, isFollowUp, lastGoal, threadFor, youTubeShortcut } from "../../lib/computerRouting";
 import ScreenRunCard from "./ScreenRunCard";
@@ -114,6 +118,7 @@ const YOUTUBE_REQUEST = /(?:\b(?:open|go to)\s+(?:youtube|yt)\b[\s\S]*?\bplay\s+
 const WORD_REQUEST = /\b(?:word document|word doc|microsoft word)\b|\.docx?\b/i;
 const SHEET_REQUEST = /\b(?:spreadsheet|excel|csv|google sheets?)\b|\.xlsx?\b/i;
 const WEBSITE_REQUEST = /\b(?:build|make|create|design|generate|code)\b[\s\S]{0,40}\b(?:website|web ?site|site|landing page|web ?page|home ?page|web ?app|online (?:store|shop)|e-?commerce|storefront)\b/i;
+const WEBSITE_CHANGE = /\b(?:fix|change|make|add|remove|update|replace|bigger|smaller|colou?rs?|page|site|website|button|header|footer|section)\b/i;
 // Asks that need a real mouse and keyboard are recognised in lib/screenIntent.js.
 // Content the browser workspace can genuinely work with, even when the
 // sentence starts with "open" — these must not be diverted to the desktop app.
@@ -142,8 +147,9 @@ const MAX_AGENT_STEPS = 80;
 const AGENT_SCREEN_MAX_WIDTH = 1280;
 // Only the last few steps are actually useful context for "what's the next
 // move" — including all 80 possible steps in every prompt would make the
-// request (and therefore each round trip) slower as a run goes on.
-const AGENT_LOG_WINDOW = 10;
+// request (and therefore each round trip) slower as a run goes on. Enough of
+// them that a booking's last summary can still name what was chosen.
+const AGENT_LOG_WINDOW = 20;
 
 function loadImageElement(src) {
   return new Promise((resolve, reject) => {
@@ -224,6 +230,19 @@ function siteHtml(markdown) {
   const html = extractHtmlDocument(markdown);
   return html ? resolveSiteImages(html, API) : null;
 }
+
+// How far each of these places is from the person (backend nearestPlaces.js).
+// With no places, only the name of the area they are in.
+async function nearestPlaces(body, signal) {
+  const res = await fetch(`${API}/maps/nearest`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal });
+  const payload = res.ok ? await res.json() : null;
+  return payload?.success ? payload.data : null;
+}
+const nearestNote = (found) => {
+  if (!found?.places?.length) return " — couldn't be measured: where they are isn't known, or the map has none of these. Choose by the area they live in or named, else the main one, and say so in the summary.";
+  const unknown = found.unknown?.length ? ` Not on the map: ${found.unknown.join(", ")}.` : "";
+  return ` — nearest first${found.area ? ` from ${found.area}` : ""}: ${found.places.map(p => `${p.name} ${p.km} km`).join(", ")}.${unknown} Choose the first one that is offered.`;
+};
 
 const formatElapsed = (ms) => {
   const total = Math.max(0, Math.round(ms / 1000));
@@ -392,7 +411,7 @@ function safeLoadTasks() {
   }
 }
 
-export default function ComputerUI({ onClose, onUpgrade }) {
+export default function ComputerUI({ onClose, onUpgrade, memories = [] }) {
   const [tasks, setTasks] = useState(safeLoadTasks);
   const [activeId, setActiveId] = useState(() => safeLoadTasks()[0]?.id || null);
   const [query, setQuery] = useState("");
@@ -476,7 +495,8 @@ export default function ComputerUI({ onClose, onUpgrade }) {
 
   const patchTask = (id, updater) => {
     setTasks(prev => prev.map(t => t.id === id
-      ? { ...(typeof updater === "function" ? updater(t) : { ...t, ...updater }), updatedAt: Date.now() }
+      // The chat for tasks from the phone keeps its name, whatever runs in it.
+      ? { ...(typeof updater === "function" ? updater(t) : { ...t, ...updater }), ...(t.dispatchThread ? { title: t.title } : {}), updatedAt: Date.now() }
       : t));
   };
 
@@ -525,6 +545,12 @@ export default function ComputerUI({ onClose, onUpgrade }) {
           const data = event.data ?? event.content;
           if (type === "content" && data) {
             content += data;
+            // The whole action is here: carry it out now, not when the
+            // connection closes.
+            if (quiet && /\}\s*(?:```\s*)?$/.test(content) && parseAgentAction(content)) {
+              reader.cancel().catch(() => {});
+              return content;
+            }
             if (!quiet) patchTask(taskId, t => ({
               ...t,
               ...(stepsFor ? { steps: stepsFor(content, t.steps) } : {}),
@@ -583,12 +609,17 @@ export default function ComputerUI({ onClose, onUpgrade }) {
     const taskId = task.id;
     const assistantId = `a-${Date.now()}`;
     const userMessage = { id: `u-${Date.now()}`, role: "user", content: prompt, ...(display ? { display } : {}) };
-    const contextMessages = [...task.messages, userMessage].map(({ role, content }) => ({ role, content }));
+    const contextMessages = chatContext([...task.messages, userMessage]);
     // Once a task has produced a website, keep routing follow-ups (e.g. "fix
     // these errors") through Design mode even if the fix prompt itself
     // doesn't say "build a website" — otherwise a fix request silently
     // drops back to a plain code-chat reply instead of a full HTML redo.
-    const hasWebsiteContext = task.messages.some(m => m.exports?.includes("website"));
+    // The chat for tasks from the phone holds many things: there, only a
+    // change asked for right after a website was built is about that website.
+    const isSite = (m) => Boolean(m?.exports?.includes("website"));
+    const hasWebsiteContext = task.dispatchThread
+      ? isSite([...task.messages].reverse().find(m => m.role === "assistant")) && WEBSITE_CHANGE.test(prompt)
+      : task.messages.some(isSite);
     const isWebsiteRequest = WEBSITE_REQUEST.test(prompt) || hasWebsiteContext;
     // A website build reports what is really being written (styling, each
     // section, scripts); other tasks move to "working" once the answer starts.
@@ -863,9 +894,14 @@ export default function ComputerUI({ onClose, onUpgrade }) {
   // The companion's own permission dialog (desktop/main.cjs) is the actual consent
   // gate — approving it there is what lets any of computer:* IPC calls succeed at
   // all, and Ctrl+Shift+X always stops it immediately regardless of this loop.
+  const lastPlace = useRef(null);
   const runComputerAgent = async (goal, opts = {}) => {
     if (!opts.preApproved && !(await allowRun())) return;
-    const desktop = window.vetroDesktop;
+    // A job on a website is done in VetroAI's own browser window, with a mouse
+    // and keyboard of its own: nothing the person does with theirs touches it.
+    const browser = window.vetroDesktop.browser;
+    const own = Boolean(browser) && isOwnBrowserJob(goal);
+    const desktop = own ? browserHands(browser) : window.vetroDesktop;
     let task = opts.task || activeTask;
     if (!task) {
       task = makeTask(goal.slice(0, 54));
@@ -876,9 +912,10 @@ export default function ComputerUI({ onClose, onUpgrade }) {
     const assistantId = `a-${Date.now()}`;
     // `opts.shown`: what the person typed when it re-runs the last goal ("do it now").
     const userMessage = { id: `u-${Date.now()}`, role: "user", content: goal, ...(opts.shown ? { display: opts.shown } : {}) };
+    const earlier = earlierNote(task.messages);
     const plan = [
-      { id: "control", label: "Get permission to use your screen", status: "active" },
-      { id: "agent", label: "Work on your screen", status: "pending" },
+      { id: "control", label: own ? "Open VetroAI's own browser" : "Get permission to use your screen", status: "active" },
+      { id: "agent", label: own ? "Work on the page" : "Work on your screen", status: "pending" },
       // Not "Ready for your review" — a completed task already renders a
       // banner with exactly that wording, so the two read as a duplicate.
       { id: "review", label: "Report what was done", status: "pending" }
@@ -909,19 +946,41 @@ export default function ComputerUI({ onClose, onUpgrade }) {
       }));
     };
 
-    let status = await desktop.getStatus();
-    if (!status?.enabled) status = await desktop.requestControl();
-    if (!status?.enabled) {
-      fail("Screen control wasn't approved, so VetroAI didn't touch your mouse or keyboard. Open the desktop companion and allow control when prompted, then try again.");
-      abortRef.current = null;
-      return;
+    if (own) {
+      // No screen control to ask for: this window can't reach the person's
+      // mouse, keyboard, files or other apps.
+      try {
+        await browser.start("Opening the page");
+      } catch (error) {
+        fail(`VetroAI's browser couldn't be opened: ${actionErrorText(error)}.`);
+        abortRef.current = null;
+        return;
+      }
+    } else {
+      let status = await desktop.getStatus();
+      if (!status?.enabled) status = await desktop.requestControl();
+      if (!status?.enabled) {
+        fail("Screen control wasn't approved, so VetroAI didn't touch your mouse or keyboard. Open the desktop companion and allow control when prompted, then try again.");
+        abortRef.current = null;
+        return;
+      }
     }
+    // Where the person is, when the task turns on it. Asked for alongside the
+    // first steps, never waited for before them.
+    // (An answer sent later goes on from the place the task itself came with.)
+    if (opts.place || !opts.carryOn) lastPlace.current = roundPlace(opts.place);
+    let place = null;
+    let area = "";
+    const placeAsked = !wantsPlace(goal) ? Promise.resolve() : (async () => {
+      place = lastPlace.current || roundPlace((await requestCurrentLocation()).location);
+      if (place) area = (await nearestPlaces({ places: [], ...place }, controller.signal))?.area || "";
+    })().catch(() => {});
     patchTask(taskId, t => ({ ...t, steps: t.steps.map((s, i) => i === 0 ? { ...s, status: "done" } : i === 1 ? { ...s, status: "active" } : s) }));
     // The screen glows and the pill says what VetroAI is doing, only while it
     // works; Stop there (or Ctrl+Shift+X) ends the run at once, as "Stopped".
     const setWorking = (label) => desktop.setWorking?.(true, label).catch(() => {});
     setWorking("Looking at the screen…");
-    const stopWatch = desktop.onStatus?.((s) => { if (!s?.enabled) controller.abort(); });
+    const stopWatch = window.vetroDesktop.onStatus?.((s) => { if (own ? s?.stopped : !s?.enabled) controller.abort(); });
     // VetroAI steps aside so the agent sees the desktop and its apps, not
     // VetroAI's own window (with its live copy of the screen inside it).
     if (desktop.stepAside) await desktop.stepAside().catch(() => {});
@@ -932,11 +991,25 @@ export default function ComputerUI({ onClose, onUpgrade }) {
     // and typing was the step that missed. A mail opens Gmail compose already
     // filled in, so the only click left is Send. WhatsApp is opened so the
     // search is of chats, not of the web.
-    const mailUrl = mailComposeUrl(goal);
-    const searchUrl = mailUrl ? "" : directBrowseUrl(goal);
+    const mailUrl = own ? "" : mailComposeUrl(goal);
+    const searchUrl = own || mailUrl ? "" : directBrowseUrl(goal);
     const openUrl = mailUrl || searchUrl;
     let openedWhatsApp = false;
-    if (openUrl && desktop.openApp) {
+    if (own) {
+      // Straight to the site. Carrying on, the page it stopped at is still
+      // open, with everything filled in so far.
+      const page = opts.carryOn ? await browser.look().catch(() => null) : null;
+      const first = page?.url ? "" : startPage(goal);
+      if (first) {
+        try {
+          await browser.act({ action: "open", url: first });
+          log.push(`Opened ${first}`);
+          said.push(`Opened ${first}`);
+        } catch (error) {
+          log.push(`Open ${first} — failed: ${actionErrorText(error)}`);
+        }
+      }
+    } else if (openUrl && desktop.openApp) {
       setWorking(mailUrl ? "Opening Gmail" : "Opening the search");
       try {
         await performDesktopAction(desktop, { action: "open", url: openUrl });
@@ -963,6 +1036,7 @@ export default function ComputerUI({ onClose, onUpgrade }) {
     // next screenshot showed any change, for spotting a run that is stuck.
     const history = [];
     let previousThumb = null;
+    let previousPage = "";
     // The model said it's finished: the next step looks at a fresh screenshot
     // before that is believed.
     let confirming = false;
@@ -973,7 +1047,7 @@ export default function ComputerUI({ onClose, onUpgrade }) {
     try {
       // "Open Notepad and write …" is open, then type. No screenshot, no model
       // call — that call is what died once the vision model used its daily cap.
-      const script = !openUrl && desktop.openApp ? scriptedDesktopPlan(goal) : null;
+      const script = !own && !openUrl && desktop.openApp ? scriptedDesktopPlan(goal) : null;
       const waJob = whatsAppJob(goal);
       const waSteps = !script && openedWhatsApp && waJob?.contact ? whatsAppSteps(waJob) : null;
       if (script) {
@@ -1031,24 +1105,30 @@ export default function ComputerUI({ onClose, onUpgrade }) {
       for (let step = 0; (step < MAX_AGENT_STEPS || confirming) && !outcome; step++) {
         if (controller.signal.aborted) throw new DOMException("Stopped", "AbortError");
 
-        const shotDataUrl = await desktop.screenshot();
+        // Its own browser also says what is on the page: each button, link
+        // and field by name, so nothing has to be aimed at.
+        const page = own ? await browser.look() : null;
+        const shotDataUrl = page ? page.image : await desktop.screenshot();
         // The pointer stays where it was until the next move, so it glides on from there.
-        setAgentView(prev => ({ taskId, screenshot: shotDataUrl, action: null, step: step + 1, target: prev?.taskId === taskId && !prev.done ? prev.target : null }));
+        setAgentView(prev => ({ taskId, own, screenshot: shotDataUrl, action: null, step: step + 1, target: prev?.taskId === taskId && !prev.done ? prev.target : null }));
         const [{ blob: shotBlob, scale: shotScale, width: shotWidth, height: shotHeight }, thumb] = await Promise.all([
           prepareScreenshotForModel(shotDataUrl),
           screenThumb(shotDataUrl),
         ]);
+        // Its own browser also shows changes a picture can't (further down the page).
+        const pageKey = page ? JSON.stringify([page.url, page.title, page.items.map(({ x, y, ...item }) => item)]) : "";
         // Did the last action change anything? The model is told, so a click
         // that missed isn't taken for one that worked.
         const last = history[history.length - 1];
         if (last && last.changed === null && thumb && previousThumb) {
-          last.changed = changedPixels(previousThumb, thumb) > UNCHANGED_AT_MOST;
+          last.changed = changedPixels(previousThumb, thumb) > UNCHANGED_AT_MOST || pageKey !== previousPage;
           if (!last.changed) {
             log[last.logIndex] += " — nothing on the screen changed";
             if (typeof last.saidIndex === "number") said[last.saidIndex] += " (nothing changed)";
           }
         }
         previousThumb = thumb;
+        previousPage = pageKey;
         if (isStuck(history)) {
           const tried = humanStep(history[history.length - 1].action).toLowerCase();
           outcome = { kind: "failed", summary: `the same step (${tried}) changed nothing three times, so it stopped instead of guessing.` };
@@ -1060,15 +1140,16 @@ export default function ComputerUI({ onClose, onUpgrade }) {
         const skippedCount = log.length - recentLog.length;
         const stepPrompt = [
           `Goal: ${goal}`,
+          earlier,
+          personNote({ memories, place, area }),
           GRID_INSTRUCTIONS,
-          ...(desktop.openApp ? [OPEN_INSTRUCTIONS] : []),
+          ...(own ? [BROWSER_INSTRUCTIONS] : [...(desktop.openApp ? [OPEN_INSTRUCTIONS] : []), TYPE_INSTRUCTIONS, TASK_INSTRUCTIONS, BLOCKER_INSTRUCTIONS]),
+          batchInstructions(own),
           EXPECT_INSTRUCTIONS,
-          TYPE_INSTRUCTIONS,
           FINISH_INSTRUCTIONS,
-          TASK_INSTRUCTIONS,
-          CHAT_INSTRUCTIONS,
-          GAME_INSTRUCTIONS,
-          BLOCKER_INSTRUCTIONS,
+          DECIDE_INSTRUCTIONS,
+          ...(own || wantsPlace(goal) ? [NEAREST_INSTRUCTIONS] : []),
+          ...situationNotes(goal),
           recentLog.length
             ? `${skippedCount ? `(${skippedCount} earlier step${skippedCount > 1 ? "s" : ""} omitted)\n` : ""}Most recent actions:\n${recentLog.map((line, i) => `${skippedCount + i + 1}. ${line}`).join("\n")}`
             : "No actions taken yet — this is the first step.",
@@ -1077,8 +1158,9 @@ export default function ComputerUI({ onClose, onUpgrade }) {
           appTaskNote(goal),
           // The last action is held to what the model said it would do.
           ...(confirming ? [CONFIRM_PROMPT] : [checkLastAction(history[history.length - 1])].filter(Boolean)),
-          "Reply with exactly one JSON action for the next step, per your instructions."
-        ].join("\n\n");
+          ...(page ? [`THE PAGE: ${page.title || "(no title)"} — ${page.url || "(nothing open yet)"}\nON THE PAGE:\n${itemList(page.items) || "(nothing to click yet; use the picture, or wait)"}`] : []),
+          "Reply with exactly one JSON object for the next step, per your instructions."
+        ].filter(Boolean).join("\n\n");
 
         const body = new FormData();
         // NOT "gemini" — public/gemini-puter-bridge.js globally intercepts any
@@ -1122,19 +1204,26 @@ export default function ComputerUI({ onClose, onUpgrade }) {
         const parsed = parseAgentAction(raw);
         if (!parsed) throw new Error("VetroAI didn't return a usable action, so it stopped rather than guess.");
         // A retyped field is replaced, not added to; a sum's × is typed as *.
-        const action = prepareTypeAction(normalizeKeyAction(parsed), history.map(h => h.action));
+        const chain = [];
+        for (const one of actionChain(parsed)) {
+          chain.push(withItem(prepareTypeAction(normalizeKeyAction(one), [...history.flatMap(h => h.chain || [h.action]), ...chain]), page?.items));
+        }
+        const action = chain[0];
 
         if (action.action === "done") {
           const failed = doneVerdict(action) === "failure";
           // The screen it just looked at already shows its last step working:
           // a second look is one more slow round trip for the same picture.
           const lastStep = history[history.length - 1];
-          const settled = !failed && !confirming && lastStep?.changed === true && step >= 2;
-          const description = failed ? `Stopped: ${action.summary || "it couldn't go on"}`
+          // (Its own browser waits for each action to finish, so the picture
+          // the model just judged is already a fresh one.)
+          const settled = !failed && !confirming && (own ? step >= 1 : lastStep?.changed === true && step >= 2);
+          const needs = failed ? String(action.needs || "").replace(/\s+/g, " ").trim().slice(0, 300) : "";
+          const description = needs ? `Needs from you: ${needs}` : failed ? `Stopped: ${action.summary || "it couldn't go on"}`
             : confirming || settled ? "Checked the screen: the goal is reached"
             : "Said the goal is reached — checking the screen again";
           log.push(description);
-          if (failed || confirming || settled) said.push(failed ? "Stopped" : "Checked the screen: done");
+          if (failed || confirming || settled) said.push(needs ? "Stopped to ask you for something" : failed ? "Stopped" : "Checked the screen: done");
           setAgentView(prev => (prev ? { ...prev, action: description, target: null } : prev));
           patchTask(taskId, t => ({
             ...t,
@@ -1142,7 +1231,7 @@ export default function ComputerUI({ onClose, onUpgrade }) {
             messages: t.messages.map(m => m.id === assistantId ? { ...m, content: renderLog(), screenRun: live() } : m),
             actionHistory: [...(t.actionHistory || []), { index: step + 1, description, screenshot: shotDataUrl }]
           }));
-          if (failed) outcome = { kind: "failed", summary: action.summary || "it couldn't go on." };
+          if (failed) outcome = { kind: "failed", summary: action.summary || (needs ? "" : "it couldn't go on."), needs };
           else if (confirming || settled) outcome = { kind: "done", summary: action.summary || "" };
           else {
             // Believed only when a fresh screenshot shows it too.
@@ -1170,22 +1259,40 @@ export default function ComputerUI({ onClose, onUpgrade }) {
         }
         replans = 0;
 
+        // Which of these places is nearest: measured on the map, and told to
+        // the model in the log for its next step.
+        if (action.action === "nearest") {
+          setWorking("Finding the nearest one");
+          said.push(humanStep(action));
+          log.push(describeAgentAction(action));
+          await Promise.race([placeAsked, new Promise(resolve => setTimeout(resolve, 15000))]);
+          const found = await nearestPlaces({ places: action.places, city: action.city, near: action.near, ...(place || {}) }, controller.signal).catch((error) => {
+            if (controller.signal.aborted) throw error;
+            return null;
+          });
+          log[log.length - 1] += nearestNote(found);
+          if (found?.places?.length) said[said.length - 1] = `Nearest to you${found.area ? ` (${found.area})` : ""}: ${found.places[0].name}, ${found.places[0].km} km`;
+          continue;
+        }
+
         // Described in the model's own grid coordinates: this line goes back to
         // it in "Most recent actions", and a scaled-up copy there gets repeated
         // and scaled again every step — clicks ran off the screen.
-        const description = describeAgentAction(action);
+        const description = chain.map(describeAgentAction).join(", then ");
         // Grid -> pixels of the image it saw -> real screenshot pixels.
-        const target = gridToPixels(action, shotWidth, shotHeight);
-        if (shotScale !== 1) {
-          for (const k of ["x", "y", "fromX", "fromY", "toX", "toY"]) if (typeof target[k] === "number") target[k] *= shotScale;
-        }
+        const toScreen = (a) => {
+          const out = gridToPixels(a, shotWidth, shotHeight);
+          if (shotScale !== 1) for (const k of ["x", "y", "fromX", "fromY", "toX", "toY"]) if (typeof out[k] === "number") out[k] *= shotScale;
+          return out;
+        };
 
         log.push(description);
-        said.push(humanStep(action));
+        said.push(chain.map(humanStep).map((s, i) => (i ? s.charAt(0).toLowerCase() + s.slice(1) : s)).join(", then "));
         if (narrate) narrateAction(description);
-        // Real screenshot-pixel-space target for the cursor marker overlay —
-        // undefined for actions with no coordinates (type/key/scroll),
-        // which just clears any marker left over from the previous step.
+        // Where the pointer is drawn on the live picture, in real screenshot
+        // pixels. None for actions with no place (a key, a scroll), which
+        // clears the one left from the step before.
+        const target = toScreen(typeof action.itemX === "number" ? { x: action.itemX, y: action.itemY } : action);
         const marker = typeof target.x === "number" && typeof target.y === "number"
           ? { x: target.x, y: target.y, naturalWidth: shotWidth * shotScale, naturalHeight: shotHeight * shotScale }
           : null;
@@ -1202,37 +1309,49 @@ export default function ComputerUI({ onClose, onUpgrade }) {
         }));
 
         setWorking(stepLabel(action, description));
-        // "Play a video about X": the top result is found here and opened
-        // playing, instead of the agent aiming at a thumbnail.
-        if (action.action === "open" && action.youtube && !target.url) {
-          target.url = await youTubeWatchUrl(String(action.youtube), controller.signal);
-          delete target.app;
-        }
         let result = null;
-        try {
-          result = await performDesktopAction(desktop, target);
-          actionErrors = 0;
-          if (result?.userMoved) log[log.length - 1] += USER_MOVED_NOTE;
-        } catch (error) {
-          if (isControlStopped(error) || controller.signal.aborted) throw new DOMException("Stopped", "AbortError");
-          // A key it can't press, a bad position: the model is told and tries
-          // another way, instead of the whole run ending on one refusal.
-          actionErrors++;
-          log[log.length - 1] += ` — failed: ${actionErrorText(error)}`;
-          said[said.length - 1] += " (didn't work)";
-          if (actionErrors >= MAX_ACTION_ERRORS) throw new Error(`${MAX_ACTION_ERRORS} actions in a row failed (last: ${actionErrorText(error)})`);
-          continue;
+        let failedAt = -1;
+        for (let n = 0; n < chain.length && failedAt < 0; n++) {
+          if (controller.signal.aborted) throw new DOMException("Stopped", "AbortError");
+          const act = toScreen(chain[n]);
+          // "Play a video about X": the top result is found here and opened
+          // playing, instead of the agent aiming at a thumbnail.
+          if (act.action === "open" && act.youtube && !act.url) {
+            act.url = await youTubeWatchUrl(String(act.youtube), controller.signal);
+            delete act.app;
+          }
+          try {
+            const done = await performDesktopAction(desktop, act);
+            result = done ?? result;
+            actionErrors = 0;
+            if (done?.userMoved && !log[log.length - 1].endsWith(USER_MOVED_NOTE)) log[log.length - 1] += USER_MOVED_NOTE;
+            // The next one is in the same form: a moment is enough for it.
+            if (!own && n < chain.length - 1) await new Promise(resolve => setTimeout(resolve, 150));
+          } catch (error) {
+            if (isControlStopped(error) || controller.signal.aborted) throw new DOMException("Stopped", "AbortError");
+            // A key it can't press, a bad position: the model is told and tries
+            // another way, instead of the whole run ending on one refusal.
+            failedAt = n;
+            actionErrors++;
+            const which = chain.length > 1 ? ` at "${describeAgentAction(chain[n])}"` : "";
+            const rest = n < chain.length - 1 ? "; the actions after it were not done" : "";
+            log[log.length - 1] += ` — failed${which}: ${actionErrorText(error)}${rest}`;
+            said[said.length - 1] += " (didn't work)";
+            if (actionErrors >= MAX_ACTION_ERRORS) throw new Error(`${MAX_ACTION_ERRORS} actions in a row failed (last: ${actionErrorText(error)})`);
+          }
         }
+        if (failedAt >= 0) continue;
         // A copy changes the clipboard, not the screen, and a wait is allowed
         // to change nothing: neither is checked for a change.
-        if (action.action !== "copy" && action.action !== "wait") history.push({ action, expect: action.expect, changed: null, logIndex: log.length - 1, saidIndex: said.length - 1 });
+        if (action.action !== "copy" && action.action !== "wait") history.push({ action, chain, expect: action.expect, changed: null, logIndex: log.length - 1, saidIndex: said.length - 1 });
         // Lets the model see what it actually copied on the next step, instead
         // of guessing blindly at what a Ctrl+C grabbed.
-        if (action.action === "copy" && result?.text) {
+        if (chain.some(a => a.action === "copy") && result?.text) {
           log.push(`Clipboard now contains: "${result.text.slice(0, 200)}"`);
         }
         // An app or a page needs a moment to appear; a keypress or a click less.
-        await new Promise(resolve => setTimeout(resolve, action.action === "open" ? 500 : 200));
+        // (Its own browser has already waited for the page.)
+        if (!own) await new Promise(resolve => setTimeout(resolve, action.action === "open" ? 500 : 200));
       }
 
       // Running out of steps is not finishing.
@@ -1242,7 +1361,7 @@ export default function ComputerUI({ onClose, onUpgrade }) {
         ...t,
         status: succeeded ? "completed" : "failed",
         steps: t.steps.map(s => s.id === "agent" ? { ...s, status: succeeded ? "done" : "failed" } : s.status === "active" || s.id === "review" ? { ...s, status: "done" } : s),
-        messages: t.messages.map(m => m.id === assistantId ? { ...m, content: finalMessage({ outcome: outcome.kind, summary: outcome.summary, steps: said }), screenRun: { outcome: outcome.kind, summary: outcome.summary, steps: [...said], goal }, finishedAt: Date.now() } : m)
+        messages: t.messages.map(m => m.id === assistantId ? { ...m, content: finalMessage({ outcome: outcome.kind, summary: outcome.summary, needs: outcome.needs, steps: said }), screenRun: { outcome: outcome.kind, summary: outcome.summary, ...(outcome.needs ? { needs: outcome.needs } : {}), steps: [...said], goal }, finishedAt: Date.now() } : m)
       }));
     } catch (error) {
       // Stop in the app, on the pill, or Ctrl+Shift+X: "Stopped", not a failure.
@@ -1259,7 +1378,10 @@ export default function ComputerUI({ onClose, onUpgrade }) {
       abortRef.current = null;
       stopWatch?.();
       // The glow goes, and VetroAI comes back to the front with what it did.
-      desktop.setWorking?.(false).catch(() => {});
+      // Its own browser is handed over as it is, ready for them to pay or sign
+      // in. A task from the phone doesn't take the front from whoever is here.
+      if (own) browser.finish(!opts.fromPhone && !controller.signal.aborted).catch(() => {});
+      else desktop.setWorking?.(false).catch(() => {});
       if (desktop.comeBack) desktop.comeBack().catch(() => {});
       // Leave the last frame on screen for a moment so you can see how it
       // ended, then clear it — an old screenshot lingering after the run is
@@ -1307,26 +1429,25 @@ export default function ComputerUI({ onClose, onUpgrade }) {
     event?.preventDefault();
     const prompt = (suggestion || query).trim();
     if (!prompt || running || starting) return;
-    // "do it now" after a screen run runs that goal again; a new goal after a
-    // screen run starts a task of its own (the old run's log is no context
-    // for it); everything else carries on the thread.
+    // "do it now" after a screen run runs that goal again; everything else
+    // stays in this chat too.
     const route = threadFor(activeTask, prompt);
-    const freshTask = () => {
-      const task = makeTask(prompt.slice(0, 54));
-      setTasks(prev => [task, ...prev]);
-      setActiveId(task.id);
-      return task;
-    };
-    const inThread = () => (route === "new" ? { task: freshTask() } : {});
+    // The answer to what the last run asked for ("9876543210, 21"), or a word
+    // on what it chose ("make it a sleeper"): that job goes on from there.
+    const carried = hasDesktop && !files.length ? carriedOnGoal(activeTask, prompt) : "";
+    if (carried) {
+      runComputerAgent(carried, { shown: prompt, carryOn: true });
+      return;
+    }
     if (route === "continue" && hasDesktop && !files.length) {
       const goal = lastGoal(activeTask);
       if (activeTask.kind === "screen" || screenControl || wantsScreenControl(goal)) {
-        runComputerAgent(goal, { shown: prompt });
+        runComputerAgent(goal, { shown: prompt, carryOn: true });
         return;
       }
     }
     if (screenControl && hasDesktop) {
-      runComputerAgent(prompt, inThread());
+      runComputerAgent(prompt);
       return;
     }
     // In the desktop app, an ask to work the computer ("open telegram", "go to
@@ -1335,7 +1456,7 @@ export default function ComputerUI({ onClose, onUpgrade }) {
     // answer it could only describe doing it. Only a plain "play X on
     // YouTube" keeps its one-step shortcut below.
     if (hasDesktop && !files.length && !youTubeShortcut(prompt, YOUTUBE_REQUEST) && wantsScreenControl(prompt)) {
-      runComputerAgent(prompt, inThread());
+      runComputerAgent(prompt);
       return;
     }
     // YouTube is excluded deliberately: that path opens the video itself, so
@@ -1372,7 +1493,7 @@ export default function ComputerUI({ onClose, onUpgrade }) {
       setStarting(true);
       const decision = await decideScreenTask(API, prompt).finally(() => setStarting(false));
       if (decision.screen && hasDesktop) {
-        runComputerAgent(prompt, inThread());
+        runComputerAgent(prompt);
         return;
       }
       if (decision.screen && !directBrowseUrl(prompt)) {
@@ -1384,7 +1505,7 @@ export default function ComputerUI({ onClose, onUpgrade }) {
       setPendingAction(prompt);
       return;
     }
-    execute(prompt, "", inThread());
+    execute(prompt);
   };
 
   const stopTask = () => abortRef.current?.abort();
@@ -1443,6 +1564,10 @@ export default function ComputerUI({ onClose, onUpgrade }) {
   // Requests this tab left for the desktop app; not picked up again here.
   const leftForDesktop = useRef(new Set());
 
+  // The task list as it is now: a request can wait on the server before it starts.
+  const tasksRef = useRef(tasks);
+  useEffect(() => { tasksRef.current = tasks; }, [tasks]);
+
   const startDispatch = async (d) => {
     const fail = (error) => { releaseHostRun(); return updateDispatch(uid, d.id, { status: "failed", error }).catch(() => {}); };
     // A browser tab can't work the screen. With the desktop app online on
@@ -1456,6 +1581,21 @@ export default function ComputerUI({ onClose, onUpgrade }) {
         return;
       }
     }
+    // Every task from the phone runs in one chat, so an answer or a correction
+    // sent from there carries on the job it is about.
+    const thread = tasksRef.current.find(t => t.dispatchThread);
+    const again = isFollowUp(d.text || "") && thread?.kind === "screen" ? lastGoal(thread) : "";
+    const carried = hasDesktop ? carriedOnGoal(thread, d.text || "") || again : "";
+    // Anything that has to work the computer itself: apps, sites, tabs,
+    // folders, live booking and shopping pages, YouTube. The patterns catch
+    // the usual wording; the server's judge reads the rest, however it was
+    // put on the phone ("pull up spotify", "chrome la weather paaru"), and is
+    // asked while the request is being taken, not after.
+    const researchJob = !carried && isResearchFileRequest(d.text || "");
+    const webSearch = Boolean(directBrowseUrl(d.text || ""));
+    const knownScreen = Boolean(carried) || (!researchJob && (YOUTUBE_REQUEST.test(d.text || "") || (webSearch && hasDesktop)));
+    const judged = knownScreen || researchJob || webSearch ? Promise.resolve({ screen: knownScreen }) : decideScreenTask(API, d.text || "");
+    judged.catch(() => {});
     const claimed = await claimDispatch(uid, d.id, deviceId).catch(() => null);
     if (!claimed) { releaseHostRun(); return; }
     const prompt = claimed.text;
@@ -1466,23 +1606,20 @@ export default function ComputerUI({ onClose, onUpgrade }) {
       await updateDispatch(uid, d.id, { status: "awaiting_approval", approvalReason: "This may open, send, post, buy, delete or change something for you." }).catch(() => {});
       return;
     }
-    // Anything that has to work the computer itself: apps, sites, tabs,
-    // folders, live booking and shopping pages, YouTube. The patterns catch
-    // the usual wording; the server's judge reads the rest, however it was
-    // put on the phone ("pull up spotify", "chrome la weather paaru").
-    const researchJob = isResearchFileRequest(prompt);
-    const webSearch = Boolean(directBrowseUrl(prompt));
-    let wantsScreen = !researchJob && (YOUTUBE_REQUEST.test(prompt) || (webSearch && hasDesktop));
-    if (!researchJob && !webSearch && !wantsScreen) wantsScreen = (await decideScreenTask(API, prompt)).screen;
+    const wantsScreen = (await judged).screen;
+    const goal = carried || prompt;
+    // A job on a website runs in VetroAI's own browser, which needs no
+    // control of this computer, so nobody has to be here to allow it.
+    const own = hasDesktop && Boolean(window.vetroDesktop.browser) && isOwnBrowserJob(goal);
     // With control off, the computer asks "Allow this time / Block", as it does
     // for location, and the phone shows that it is waiting on that answer.
-    let control = hasDesktop && wantsScreen ? await window.vetroDesktop.getStatus().catch(() => null) : null;
+    let control = hasDesktop && wantsScreen && !own ? await window.vetroDesktop.getStatus().catch(() => null) : null;
     // Control this task's OK turned on goes off again when the task ends.
     let grantedForTask = false;
     const cancelledMeanwhile = () => Boolean(remoteRef.current?.find(x => x.id === d.id)?.cancelRequested);
     if (wantsScreen) {
       if (!hasDesktop) return fail("This needs mouse and keyboard control, which only the VetroAI desktop app can do — not a browser tab. Turn on Accept tasks in the desktop app, then send it again.");
-      if (!control?.enabled) {
+      if (!own && !control?.enabled) {
         if (!window.vetroDesktop.allowForDispatch) return fail("This desktop app is too old to ask for screen control. Update VetroAI on your computer, then send this again.");
         await updateDispatch(uid, d.id, { status: "running", progress: "Waiting for you to allow screen control on your computer" }).catch(() => {});
         control = await window.vetroDesktop.allowForDispatch(prompt).catch(() => null);
@@ -1499,15 +1636,19 @@ export default function ComputerUI({ onClose, onUpgrade }) {
       }
     }
     if (!(await allowRun())) return fail("This week's Computer tasks are used up, so your computer didn't run this. VetroAI Pro has many more.");
-    const task = { ...makeTask(prompt.slice(0, 54)), dispatchId: d.id };
-    setTasks(prev => [task, ...prev]);
+    const task = dispatchTask(tasksRef.current, d.id, makeTask);
+    setTasks(prev => [task, ...prev.filter(t => t.id !== task.id)]);
     setActiveId(task.id);
     hostRun.current = { id: d.id, taskId: task.id };
-    await updateDispatch(uid, d.id, { status: "running", taskId: task.id, progress: "Starting…" }).catch(() => {});
+    // Not waited for: writes from here reach the phone in order. Where the
+    // phone was is for this run only, so it isn't left on the request.
+    updateDispatch(uid, d.id, { status: "running", taskId: task.id, progress: "Starting…", ...(claimed.place ? { place: null } : {}) }).catch(() => {});
     try {
       // runComputerAgent steps VetroAI aside, so the agent sees the apps.
       if (researchJob) await startResearchTask(prompt, { task, preApproved: true });
-      else if (control?.enabled && !YOUTUBE_REQUEST.test(prompt)) await runComputerAgent(prompt, { task, preApproved: true });
+      else if (wantsScreen && (own || control?.enabled) && (carried || !YOUTUBE_REQUEST.test(prompt))) {
+        await runComputerAgent(goal, { task, preApproved: true, fromPhone: true, place: claimed.place, ...(carried ? { shown: prompt, carryOn: true } : {}) });
+      }
       else await execute(prompt, "", { task, files: [], preApproved: true });
     } finally {
       if (grantedForTask) window.vetroDesktop.disableControl().catch(() => {});
@@ -2138,7 +2279,7 @@ export default function ComputerUI({ onClose, onUpgrade }) {
                               run={message.screenRun}
                               live={running && message.id === activeTask.messages[activeTask.messages.length - 1]?.id}
                               canRetry={hasDesktop && !running && message.id === activeTask.messages[activeTask.messages.length - 1]?.id}
-                              onRetry={() => runComputerAgent(message.screenRun.goal || lastGoal(activeTask), { shown: "Try again" })}
+                              onRetry={() => runComputerAgent(message.screenRun.goal || lastGoal(activeTask), { shown: "Try again", carryOn: true })}
                             />
                           : message.role === "assistant" && message.run
                           ? <ResearchRun message={message} live={running && message.id === activeTask.messages[activeTask.messages.length - 1]?.id} renderReport={(md) => <TaskReply content={md} />} />
@@ -2164,7 +2305,7 @@ export default function ComputerUI({ onClose, onUpgrade }) {
                     <div className="mb-4 pb-4 border-b border-stone-100">
                       <div className="flex items-center justify-between mb-2">
                         <span className="text-[11px] font-semibold uppercase tracking-wider text-stone-500">
-                          {agentView.done ? "Screen — last frame" : "Watching your screen"}
+                          {agentView.done ? "Screen — last frame" : agentView.own ? "VetroAI's own browser" : "Watching your screen"}
                         </span>
                         <span className="text-[10px] text-stone-400">Step {agentView.step}</span>
                       </div>

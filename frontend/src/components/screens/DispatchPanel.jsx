@@ -5,6 +5,7 @@ import {
   Ban, Check, CheckCircle2, Clock3, Copy, Laptop, Link2, Loader2, Monitor, QrCode, RotateCw, Send, ShieldAlert, Smartphone, Trash2, TriangleAlert, X,
 } from "lucide-react";
 import QRCode from "qrcode";
+import { roundPlace, wantsPlace } from "../../lib/ownBrowser";
 import { announcePhone, forgetDevice, removeDispatch, sendDispatch, updateDispatch, watchDevices, watchDispatches } from "../../lib/dispatch";
 import { watchAuthState } from "../../lib/firebaseAuth";
 import {
@@ -21,6 +22,20 @@ const EXAMPLES = [
   "Build a simple landing page for my bakery, “Sweet Crumbs”",
   "Open Notepad and write my shopping list: milk, eggs, bread",
 ];
+
+// Where this phone is, to about 100 m, or null: refused, off, or too slow to
+// be worth holding the task for.
+function whereAmI() {
+  if (!navigator.geolocation) return null;
+  return new Promise((resolve) => {
+    const late = setTimeout(() => resolve(null), 12000);
+    navigator.geolocation.getCurrentPosition(
+      ({ coords }) => { clearTimeout(late); resolve(roundPlace({ lat: coords.latitude, lng: coords.longitude })); },
+      () => { clearTimeout(late); resolve(null); },
+      { enableHighAccuracy: false, timeout: 8000, maximumAge: 10 * 60 * 1000 },
+    );
+  });
+}
 
 function notify(title, body) {
   try {
@@ -205,7 +220,10 @@ export default function DispatchPanel({ uid, deviceId, accepting, onAcceptingCha
     try {
       if (typeof Notification !== "undefined" && Notification.permission === "default") Notification.requestPermission().catch?.(() => {});
       const from = /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) ? "From your phone" : isComputer ? "From this computer" : "From your browser";
-      await sendDispatch(uid, { text: task, target, from });
+      // "The nearest boarding point" is nearest to this phone, so its place
+      // goes along, only for a task that turns on it.
+      const place = wantsPlace(task) ? await whereAmI() : null;
+      await sendDispatch(uid, { text: task, target, from, place });
       setText("");
     } catch (err) {
       setError(err.message);

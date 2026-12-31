@@ -148,6 +148,30 @@ Phone (under 1024px): no Code or Design; the + menu has only files and Camera
 translate. PC: no Camera translate; + has files, Create image and Doodle
 (`polish.css`, `PlusMenu.jsx`). Everything else is on both.
 
+## Computer and Dispatch: its own browser, and it decides (owner's request)
+
+- **A job on a website** (`isOwnBrowserJob` in `frontend/src/lib/ownBrowser.js`)
+  runs in VetroAI's own browser window in the desktop app (1.5.0 on,
+  `desktop/agentBrowser.cjs`), with a mouse and keyboard of its own: the
+  person's mouse does nothing to it, and no screen permission is asked. Their
+  own apps, their Chrome, Gmail, WhatsApp and YouTube stay on their screen; a
+  click there takes the real pointer for an instant and puts it back
+  (`ownMouse.cjs`, Windows).
+- Passwords, card numbers, CVV, PIN and OTP boxes are refused in code. It never pays.
+- **Fast:** the page's buttons and fields are given by number, several actions
+  go in one reply (`then`), the reply is acted on the moment its JSON is whole,
+  and a screen step on the backend never searches the web.
+- **It decides:** it gets the person's memories, their place (sent by the phone
+  only for tasks that turn on it, about 100 m) and the chat so far. Gender
+  comes from what they said, else from the name, and every choice is listed in
+  the summary. It stops only for what it can't know, in `needs`.
+- **Nearest boarding point:** `POST /api/maps/nearest` (`nearestPlaces.js`) measures it.
+- **One chat:** every Dispatch task runs in the "Dispatch" chat
+  (`dispatchTask`); an answer to `needs`, or a correction, carries the same job
+  on (`carriedOnGoal`).
+Tested in `frontend/test/ownBrowser.test.js`, `agentBrowser.test.js`,
+`dispatchThread.test.js`, `backend/test/nearestPlaces.test.js`.
+
 ## Maths is solved with a program, fast (owner's request)
 
 A maths problem (`isMathsProblem`) gets `MATH_FAST_PROMPT`: think briefly,

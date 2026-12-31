@@ -45,14 +45,13 @@ export function youTubeShortcut(prompt = "", pattern) {
  * Where a message should go when a task is already open.
  * - "continue": a follow-up; run the last goal again (the screen agent when
  *   that goal was a screen run).
- * - "new": a fresh goal after a screen run, which starts a task of its own;
- *   a chat reply in that thread would read the old run's log as context.
- * - "same": anything else carries on the thread as before.
+ * - "same": anything else stays in this chat, a new goal after a screen run
+ *   too. That used to start a chat of its own, so replies turned up somewhere
+ *   new each time (chatContext keeps the old run's log out of what is read).
  */
 export function threadFor(task, prompt) {
   if (!task || !(task.messages || []).length) return "same";
   if (isFollowUp(prompt) && lastGoal(task)) return "continue";
-  if (task.kind === "screen" && task.status !== "running") return "new";
   return "same";
 }
 
@@ -67,9 +66,11 @@ export function humanStep(action = {}) {
   const aim = expect ? ` — to see ${expect.charAt(0).toLowerCase()}${expect.slice(1)}` : "";
   switch (action.action) {
     case "open": return action.youtube ? `Played “${TIDY(action.youtube).slice(0, 60)}” on YouTube` : `Opened ${TIDY(action.app || action.url)}`;
-    case "click": return `${action.double ? "Double-clicked" : action.button === "right" ? "Right-clicked" : "Clicked"}${aim || " on the screen"}`;
+    case "click": return `${action.double ? "Double-clicked" : action.button === "right" ? "Right-clicked" : "Clicked"}${action.item ? ` “${TIDY(action.item).slice(0, 60)}”` : aim || " on the screen"}`;
     case "move": return "Moved the pointer";
     case "type": return `Typed “${TIDY(action.text).slice(0, 60)}”`;
+    case "select": return `Chose “${TIDY(action.option).slice(0, 60)}”`;
+    case "nearest": return "Measured which place is nearest to you";
     case "paste": return action.text ? `Pasted “${TIDY(action.text).slice(0, 60)}”` : "Pasted";
     case "key": {
       const keys = [...(action.modifiers || []), action.key].filter(Boolean).map((k) => {
