@@ -1,0 +1,127 @@
+/* The home screen on a festival day (FestivalHome.jsx). Everything is scoped
+   to main.is-festive, which App.jsx sets only while an empty chat shows the
+   festival look; without it the page is exactly the normal one.
+
+   The words and icons on the painting take their colours from the painting
+   (data-tone), not from the app's light or dark theme. The message box and
+   everything else keep the theme. */
+
+main.is-festive {
+  --fest-title: #9a6a22;
+  --fest-text: #4b3016;
+  --fest-sky: #fdf3df;
+  --fest-halo: rgba(255, 250, 238, .85);
+  background: var(--fest-sky) !important;
+}
+main.is-festive[data-tone="dark"] {
+  --fest-title: #ffe2a6;
+  --fest-text: #fff4e2;
+  --fest-halo: rgba(20, 16, 40, .55);
+}
+main.is-festive[data-festival="holi"] { --fest-title: #70371a; --fest-text: #57331f; --fest-sky: #fdf5e8; }
+main.is-festive[data-festival="tamil-new-year"] { --fest-title: #97650f; --fest-sky: #fbf2d8; }
+main.is-festive[data-festival="pongal"] { --fest-title: #a9581c; --fest-text: #5a3411; --fest-sky: #fdf1d7; }
+main.is-festive[data-festival="christmas"] { --fest-title: #85601f; --fest-text: #3f3a30; --fest-sky: #fbf6ea; }
+main.is-festive[data-festival="new-year"] { --fest-title: #f5d79a; --fest-sky: #14234a; }
+main.is-festive[data-festival="new-year-eve"] { --fest-title: #ffe0a8; --fest-sky: #4a3a72; }
+main.is-festive[data-festival="diwali"] { --fest-sky: #6f4a55; --fest-halo: rgba(48, 22, 22, .6); }
+
+.fest-scene { position: absolute; inset: 0; z-index: 0; overflow: hidden; pointer-events: none; opacity: 0; transition: opacity .6s ease; }
+.fest-scene.is-ready { opacity: 1; }
+.fest-scene img { width: 100%; height: 100%; max-width: none; object-fit: cover; object-position: 50% 40%; user-select: none; }
+
+.fest-scene[data-shape="tall"] img { object-position: 50% 15%; }
+
+/* ── On top of the painting ─────────────────────────────────────────────── */
+main.is-festive > .chat-header.chat-header {
+  z-index: 5;
+  --ink: #26211b; --ink-2: #3a332a; --ink-3: #5d5346; --ink-4: #5d5346; --bg-elevated: #fff;
+  background: transparent !important; border-color: transparent !important; box-shadow: none !important;
+  backdrop-filter: none !important; -webkit-backdrop-filter: none !important;
+}
+main.is-festive > .chat-header::after { display: none !important; }
+main.is-festive .fest-content { z-index: 1; }
+/* The switch and the tools sit on soft glass, so they read over a garland or a roof. */
+main.is-festive .chat-header .vetro-mode-switch,
+main.is-festive .chat-header .vetro-mode-chat-pill {
+  background: rgba(255, 252, 246, .62);
+  backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+  box-shadow: 0 2px 12px -4px rgba(40, 24, 8, .35);
+  color: var(--ink) !important; border-radius: 999px;
+}
+main.is-festive .chat-header .claude-sb-icon-btn.claude-sb-icon-btn {
+  color: #33291d !important;
+  background: rgba(255, 252, 246, .58) !important;
+  backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+}
+main.is-festive .chat-header .claude-sb-icon-btn.claude-sb-icon-btn:hover,
+main.is-festive .chat-header .claude-sb-icon-btn.claude-sb-icon-btn:focus-visible { background: rgba(255, 255, 255, .88) !important; }
+main.is-festive[data-tone="dark"] .chat-header .claude-sb-icon-btn.claude-sb-icon-btn {
+  color: #fff !important; background: rgba(18, 14, 34, .42) !important;
+}
+main.is-festive[data-tone="dark"] .chat-header .claude-sb-icon-btn.claude-sb-icon-btn:hover,
+main.is-festive[data-tone="dark"] .chat-header .claude-sb-icon-btn.claude-sb-icon-btn:focus-visible { background: rgba(18, 14, 34, .66) !important; }
+main.is-festive .chat-header .active-space-pill { background: rgba(255, 252, 246, .9) !important; }
+
+/* ── The greeting ───────────────────────────────────────────────────────── */
+.fest-greeting { position: relative; display: flex; flex-direction: column; align-items: center; padding: 0 12px; }
+/* A breath of the sky's colour behind the words, for screens where the
+   painting reaches in under them. */
+.fest-greeting::before {
+  content: ""; position: absolute; inset: -34px -30px; z-index: -1; border-radius: 50%;
+  background: radial-gradient(closest-side, var(--fest-halo), transparent);
+}
+main.is-festive[data-tone="dark"] .fest-greeting::before { opacity: .75; }
+.fest-title {
+  margin: 0; color: var(--fest-title); font-family: var(--font-serif); font-weight: 500;
+  font-size: clamp(34px, 4.1vw, 60px); line-height: 1.12; letter-spacing: -.01em; text-wrap: balance;
+}
+.fest-native {
+  margin: 8px 0 0; color: var(--fest-text); font-size: clamp(18px, 1.9vw, 27px); font-weight: 500; line-height: 1.4;
+  font-family: "Noto Serif Devanagari", "Noto Serif Tamil", "Noto Sans Devanagari", "Noto Sans Tamil", "Nirmala UI", "Kohinoor Devanagari", "Tamil Sangam MN", sans-serif;
+}
+.fest-ornament { width: min(300px, 74%); height: auto; margin: 12px 0 10px; color: var(--fest-title); overflow: visible; }
+.fest-message { margin: 0; color: var(--fest-text); font-size: clamp(15px, 1.2vw, 18px); line-height: 1.5; text-wrap: balance; }
+main.is-festive[data-tone="dark"] .fest-title,
+main.is-festive[data-tone="dark"] .fest-message,
+main.is-festive[data-tone="dark"] .fest-count { text-shadow: 0 1px 14px rgba(16, 10, 34, .55); }
+
+.fest-count { display: flex; align-items: baseline; justify-content: center; gap: 12px; margin: 0 0 8px; color: var(--fest-text); }
+.fest-count-time { font-family: var(--font-serif); font-size: clamp(28px, 2.7vw, 40px); line-height: 1.1; font-variant-numeric: tabular-nums lining-nums; }
+.fest-count-time i { font-style: normal; opacity: .6; padding: 0 2px; }
+.fest-count-label { font-size: 15px; opacity: .92; }
+
+main.is-festive .fc-reminder { background: rgba(255, 252, 246, .92); color: #33291d; margin-top: 14px; }
+
+/* A narrow chat on a tablet: the words and the box go up into the open sky,
+   and the scene is seen below them. (Phones dock the box at the bottom.) */
+@media (min-width: 769px) {
+  .fest-scene[data-shape="tall"] ~ .fest-content .vetro-empty,
+  .fest-scene[data-shape="square"] ~ .fest-content .vetro-empty { margin-top: 0 !important; padding-top: clamp(10px, 3vh, 44px); }
+  .fest-scene[data-shape="tall"] ~ .fest-content .vetro-empty-greeting,
+  .fest-scene[data-shape="square"] ~ .fest-content .vetro-empty-greeting { margin-top: 16px; }
+}
+
+/* ── Phones ─────────────────────────────────────────────────────────────── */
+@media (max-width: 768px) {
+  /* The words go in the open sky; the scene is under them, above the box. */
+  main.is-festive .vetro-empty-greeting { flex-direction: column; justify-content: flex-start; padding-top: clamp(24px, 7vh, 74px); }
+  .fest-title { font-size: clamp(30px, 8.6vw, 40px); }
+  .fest-native { margin-top: 5px; font-size: clamp(16px, 4.7vw, 21px); }
+  .fest-ornament { width: min(230px, 64%); margin: 9px 0 7px; }
+  .fest-message { font-size: 14.5px; max-width: 310px; }
+}
+@media (max-width: 768px) and (max-height: 600px) {
+  .fest-ornament { display: none; }
+}
+@media (max-width: 360px) {
+  /* Four tools and the Chat label don't fit beside each other on the smallest phones. */
+  .chat-header .fest-toggle { display: none !important; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fest-scene { transition: none; }
+}
+@media (max-height: 520px) {
+  .fest-ornament { display: none; }
+  .fest-message { margin-top: 6px; }
+}

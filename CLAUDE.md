@@ -148,6 +148,22 @@ Phone (under 1024px): no Code or Design; the + menu has only files and Camera
 translate. PC: no Camera translate; + has files, Create image and Doodle
 (`polish.css`, `PlusMenu.jsx`). Everything else is on both.
 
+## Festival looks on the home screen (owner's request)
+
+The empty chat dresses up by itself for New Year's Eve (with a countdown), New
+Year, Pongal, Holi, Tamil New Year, Diwali and Christmas, and goes back to
+normal by itself. Dates and words: `frontend/src/lib/festivals.js` (Holi and
+Diwali are listed to 2050); midnight check: `hooks/useFestival.js`; look:
+`components/FestivalHome.jsx` / `.css`, scoped to `main.is-festive`.
+- See any look on any day with `?festival=diwali` (the ids are in festivals.js).
+- The paintings hold no text or buttons; those are always the real app on top.
+  Each has a `wide`, `square` and `tall` (phone) version in
+  `src/assets/festivals/`, picked by the chat area's own size, and only the one
+  shown is downloaded.
+- Not in a chat, incognito or DeepSearch. The small icon in the top bar turns
+  the look off for that celebration.
+Tested in `frontend/test/festivals.test.js`.
+
 ## Maths is solved with a program, fast (owner's request)
 
 A maths problem (`isMathsProblem`) gets `MATH_FAST_PROMPT`: think briefly,
