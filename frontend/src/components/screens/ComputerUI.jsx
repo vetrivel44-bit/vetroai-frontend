@@ -33,14 +33,14 @@ import { SHEET_INSTRUCTIONS, deckInput, isResearchFileRequest, sheetInput, sheet
 import { settleResearch } from "../../lib/research";
 import { mergeBrowseEvent } from "../../lib/browseLog";
 import {
-  CONFIRM_PROMPT, FINISH_INSTRUCTIONS, GRID_INSTRUCTIONS, OPEN_INSTRUCTIONS, EXPECT_INSTRUCTIONS, USER_MOVED_NOTE, checkLastAction, MAX_ACTION_ERRORS, STEP_RETRY_DELAYS_MS, THUMB, UNCHANGED_AT_MOST, actionErrorText, changedPixels, describeAgentAction,
-  directBrowseUrl, scriptedDesktopPlan, doneVerdict, finalMessage, grayscale, screenMovedOn, waitForHandsOff, gridToPixels, isControlStopped, isStuck, normalizeKeyAction, parseAgentAction, performDesktopAction, prepareTypeAction, TYPE_INSTRUCTIONS, retryableStatus, stepLabel,
+  ACTION_ONLY_PROMPT, CONFIRM_PROMPT, FINISH_INSTRUCTIONS, GRID_INSTRUCTIONS, OPEN_INSTRUCTIONS, EXPECT_INSTRUCTIONS, USER_MOVED_NOTE, checkLastAction, KEEP_GOING_NOTE, MAX_ACTION_ERRORS, MAX_MOUSE_EXCUSES, MAX_UNREADABLE_REPLIES, STEP_RETRY_DELAYS_MS, THUMB, UNCHANGED_AT_MOST, actionErrorText, blamesMouse, changedPixels, describeAgentAction,
+  directBrowseUrl, scriptedDesktopPlan, doneVerdict, finalMessage, grayscale, screenMovedOn, gridToPixels, isControlStopped, isStuck, normalizeKeyAction, parseAgentAction, performDesktopAction, prepareTypeAction, TYPE_INSTRUCTIONS, retryableStatus, stepLabel,
   youtubePlayQuery, mailComposeUrl, whatsAppJob, whatsAppSteps, appTaskNote,
   TASK_INSTRUCTIONS, BLOCKER_INSTRUCTIONS, situationNotes,
 } from "../../lib/screenAgent";
 import {
   BROWSER_INSTRUCTIONS, DECIDE_INSTRUCTIONS, NEAREST_INSTRUCTIONS, actionChain, batchInstructions, browserHands, carriedOnGoal, chatContext, earlierNote,
-  isOwnBrowserJob, itemList, personNote, roundPlace, startPage, wantsPlace, withItem,
+  asksHere, isOwnBrowserJob, itemList, personNote, roundPlace, startPage, wantsPlace, withItem,
 } from "../../lib/ownBrowser";
 import { DESKTOP_CONTROL_REQUEST, LIVE_BROWSE_REQUEST, decideScreenTask, wantsScreenControl } from "../../lib/screenIntent";
 import { humanStep, isFollowUp, lastGoal, threadFor, youTubeShortcut } from "../../lib/computerRouting";
@@ -895,6 +895,7 @@ export default function ComputerUI({ onClose, onUpgrade, memories = [] }) {
   // gate — approving it there is what lets any of computer:* IPC calls succeed at
   // all, and Ctrl+Shift+X always stops it immediately regardless of this loop.
   const lastPlace = useRef(null);
+  const placeHere = useRef(null);
   const runComputerAgent = async (goal, opts = {}) => {
     if (!opts.preApproved && !(await allowRun())) return;
     // A job on a website is done in VetroAI's own browser window, with a mouse
@@ -946,6 +947,18 @@ export default function ComputerUI({ onClose, onUpgrade, memories = [] }) {
       }));
     };
 
+    if (opts.place || !opts.carryOn) lastPlace.current = roundPlace(opts.place);
+    if (!lastPlace.current && !placeHere.current && asksHere(goal, opts)) {
+      const stopped = new Promise(resolve => controller.signal.addEventListener("abort", () => resolve(null), { once: true }));
+      const found = await Promise.race([requestCurrentLocation(), stopped]);
+      if (!found) {
+        fail("Stopped.");
+        abortRef.current = null;
+        return;
+      }
+      placeHere.current = roundPlace(found.location);
+    }
+
     if (own) {
       // No screen control to ask for: this window can't reach the person's
       // mouse, keyboard, files or other apps.
@@ -965,14 +978,16 @@ export default function ComputerUI({ onClose, onUpgrade, memories = [] }) {
         return;
       }
     }
-    // Where the person is, when the task turns on it. Asked for alongside the
-    // first steps, never waited for before them.
+    // Where the person is, when the task turns on it. The phone sends its own.
+    // Here it is asked for before the work starts, once, and only when they
+    // asked for something near them: a question in the middle covered the
+    // screen being worked on.
     // (An answer sent later goes on from the place the task itself came with.)
-    if (opts.place || !opts.carryOn) lastPlace.current = roundPlace(opts.place);
+    // It is set above, before anything is opened.
     let place = null;
     let area = "";
     const placeAsked = !wantsPlace(goal) ? Promise.resolve() : (async () => {
-      place = lastPlace.current || roundPlace((await requestCurrentLocation()).location);
+      place = lastPlace.current || placeHere.current;
       if (place) area = (await nearestPlaces({ places: [], ...place }, controller.signal))?.area || "";
     })().catch(() => {});
     patchTask(taskId, t => ({ ...t, steps: t.steps.map((s, i) => i === 0 ? { ...s, status: "done" } : i === 1 ? { ...s, status: "active" } : s) }));
@@ -1040,9 +1055,11 @@ export default function ComputerUI({ onClose, onUpgrade, memories = [] }) {
     // The model said it's finished: the next step looks at a fresh screenshot
     // before that is believed.
     let confirming = false;
+    let unreadable = 0; // replies in a row that weren't an action
     let outcome = null; // { kind: "done" | "failed", summary }
     let actionErrors = 0;
     let replans = 0;
+    let mouseExcuses = 0;
 
     try {
       // "Open Notepad and write …" is open, then type. No screenshot, no model
@@ -1159,6 +1176,7 @@ export default function ComputerUI({ onClose, onUpgrade, memories = [] }) {
           // The last action is held to what the model said it would do.
           ...(confirming ? [CONFIRM_PROMPT] : [checkLastAction(history[history.length - 1])].filter(Boolean)),
           ...(page ? [`THE PAGE: ${page.title || "(no title)"} — ${page.url || "(nothing open yet)"}\nON THE PAGE:\n${itemList(page.items) || "(nothing to click yet; use the picture, or wait)"}`] : []),
+          unreadable ? ACTION_ONLY_PROMPT : "",
           "Reply with exactly one JSON object for the next step, per your instructions."
         ].filter(Boolean).join("\n\n");
 
@@ -1202,13 +1220,26 @@ export default function ComputerUI({ onClose, onUpgrade, memories = [] }) {
         }
         const raw = await readStream(response, taskId, assistantId, "", null, { quiet: true });
         const parsed = parseAgentAction(raw);
-        if (!parsed) throw new Error("VetroAI didn't return a usable action, so it stopped rather than guess.");
+        if (!parsed) {
+          // Words instead of an action: nothing was done, so it is asked again
+          // with a fresh look before the run is given up.
+          if (++unreadable > MAX_UNREADABLE_REPLIES) throw new Error("VetroAI didn't return a usable action, so it stopped rather than guess.");
+          continue;
+        }
+        unreadable = 0;
         // A retyped field is replaced, not added to; a sum's × is typed as *.
         const chain = [];
         for (const one of actionChain(parsed)) {
           chain.push(withItem(prepareTypeAction(normalizeKeyAction(one), [...history.flatMap(h => h.chain || [h.action]), ...chain]), page?.items));
         }
         const action = chain[0];
+
+        // "The user is moving the mouse, so I stopped" isn't an ending.
+        if (blamesMouse(action) && mouseExcuses < MAX_MOUSE_EXCUSES) {
+          mouseExcuses++;
+          log.push(KEEP_GOING_NOTE);
+          continue;
+        }
 
         if (action.action === "done") {
           const failed = doneVerdict(action) === "failure";
@@ -1242,18 +1273,13 @@ export default function ComputerUI({ onClose, onUpgrade, memories = [] }) {
         }
         confirming = false;
 
-        // The person used the mouse (or the screen changed) while this step
-        // was being planned: it was planned on a screen that is gone. Wait
-        // for them to let go, then look again, instead of carrying it out.
-        // At most twice in a row, so a playing video can't hold it forever.
-        if (action.action !== "wait" && replans < 2 && await screenMovedOn(desktop, thumb, screenThumb)) {
+        // The screen itself changed while this step was being planned (the
+        // person opened or closed something): look again at once and go on
+        // from there. Their mouse moving is no reason to, and it never waits
+        // for them. Once in a row, so a playing video can't hold it up.
+        if (action.action !== "wait" && replans < 1 && await screenMovedOn(desktop, thumb, screenThumb)) {
           replans++;
-          setWorking("Paused — you're using the mouse");
-          setAgentView(prev => (prev ? { ...prev, action: "Paused while you use the mouse — it looks again when you stop", target: null } : prev));
-          await waitForHandsOff(desktop, { aborted: () => controller.signal.aborted });
-          log.push("Not done: the person at the computer used the mouse meanwhile, so the screen was looked at again");
-          said.push("Waited while you used the mouse, then looked again");
-          patchTask(taskId, t => ({ ...t, messages: t.messages.map(m => m.id === assistantId ? { ...m, content: renderLog(), screenRun: live() } : m) }));
+          log.push(`${describeAgentAction(action)} — not done yet: the screen changed just before it. Go by this new picture and carry on`);
           setWorking("Looking at the screen…");
           continue;
         }

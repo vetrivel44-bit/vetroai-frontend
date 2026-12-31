@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  actionChain, batchInstructions, carriedOnGoal, chatContext, earlierNote, isOwnBrowserJob, itemList, personNote, roundPlace, startPage, wantsPlace, withItem,
+  actionChain, asksHere, batchInstructions, carriedOnGoal, chatContext, earlierNote, isOwnBrowserJob, itemList, personNote, roundPlace, startPage, wantsPlace, withItem,
 } from "../src/lib/ownBrowser.js";
 import { describeAgentAction, finalMessage, isStuck, parseAgentAction, performDesktopAction, prepareTypeAction, situationNotes } from "../src/lib/screenAgent.js";
 
@@ -132,6 +132,12 @@ test("location is used only for a task that turns on it, and never exactly", () 
   assert.deepEqual(roundPlace({ lat: 12.923456, lng: 80.127891 }), { lat: 12.923, lng: 80.128 });
   assert.equal(roundPlace(null), null);
   assert.equal(roundPlace({ lat: null, lng: null }), null);
+});
+
+test("the computer asks for its location only when something near was asked for, by the person at it", () => {
+  assert.equal(asksHere("book bus ticket from Musiri to Bangalore and stop at the payment page"), false, "a bus alone is no reason to ask");
+  assert.equal(asksHere("book a bus, choose the nearest boarding point"), true);
+  assert.equal(asksHere("book a bus, choose the nearest boarding point", { fromPhone: true }), false);
 });
 
 test("a chat reply reads what came of a screen run, not its steps", () => {

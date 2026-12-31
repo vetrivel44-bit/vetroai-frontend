@@ -165,6 +165,16 @@ translate. PC: no Camera translate; + has files, Create image and Doodle
   only for tasks that turn on it, about 100 m) and the chat so far. Gender
   comes from what they said, else from the name, and every choice is listed in
   the summary. It stops only for what it can't know, in `needs`.
+- **A step isn't a chat message:** the notes written for chat messages (about
+  VetroAI, maths, letters) are never added to a `computer_use` prompt, or the
+  model introduces itself instead of acting. A reply that isn't an action is
+  asked for again twice before the task stops.
+- **Their mouse never stops it**, on any desktop app version: no pause, no "you
+  used the mouse". Only a screen that really changed is looked at again, at
+  once (`screenMovedOn`); giving up because of the mouse is refused (`blamesMouse`).
+- **No questions in the middle:** the PC asks for its location only before the
+  work starts, and only for "nearest" or "near me" (`asksHere`), never for a
+  task from the phone.
 - **Nearest boarding point:** `POST /api/maps/nearest` (`nearestPlaces.js`) measures it.
 - **One chat:** every Dispatch task runs in the "Dispatch" chat
   (`dispatchTask`); an answer to `needs`, or a correction, carries the same job
