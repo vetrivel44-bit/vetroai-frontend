@@ -107,6 +107,9 @@ function firstJsonObject(text) {
         }
       }
     }
+    // Still being written (or cut off): an action inside its "then" list is a
+    // later step, never the one to do now.
+    if (depth > 0 && /^\{\s*"/.test(text.slice(i))) return null;
   }
   return null;
 }

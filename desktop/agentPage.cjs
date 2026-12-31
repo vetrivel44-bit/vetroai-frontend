@@ -202,7 +202,7 @@ const PAGE_SCRIPT = `(() => {
     }
     return document.scrollingElement ? moves(document.scrollingElement) : false;
   };
-  state.size = () => ({ width: innerWidth, height: innerHeight, dpr: devicePixelRatio || 1 });
+  state.size = () => ({ width: innerWidth, height: innerHeight, dpr: devicePixelRatio || 1, left: scrollX, top: scrollY });
   // Out of the way for a screenshot: moving it must not look like the page changed.
   state.hidePointer = (hide) => { const p = document.getElementById("vetro-pointer"); if (p) p.style.display = hide ? "none" : "block"; };
   window.__vetro = state;

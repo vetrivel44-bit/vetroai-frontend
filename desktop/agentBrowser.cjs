@@ -325,9 +325,11 @@ function createAgentBrowser({ onClosed = () => {}, icon } = {}) {
       await inPage("hidePointer(true)").catch(() => {});
       let data;
       try {
+        // The clip is measured from the top of the page, not of the window: at
+        // 0, 0 a page scrolled down gave a picture of its top, or a blank one.
         // One picture pixel for each of the page's own, whatever the display's scaling.
-        const { width, height, dpr } = await inPage("size()");
-        ({ data } = await withLimit(send("Page.captureScreenshot", { format: "jpeg", quality: 72, clip: { x: 0, y: 0, width, height, scale: 1 / dpr }, captureBeyondViewport: false }), 8000, "The page took too long to show."));
+        const { width, height, dpr, left, top } = await inPage("size()");
+        ({ data } = await withLimit(send("Page.captureScreenshot", { format: "jpeg", quality: 72, clip: { x: left, y: top, width, height, scale: 1 / dpr }, captureBeyondViewport: false }), 8000, "The page took too long to show."));
       } finally {
         await inPage("hidePointer(false)").catch(() => {});
       }

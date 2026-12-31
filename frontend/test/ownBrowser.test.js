@@ -46,6 +46,13 @@ test("several actions in one reply, only as far as they are safe to do blind", (
   assert.deepEqual(actionChain(null), []);
 });
 
+test("a reply still arriving is never read as one of its later steps", () => {
+  const whole = '{"action": "type", "id": 1, "text": "Chennai", "then": [{"action": "type", "id": 2, "text": "Madurai"}, {"action": "click", "id": 3}], "expect": "x"}';
+  for (let n = 1; n < whole.length; n++) assert.equal(parseAgentAction(whole.slice(0, n)), null, whole.slice(0, n));
+  assert.equal(parseAgentAction(whole).text, "Chennai");
+  assert.equal(parseAgentAction(`Next {I think} I'll type. ${whole}`).id, 1);
+});
+
 test("the examples in the prompt are actions that can be read", () => {
   for (const own of [true, false]) {
     const chain = actionChain(parseAgentAction(batchInstructions(own)));
