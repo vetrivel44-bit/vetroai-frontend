@@ -84,6 +84,10 @@ export function parseAgentAction(text) {
   return out;
 }
 
+/** How often a reply that isn't an action is asked for again before stopping. */
+export const MAX_UNREADABLE_REPLIES = 2;
+export const ACTION_ONLY_PROMPT = "Your last reply was not an action, so nothing was done. Don't introduce yourself or explain: look at the picture and reply with only the one JSON object for the next step.";
+
 function firstJsonObject(text) {
   for (let i = 0; i < text.length; i++) {
     if (text[i] !== "{") continue;

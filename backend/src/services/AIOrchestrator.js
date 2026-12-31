@@ -1111,7 +1111,8 @@ How to use them:
     // "Ur name" came back as the history of the ancient city of Ur. The
     // answers about VetroAI come from ABOUT VETROAI in the system prompt.
     const isGreeting = /^\s*(hi|hello|hey|greetings|good morning|good afternoon|good evening|yo)[.,!?\s]*$/i.test(userQuery) || isSmallTalk(userQuery);
-    const isIdentityQuestion = isAboutSelf(userQuery);
+    // (A screen step isn't a chat message: its instructions may name VetroAI.)
+    const isIdentityQuestion = !isComputerUse && isAboutSelf(userQuery);
     // "in tamil", "in short", "give eg", "y?": the last answer again, another
     // way. Searched, "in tamil" found pages about the Tamil language.
     const isRedo = isFollowUpRequest(userQuery);
@@ -1435,7 +1436,7 @@ How to use them:
     if (exactNote) promptExtras += `\n\n${exactNote}`;
     // Solved with a program, not minutes of thinking (MATH_FAST_PROMPT).
     const codeRounds = params._codeRounds || 0;
-    const mathFast = !voiceMode && !options?.drawing && !params._codeRanAlready && codeRounds === 0 && council.isMathsProblem(userQuery)
+    const mathFast = !voiceMode && !isComputerUse && !options?.drawing && !params._codeRanAlready && codeRounds === 0 && council.isMathsProblem(userQuery)
       && !isDocumentRequest(params.systemPrompt) && !(params.fileNames || []).length;
     if (mathFast) promptExtras += `\n\n${MATH_FAST_PROMPT}`;
     const messageNote = thisMessageNote(userQuery);
@@ -1505,6 +1506,11 @@ How to use them:
       logger.info("AIOrchestrator.autoLive", { reqId, kinds: autoLiveKinds, used: live.map((r) => r.kind) });
     }
     if (FLASHCARDS_REQUEST.test(userQuery || "") && !formatGuide.includes("[FLASHCARDS]")) promptExtras += FLASHCARDS_PROMPT;
+    // A screen-control step is pages of instructions, not something a person
+    // said, and its reply is one action. Read as a chat message, "What VetroAI
+    // remembers about them" was taken for a question about VetroAI: the model
+    // introduced itself instead of acting, and the task stopped.
+    if (isComputerUse) promptExtras = "";
     const finalSysPrompt = await this.buildSystemPrompt(mode, { userQuery, followUp: isFollowUp, webContext, memories, customInstructions: params.systemPrompt, clock: params.clock, researched }) + promptExtras;
     const voiceSysPrompt = voiceMode
       ? await this.buildSystemPrompt(mode, { voice: true, userQuery, followUp: isFollowUp, webContext, memories, customInstructions: params.systemPrompt, clock: params.clock }) + promptExtras
@@ -1997,7 +2003,7 @@ How to use them:
         // A date, a remainder or a letter-by-letter rule the model counted
         // itself: put the computed value in (exactFacts.js). No model call.
         try {
-          const exact = correctAnswer(userQuery, finalText);
+          const exact = isComputerUse ? null : correctAnswer(userQuery, finalText);
           if (exact && exact !== finalText) {
             this.sendVetroEvent(res, "content_replace", { find: finalText, replace: exact });
             finalText = exact;

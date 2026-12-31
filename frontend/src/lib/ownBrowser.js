@@ -141,6 +141,14 @@ const PLACE_WANTED = /\b(?:near(?:est|by|er)?|closest|close to me|around me|boar
 /** Does the task turn on where the person is? */
 export const wantsPlace = (goal = "") => PLACE_WANTED.test(String(goal));
 
+const NEAREST_WANTED = /\b(?:near(?:est|by|er)?|closest|close to me|around me|my (?:place|area|location)|where i am)\b/i;
+/**
+ * Should this computer ask for its location? Only when the person is at it and
+ * asked for something near them. "Bus" alone isn't that, and a task from the
+ * phone brings the phone's place: nobody may be there to answer a question.
+ */
+export const asksHere = (goal = "", { fromPhone = false } = {}) => !fromPhone && NEAREST_WANTED.test(String(goal));
+
 /** A position worth keeping with a task: about 100 m, no finer. */
 export function roundPlace(place) {
   const lat = Number(place?.lat);
@@ -154,7 +162,7 @@ export function personNote({ memories = [], place = null, area = "", now = new D
   const facts = (memories || []).map((m) => line(m, 200)).filter(Boolean).slice(-40);
   const lines = [`Today is ${now.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric" })}, ${now.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}.`];
   if (place) lines.push(`Where they are now: ${area ? `${area} ` : ""}(${place.lat}, ${place.lng}).`);
-  if (facts.length) lines.push("What VetroAI remembers about them (use only what this task needs):", ...facts.map((f) => `- ${f}`));
+  if (facts.length) lines.push("Known about them (use only what this task needs):", ...facts.map((f) => `- ${f}`));
   return `ABOUT THE PERSON\n${lines.join("\n")}`;
 }
 

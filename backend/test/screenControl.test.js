@@ -123,3 +123,33 @@ test("a screen-control step never searches the web, reads a horoscope or tells t
   assert.equal(calls.length, 1, calls.join("\n"));
   assert.match(calls[0], /generativelanguage/);
 });
+
+// "What VetroAI remembers about them" was read as a question about VetroAI:
+// the model was told to answer it in a sentence, introduced itself, and every
+// Computer task stopped with "didn't return a usable action".
+test("a screen step's own words are never read as a chat message", async (t) => {
+  const providerManager = require("../src/services/ProviderManager");
+  const step = [
+    "Goal: open the calculator and solve 3x + 5 = 20, then write it backwards. What is your name? Teach me how you did it.",
+    "ABOUT THE PERSON\nWhat VetroAI remembers about them (use only what this task needs):\n- Name is Asha",
+    "Reply with exactly one JSON object for the next step, per your instructions.",
+  ].join("\n\n");
+  let sent = null;
+  const saved = {};
+  const patch = { getBestProvider: () => "gemini", getAvailableProviders: () => ["gemini"], isConfigured: (n) => n === "gemini", updateMetrics: () => {}, suspendProvider: () => {},
+    getAdapter: () => ({ generateStream: async (messages) => {
+      sent = messages;
+      return (async function* () { yield `data: ${JSON.stringify({ choices: [{ delta: { content: '{"action":"wait","seconds":1}' } }] })}\n`; yield "data: [DONE]\n"; })();
+    } }) };
+  for (const [k, v] of Object.entries(patch)) { saved[k] = providerManager[k]; providerManager[k] = v; }
+  t.after(() => Object.assign(providerManager, saved));
+  const written = [];
+  const res = { locals: {}, write: (s) => { written.push(String(s)); return true; }, end() {}, flush() {}, on() {}, writableEnded: false };
+  const messages = [{ role: "user", content: step, images: [{ data: "AAAA", mimeType: "image/jpeg" }] }];
+  await orchestrator.processRequest("t", { mode: "computer_use", provider: "auto", messages, options: {}, hasAttachments: true }, res);
+  assert.ok(sent, "the step was sent");
+  const system = sent.find((m) => m.role === "system").content;
+  assert.match(system, /screen-control agent/);
+  assert.doesNotMatch(system, /\[THIS MESSAGE\]|\[MATHS PROBLEM|\[NO SOURCES|run_code/);
+  assert.match(written.join(""), /"action/);
+});
