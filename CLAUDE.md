@@ -172,6 +172,11 @@ translate. PC: no Camera translate; + has files, Create image and Doodle
 - **Their mouse never stops it**, on any desktop app version: no pause, no "you
   used the mouse". Only a screen that really changed is looked at again, at
   once (`screenMovedOn`); giving up because of the mouse is refused (`blamesMouse`).
+- **It never goes round in circles** (`loopWatch.js`): scrolling on and on, up
+  and down, or back to the same screen is warned about, then refused, then
+  ends the task with the reason. A task that is scrolling ("scroll my feed")
+  may. It sees one picture a step, so it keeps notes (`note` in its reply,
+  `noteBook`) of what it saw; without them it went back to look again.
 - **No questions in the middle:** the PC asks for its location only before the
   work starts, and only for "nearest" or "near me" (`asksHere`), never for a
   task from the phone.
@@ -180,7 +185,7 @@ translate. PC: no Camera translate; + has files, Create image and Doodle
   (`dispatchTask`); an answer to `needs`, or a correction, carries the same job
   on (`carriedOnGoal`).
 Tested in `frontend/test/ownBrowser.test.js`, `agentBrowser.test.js`,
-`dispatchThread.test.js`, `backend/test/nearestPlaces.test.js`.
+`dispatchThread.test.js`, `loopWatch.test.js`, `backend/test/nearestPlaces.test.js`.
 
 ## Festival looks on the home screen (owner's request)
 

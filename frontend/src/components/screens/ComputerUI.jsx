@@ -42,6 +42,7 @@ import {
   BROWSER_INSTRUCTIONS, DECIDE_INSTRUCTIONS, NEAREST_INSTRUCTIONS, actionChain, batchInstructions, browserHands, carriedOnGoal, chatContext, earlierNote,
   asksHere, isOwnBrowserJob, itemList, personNote, roundPlace, startPage, wantsPlace, withItem,
 } from "../../lib/ownBrowser";
+import { NOTE_INSTRUCTIONS, loopWatch, noteBook } from "../../lib/loopWatch";
 import { DESKTOP_CONTROL_REQUEST, LIVE_BROWSE_REQUEST, decideScreenTask, wantsScreenControl } from "../../lib/screenIntent";
 import { humanStep, isFollowUp, lastGoal, threadFor, youTubeShortcut } from "../../lib/computerRouting";
 import ScreenRunCard from "./ScreenRunCard";
@@ -1060,6 +1061,8 @@ export default function ComputerUI({ onClose, onUpgrade, memories = [] }) {
     let actionErrors = 0;
     let replans = 0;
     let mouseExcuses = 0;
+    const notes = noteBook(); // what it saw on screens that are gone
+    const loops = loopWatch(goal); // scrolling on and on, or going round in circles
 
     try {
       // "Open Notepad and write …" is open, then type. No screenshot, no model
@@ -1163,6 +1166,7 @@ export default function ComputerUI({ onClose, onUpgrade, memories = [] }) {
           ...(own ? [BROWSER_INSTRUCTIONS] : [...(desktop.openApp ? [OPEN_INSTRUCTIONS] : []), TYPE_INSTRUCTIONS, TASK_INSTRUCTIONS, BLOCKER_INSTRUCTIONS]),
           batchInstructions(own),
           EXPECT_INSTRUCTIONS,
+          NOTE_INSTRUCTIONS,
           FINISH_INSTRUCTIONS,
           DECIDE_INSTRUCTIONS,
           ...(own || wantsPlace(goal) ? [NEAREST_INSTRUCTIONS] : []),
@@ -1176,6 +1180,8 @@ export default function ComputerUI({ onClose, onUpgrade, memories = [] }) {
           // The last action is held to what the model said it would do.
           ...(confirming ? [CONFIRM_PROMPT] : [checkLastAction(history[history.length - 1])].filter(Boolean)),
           ...(page ? [`THE PAGE: ${page.title || "(no title)"} — ${page.url || "(nothing open yet)"}\nON THE PAGE:\n${itemList(page.items) || "(nothing to click yet; use the picture, or wait)"}`] : []),
+          notes.text(),
+          loops.warning(),
           unreadable ? ACTION_ONLY_PROMPT : "",
           "Reply with exactly one JSON object for the next step, per your instructions."
         ].filter(Boolean).join("\n\n");
@@ -1227,6 +1233,7 @@ export default function ComputerUI({ onClose, onUpgrade, memories = [] }) {
           continue;
         }
         unreadable = 0;
+        notes.add(parsed.note);
         // A retyped field is replaced, not added to; a sum's × is typed as *.
         const chain = [];
         for (const one of actionChain(parsed)) {
@@ -1272,6 +1279,13 @@ export default function ComputerUI({ onClose, onUpgrade, memories = [] }) {
           continue;
         }
         confirming = false;
+
+        const judged = loops.judge(chain, { thumb, page: pageKey, lastChanged: history[history.length - 1]?.changed ?? null });
+        if (!judged.ok) {
+          log.push(`${chain.map(describeAgentAction).join(", then ")} — ${judged.note}`);
+          if (judged.stop) outcome = { kind: "failed", summary: `${judged.stop} Tell me what to choose, or what to look for, and I'll go on from here.` };
+          continue;
+        }
 
         // The screen itself changed while this step was being planned (the
         // person opened or closed something): look again at once and go on
