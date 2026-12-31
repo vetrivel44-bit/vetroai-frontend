@@ -55,7 +55,7 @@ const SAME_SCREEN = Math.round(THUMB.width * THUMB.height * 0.004);
 
 const near = (n) => (Number.isFinite(Number(n)) && n !== "" && n != null ? Math.round(Number(n) / 30) : "");
 const signature = (chain) => JSON.stringify(chain.filter((a) => !idle(a)).map((a) => [
-  a.action, a.id ?? "", (a.places || []).join("|"), ...(a.id === undefined ? [near(a.x), near(a.y)] : []), String(a.text ?? "").trim(), String(a.key ?? "").toUpperCase(), a.option ?? "", a.url ?? a.app ?? "", a.action === "scroll" ? Math.sign(Number(a.amount) || 1) : "",
+  a.action, a.id ?? "", (a.places || []).join("|"), ...(a.id === undefined ? [near(a.x), near(a.y)] : []), String(a.text ?? "").trim(), String(a.key ?? "").toUpperCase(), a.option ?? "", a.url ?? a.app ?? a.to ?? "", a.action === "scroll" ? Math.sign(Number(a.amount) || 1) : "",
 ]));
 
 export const SCROLL_WARNING = "You have been scrolling for several steps. Don't go on looking for something better: a list like this can go on for ever. Pick the best of what you have already seen, or use the page's search box, filter or sort.";

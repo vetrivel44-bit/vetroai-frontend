@@ -1,4 +1,6 @@
 import test from "node:test";
+import { tabsNote } from "../src/lib/ownBrowser.js";
+import { busyWait } from "../src/lib/screenAgent.js";
 import assert from "node:assert/strict";
 import {
   actionChain, asksHere, batchInstructions, carriedOnGoal, chatContext, earlierNote, isOwnBrowserJob, itemList, personNote, roundPlace, startPage, wantsPlace, withItem,
@@ -148,10 +150,23 @@ test("a chat reply reads what came of a screen run, not its steps", () => {
 
 test("chat and game rules go only where they belong", () => {
   assert.equal(situationNotes("book a bus to Salem").length, 0);
-  assert.equal(situationNotes("chat with Ravi on whatsapp").length, 1);
   assert.equal(situationNotes("play chess and win").length, 1);
 });
 
 test("the same text in another field still replaces only that field", () => {
   assert.equal(prepareTypeAction({ action: "type", id: 5, text: "25" }, [{ action: "type", id: 4, text: "25" }]).clear, true);
+});
+
+test("tabs are offered only where the desktop app has them", () => {
+  assert.equal(tabsNote(undefined), "", "1.5.1 and before");
+  const note = tabsNote([{ id: 1, title: "Form", url: "https://a.example/", on: false }, { id: 3, title: "Bus times", url: "https://b.example/", on: true }]);
+  assert.match(note, /1\. Form — https:\/\/a\.example\/\n3\. Bus times — https:\/\/b\.example\/ ← you are here/);
+  assert.equal(describeAgentAction({ action: "tab", to: 1 }), "Go to tab 1");
+});
+
+test("a busy moment is waited out, a real limit isn't", () => {
+  assert.equal(busyWait(new Error("VetroAI Fast is rate limited right now. Try again in about 30 seconds, or pick another model.")), 30000);
+  assert.equal(busyWait(new TypeError("Failed to fetch")), 12000);
+  assert.equal(busyWait(new Error("You've used today's messages. Upgrade your plan.")), 0);
+  assert.equal(busyWait(new Error("Computer control is disabled.")), 0);
 });

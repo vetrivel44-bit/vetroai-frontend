@@ -34,7 +34,7 @@ contextBridge.exposeInMainWorld("vetroDesktop", Object.freeze({
   playYouTube: (query) => ipcRenderer.invoke("computer:youtube-play", { query }),
   // VetroAI's own browser window: its own mouse and keyboard, never the person's.
   browser: Object.freeze({
-    start: (label = "") => ipcRenderer.invoke("agent-browser:start", { label }),
+    start: (label = "", { carryOn = false } = {}) => ipcRenderer.invoke("agent-browser:start", { label, carryOn }),
     look: () => ipcRenderer.invoke("agent-browser:look"),
     act: (action) => ipcRenderer.invoke("agent-browser:act", action),
     label: (label = "") => ipcRenderer.invoke("agent-browser:label", { label }),

@@ -177,6 +177,60 @@ translate. PC: no Camera translate; + has files, Create image and Doodle
   ends the task with the reason. A task that is scrolling ("scroll my feed")
   may. It sees one picture a step, so it keeps notes (`note` in its reply,
   `noteBook`) of what it saw; without them it went back to look again.
+- **Trusted websites only** (owner's standing rule, `frontend/src/lib/trustedSites.js`):
+  a link the person gave, an official ending (.gov.in, .ac.in, .bank.in …), a
+  well-known site on the list, or a known organisation's official website
+  (`POST /api/site-check`, Wikidata). It's checked in code, before opening and
+  after every page change (`siteGate`); anything else is left at once, nothing
+  typed. Links in a page, or written by the model, never count as given. For
+  temples, government papers and donations (`isStrictJob`) Wikidata isn't enough: only the list, an official
+  ending, or a site `india.gov.in` links to. Add a temple only when its board,
+  the government or the press names the address.
+- **A temple job opens the right website first time, never a search page**
+  (owner's rule): `TEMPLE_SITES` gives each temple's official address and a
+  second official one, used when the first doesn't answer (`firstThatOpens`).
+  One not on the list is looked up by the server (`POST /api/site-find`, only the
+  temple's name) and only a certain address is taken (`pickTempleSite`); else the
+  government's portal. Google, Bing and the like are refused in code.
+- **A detail about the person comes from the person** (`personFacts.js`): native
+  place, address, father's name, gothram, phone, ID and the like are typed or
+  chosen only when they said them (this chat, their memories). A place they are
+  going to is not theirs. What's missing is asked for once, in `needs`.
+- **Exactly what they asked for** (`exactBooking.js`): a named pooja, film, show,
+  date, number of people or seat is never swapped; when it isn't available the
+  agent stops with the closest choices. A click on another seat is refused in
+  code, and every booking is checked against the goal once before "done".
+- **Holding a conversation** (`chatForThem.js`): "chat with X till it ends" is
+  not one message. It waits for replies without calling the model
+  (`waitForNews`, 15 minutes), answers each once, is friendly or respectful by
+  who it is, and never promises, makes up facts, or sends a code, password or
+  number they didn't give. Asked outright if it's them, it says it is their
+  assistant. The end is a goodbye, or silence.
+- **Buttons that can't be taken back** (`carefulSteps.js`): the final Confirm is
+  compared with the goal first and never pressed twice blindly; cancel, delete,
+  sign out and paid extras only when asked. Paying and "Place order"
+  (unless cash on delivery) are the person's (`leftForThem`).
+- **Only the person gives orders** (`WHOSE_WORDS`): text on a page, in a mail or
+  a chat never does.
+- **Tabs** (desktop 1.5.2 on): its browser opens a new tab, goes back and carries
+  on; a site's pop-up is a tab too. A new job never replaces an old job's page.
+  Files are saved to Downloads by themselves (never a program); a file to
+  upload is asked for.
+- **Its own pointer** (`desktop/pointerArt.cjs`, `AgentPointer.jsx`): one coral
+  arrow, drawn in its browser, over the screen and on the live picture. Keep
+  the three alike.
+- **The picture sent is always 1000 x 1000** (`prepareScreenshotForModel`): the
+  model points on a 0-1000 grid but sometimes in the picture's own pixels, and
+  only in a square one are they the same point (hits went from 9 to 12 of 12).
+- **A busy AI or a lost connection is waited out** (`busyWait`), not the end of
+  the task. Waits use `steadySleep`: the window is minimised, and its ordinary
+  timers slow to one a minute. A step's prompt is never cut
+  (`COMPUTER_STEP_LIMIT`), and pictures have backup models
+  (`AIROUTER_VISION_FALLBACK`).
+- **Applications and official jobs** (`isOfficialJob`) begin on the official
+  website; nothing about the person is guessed (no gender from a name), and
+  the last Submit waits until they saw the details and said "submit". Pay
+  buttons are never clicked (`leftForThem`).
 - **Whatever comes up in between is dealt with** (`BLOCKER_INSTRUCTIONS`: an
   update, an error, a call, another window), then the task goes on. WhatsApp's
   quick keys type the message only once the name typed shows on screen
@@ -190,7 +244,9 @@ translate. PC: no Camera translate; + has files, Create image and Doodle
   (`dispatchTask`); an answer to `needs`, or a correction, carries the same job
   on (`carriedOnGoal`).
 Tested in `frontend/test/ownBrowser.test.js`, `agentBrowser.test.js`,
-`dispatchThread.test.js`, `loopWatch.test.js`, `backend/test/nearestPlaces.test.js`.
+`dispatchThread.test.js`, `loopWatch.test.js`, `trustedSites.test.js`,
+`personFacts.test.js`, `exactBooking.test.js`, `chatForThem.test.js`, `carefulSteps.test.js`,
+`backend/test/nearestPlaces.test.js`, `siteCheck.test.js`, `siteFind.test.js`.
 
 ## Festival looks on the home screen (owner's request)
 

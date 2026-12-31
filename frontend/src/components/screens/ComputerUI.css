@@ -1159,19 +1159,31 @@ aside .cw-folder-tool { padding: 9px 10px; }
 
 /* The agent's pointer over the live screen: glides to each new point. */
 .agent-pointer {
-  transition: left .45s cubic-bezier(.65, 0, .35, 1), top .45s cubic-bezier(.65, 0, .35, 1);
+  transition: left .42s cubic-bezier(.5, 0, .2, 1), top .42s cubic-bezier(.62, .05, .3, 1);
   will-change: left, top;
 }
-.agent-pointer-ring {
-  position: absolute; left: -7px; top: -7px; width: 14px; height: 14px;
-  border-radius: 99px; border: 1.5px solid rgba(17, 17, 17, .55);
-  opacity: 0; animation: agent-click .6s ease-out .45s 1 both;
+.agent-pointer-halo {
+  position: absolute; left: -14px; top: -13px; width: 44px; height: 44px; border-radius: 50%;
+  background: radial-gradient(circle, rgba(240, 132, 92, .42), rgba(217, 119, 87, .16) 46%, transparent 70%);
+  animation: agent-breathe 2.4s ease-in-out infinite;
 }
+.agent-pointer-arrow {
+  position: absolute; left: -2.5px; top: -2.5px; transform-origin: 2.5px 2.5px;
+  filter: drop-shadow(0 2px 3px rgba(60, 20, 5, .38));
+}
+.agent-pointer-arrow.is-click { animation: agent-press .24s ease-out .42s 1; }
+.agent-pointer-ring {
+  position: absolute; left: -17px; top: -17px; width: 34px; height: 34px;
+  border-radius: 50%; border: 2px solid rgba(217, 119, 87, .95);
+  opacity: 0; animation: agent-click .55s cubic-bezier(.2, .7, .3, 1) .42s 1 both;
+}
+@keyframes agent-breathe { 0%, 100% { opacity: .55; transform: scale(.9); } 50% { opacity: 1; transform: scale(1.08); } }
+@keyframes agent-press { 35% { transform: scale(.8); } }
 @keyframes agent-click {
-  0% { opacity: .8; transform: scale(.4); }
-  100% { opacity: 0; transform: scale(1.8); }
+  0% { opacity: .95; transform: scale(.25); }
+  100% { opacity: 0; transform: scale(1.35); }
 }
 @media (prefers-reduced-motion: reduce) {
   .agent-pointer { transition: none; }
-  .agent-pointer-ring { animation: none; }
+  .agent-pointer-halo, .agent-pointer-arrow.is-click, .agent-pointer-ring { animation: none; }
 }

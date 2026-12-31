@@ -17,7 +17,7 @@ export const GRID = 1000;
  * How the step prompt explains coordinates to the model. It wins over the
  * server's own prompt, which a server not yet updated may still say pixels in.
  */
-export const GRID_INSTRUCTIONS = `Coordinates are on a 0-${GRID} grid over the screenshot, not pixels, whatever else you were told about them: x = 0 is its left edge and x = ${GRID} its right edge; y = 0 is its top and y = ${GRID} its bottom. Point at the centre of what you want to click.`;
+export const GRID_INSTRUCTIONS = `Coordinates are on a 0-${GRID} grid over the screenshot, not pixels, whatever else you were told about them: x = 0 is its left edge and x = ${GRID} its right edge; y = 0 is its top and y = ${GRID} its bottom. Point at the centre of what you want to click. (The picture is the whole screen squeezed to 1000 x 1000, so shapes look a little narrow or tall.)`;
 
 /**
  * Added to the step prompt when the desktop app can open apps itself
@@ -36,17 +36,13 @@ export const FINISH_INSTRUCTIONS = `Finish the whole goal yourself, every part o
 /** An app or a site: open it once, then do the task there, as fast as a sure click allows. */
 export const TASK_INSTRUCTIONS = `An app or a website: open it in one step, then do the task on that screen and nowhere else. Do not search for instructions and do not stop until the task is visibly finished. The person may use their own mouse while you work: that is never a reason to stop, wait or ask. A click goes to the place you give it, wherever the mouse is, so find the control in this picture and carry on.`;
 
-/** A conversation, not one message. "Send this" stays a single send. */
-export const CHAT_INSTRUCTIONS = `Chatting with a person (the goal says chat, talk, or keep replying — not a single "send this message"): send one short, friendly, polite reply in their language, then "wait" and look again. When their new reply is on screen, answer that reply the same way. Do not repeat a message already sent, and do not message anyone else. Stop when they say goodbye, or after two waits with no new reply. A goal that only says to send one message is finished when that one message is sent.`;
-
 /** Game controls and progress are checked on screen, not guessed from the goal. */
 export const GAME_INSTRUCTIONS = `A game: play it yourself and finish the goal shown on screen. Read the visible score, controls, turn, and game state before each action. Do not claim a win or finished game without visible evidence. If a prompt or dialog asks for a choice, make the sensible in-game choice and continue.`;
 
-/** Chat and game rules go only to the goals they are about: every line of the prompt is read again on every step. */
+/** Game rules go only to the goals they are about: every line of the prompt is read again on every step. */
 export function situationNotes(goal = "") {
   const text = String(goal);
   return [
-    ...(/\b(?:chat|talk|convers\w*|keep (?:replying|texting)|reply)\b/i.test(text) ? [CHAT_INSTRUCTIONS] : []),
     ...(/\b(?:games?|chess|win|solitaire|minesweeper|sudoku|puzzle|level|score)\b/i.test(text) ? [GAME_INSTRUCTIONS] : []),
   ];
 }
@@ -422,7 +418,9 @@ export function describeAgentAction(action) {
     case "drag": return `Drag from ${at(action.fromX, action.fromY)} to ${at(action.toX, action.toY)}`;
     case "copy": return "Copy to clipboard";
     case "paste": return action.text ? `Paste "${String(action.text).slice(0, 40)}"` : "Paste from clipboard";
-    case "open": return action.youtube ? `Play the top YouTube video for "${String(action.youtube).slice(0, 60)}"` : `Open ${String(action.url || action.app || "").slice(0, 80)}`;
+    case "open": return action.youtube ? `Play the top YouTube video for "${String(action.youtube).slice(0, 60)}"` : `Open ${String(action.url || action.app || "").slice(0, 80)}${action.tab ? " in a new tab" : ""}`;
+    case "tab": return `Go to tab ${action.to ?? ""}`;
+    case "close_tab": return `Close tab ${action.to ?? ""}`;
     case "wait": return `Wait ${waitSeconds(action)}s for the screen to settle`;
     case "done": return action.summary || "Done";
     default: return `Unrecognized action: ${action.action}`;
@@ -532,6 +530,19 @@ export const MAX_ACTION_ERRORS = 3;
 /** A step request worth trying again: busy, rate limited, or the network blinked. */
 export const retryableStatus = (status) => status === 408 || status === 429 || status === 502 || status === 503 || status === 504;
 export const STEP_RETRY_DELAYS_MS = [1500, 3000, 6000];
+/**
+ * How long to wait when the model is busy or the internet is gone for a
+ * moment, or 0 when waiting won't help. "Rate limited, try again in about 30
+ * seconds" ended a conversation half way.
+ */
+export const MAX_BUSY_WAITS = 8;
+export function busyWait(error) {
+  const text = String(error?.message || error || "");
+  if (/\b(?:daily|plan|credits?|quota|upgrade|sign in|log ?in|today)\b/i.test(text)) return 0;
+  const named = text.match(/\bin (?:about )?(\d+)\s*s(?:ec|\b)/i);
+  if (named) return Math.min(60, Math.max(3, Number(named[1]))) * 1000;
+  return /rate.?limit|too many|busy|overload|try again|timed? ?out|timeout|temporar|unavailable|failed to fetch|network|load failed|server error: 5|did not return a stream|without success/i.test(text) ? 12000 : 0;
+}
 
 /** What the pill on the screen says for an action: the model's own reason, or the action. */
 export function stepLabel(action, description) {
@@ -702,7 +713,7 @@ export function whatsAppSteps(job) {
 }
 
 /** Extra step-prompt lines so mail and WhatsApp do that job and not another. */
-export function appTaskNote(goal, { keysRan = true } = {}) {
+export function appTaskNote(goal, { keysRan = true, chat = false } = {}) {
   const text = String(goal || "");
   const lines = [];
   if (/\b(?:switch|change)\b/i.test(text) && /\b(?:mail\s*id|gmail|e-?mail|google\s+account)\b/i.test(text)) {
@@ -713,7 +724,8 @@ export function appTaskNote(goal, { keysRan = true } = {}) {
   } else if (/\b(?:send|compose)\b/i.test(text) && /\b(?:e-?mail|gmail|mail)\b/i.test(text)) {
     lines.push("MAIL: Open Gmail, click Compose, put only the person they named in To, type only the words they gave, then click Send. Do not write a different email.");
   }
-  const wa = whatsAppJob(text);
+  // (A conversation has rules of its own: chatForThem.js.)
+  const wa = chat ? null : whatsAppJob(text);
   if (wa && (wa.contact || wa.message)) {
     const who = wa.contact ? `"${wa.contact}"` : "the person they named";
     const sent = wa.message ? ` Then it typed only "${wa.message}" and pressed Enter to send.` : "";

@@ -2,6 +2,8 @@
 // page, what may not be typed into, and how keys are named. agentBrowser.cjs
 // uses them; frontend/test/agentBrowser.test.js checks them.
 
+const { POINTER_CSS, POINTER_DRIVER, POINTER_MARKUP } = require("./pointerArt.cjs");
+
 const GRID = 1000;
 const MAX_ON_SCREEN = 110;
 const MAX_OFF_SCREEN = 50;
@@ -175,21 +177,27 @@ const PAGE_SCRIPT = `(() => {
   });
   // VetroAI's own pointer: drawn in its window, so it is there to watch, and
   // the person's real one is never touched.
-  state.pointer = (x, y, click) => {
+  // Gives the ms until it is there; \`from\`: where it was on the page before.
+  state.pointer = (x, y, click, from) => {
     let p = document.getElementById("vetro-pointer");
     if (!p) {
       p = document.createElement("div");
       p.id = "vetro-pointer";
       p.setAttribute("aria-hidden", "true");
-      p.style.cssText = "all:initial;position:fixed;left:0;top:0;width:0;height:0;z-index:2147483647;pointer-events:none;transition:transform 140ms cubic-bezier(.3,.7,.3,1)";
+      p.style.cssText = "all:initial;position:fixed;left:0;top:0;width:0;height:0;z-index:2147483647;pointer-events:none";
       const root = p.attachShadow({ mode: "closed" });
-      root.innerHTML = '<style>i{position:absolute;left:-14px;top:-14px;width:28px;height:28px;border-radius:50%;background:rgba(217,119,87,.35);opacity:0}i.on{animation:r .45s ease-out}@keyframes r{from{opacity:1;transform:scale(.3)}to{opacity:0;transform:scale(1.5)}}svg{position:absolute;left:-1px;top:-1px;filter:drop-shadow(0 1px 2px rgba(0,0,0,.4))}</style><i></i><svg width="24" height="24" viewBox="0 0 22 22"><path d="M1 1 L1 15.2 L4.9 11.6 L7.4 17.2 L10 16 L7.6 10.6 L12.8 10.3 Z" fill="#d97757" stroke="#fff" stroke-width="1.4" stroke-linejoin="round"/></svg>';
-      p.vetroRing = root.querySelector("i");
+      const look = new CSSStyleSheet();
+      look.replaceSync(${JSON.stringify(POINTER_CSS)});
+      root.adoptedStyleSheets = [look];
+      const box = document.createElement("div");
+      box.className = "vp";
+      box.innerHTML = ${JSON.stringify(POINTER_MARKUP)};
+      root.append(box);
+      state.drive = (${POINTER_DRIVER})(box);
       document.documentElement.append(p);
     }
     p.style.display = "block";
-    p.style.transform = "translate(" + x + "px," + y + "px)";
-    if (click && p.vetroRing) { p.vetroRing.className = ""; void p.vetroRing.offsetWidth; p.vetroRing.className = "on"; }
+    return state.drive.go(x, y, { click, from });
   };
   // Scrolls what is under the point (a list inside the page, or the page);
   // false when nothing there can move that way.
@@ -207,6 +215,12 @@ const PAGE_SCRIPT = `(() => {
   state.hidePointer = (hide) => { const p = document.getElementById("vetro-pointer"); if (p) p.style.display = hide ? "none" : "block"; };
   window.__vetro = state;
 })()`;
+
+/** The name a download is saved under, or "" for a program, which isn't downloaded. */
+function safeFileName(value) {
+  const name = String(value || "").split(/[\\/]/).pop().replace(/[<>:"|?*\u0000-\u001f]/g, "_").replace(/^[.\s]+|[.\s]+$/g, "").slice(-120);
+  return !name || /\.(?:exe|msi|msix|appx|bat|cmd|com|scr|pif|ps1|vbs|vbe|js|jse|wsf|hta|jar|apk|dmg|pkg|deb|rpm|sh|lnk|reg|dll|iso|img|cpl|gadget|url)$/i.test(name) ? "" : name;
+}
 
 /** Only web pages are opened: never a file, a script or a browser's own page. */
 function webAddress(value) {
@@ -271,4 +285,4 @@ function elementProblem(error) {
   }
 }
 
-module.exports = { PAGE_SCRIPT, GRID, MAX_ON_SCREEN, MAX_OFF_SCREEN, webAddress, browserUserAgent, browserKey, elementProblem };
+module.exports = { safeFileName, PAGE_SCRIPT, GRID, MAX_ON_SCREEN, MAX_OFF_SCREEN, webAddress, browserUserAgent, browserKey, elementProblem };

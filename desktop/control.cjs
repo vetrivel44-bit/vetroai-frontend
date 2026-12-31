@@ -6,6 +6,7 @@
 // While VetroAI drives the computer, the edges of the screen glow in its warm
 // coral, breathing slowly, the way Claude and other agents show they are at
 // work. The glow lets every click through and is left out of screenshots.
+const { POINTER_CSS, POINTER_DRIVER, POINTER_MARKUP } = require("./pointerArt.cjs");
 const GLOW_HTML = `<!doctype html><meta charset="utf-8"><style>
 html,body{margin:0;height:100%;background:transparent;overflow:hidden}
 .g,.h{position:fixed;inset:0;pointer-events:none;will-change:opacity}
@@ -15,7 +16,8 @@ box-shadow:inset 0 0 0 2px rgba(217,119,87,.95),inset 0 0 14px 4px rgba(217,119,
 background:radial-gradient(60% 34% at 50% 0,rgba(240,140,90,.20),transparent 70%),radial-gradient(60% 34% at 50% 100%,rgba(240,140,90,.20),transparent 70%),radial-gradient(22% 60% at 0 50%,rgba(240,140,90,.16),transparent 70%),radial-gradient(22% 60% at 100% 50%,rgba(240,140,90,.16),transparent 70%)}
 @keyframes breathe{0%,100%{opacity:.62}50%{opacity:1}}
 @media (prefers-reduced-motion:reduce){.g,.h{animation:none;opacity:.85}}
-</style><div class="h"></div><div class="g"></div>`;
+${POINTER_CSS}
+.vp{opacity:0;transition:opacity .25s}</style><div class="h"></div><div class="g"></div><div class="vp">${POINTER_MARKUP}</div><script>const box=document.querySelector(".vp"),drive=(${POINTER_DRIVER})(box);window.point=(x,y,click)=>{box.style.opacity=1;return drive.go(x,y,{click})}</script>`;
 
 // A calm pill at the top: what VetroAI is doing now, and Stop. Stop sets the
 // page title, which main.cjs listens for (a link to a made-up scheme isn't

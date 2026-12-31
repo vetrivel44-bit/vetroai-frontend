@@ -6,10 +6,12 @@
 // Also here: what the agent is told so it can decide for itself instead of
 // asking — who the person is, where they are, and what was said before.
 
+import { chatJob } from "./chatForThem.js";
 import { isLiveSiteRequest } from "./liveSites.js";
 import { LIVE_BROWSE_REQUEST, wantsScreenControl } from "./screenIntent.js";
 import { isFollowUp, lastGoal } from "./computerRouting.js";
 import { directBrowseUrl } from "./screenAgent.js";
+import { isOfficialJob, officialStart } from "./trustedSites.js";
 
 // Work in the person's own apps, or in the browser they named (where they are
 // signed in): that needs their screen.
@@ -23,7 +25,12 @@ const WEB_ADDRESS = /\b(?:https?:\/\/\S+|(?:www\.)?[a-z0-9-]+\.(?:com|in|org|net
 /** Is this a job on a website, that VetroAI can do in its own window? */
 export function isOwnBrowserJob(goal = "") {
   const text = goalOnly(goal);
-  if (THEIR_OWN.test(text)) return false;
+  const official = isOfficialJob(text);
+  // "Download my Aadhaar" is not about the Downloads folder.
+  // A chat is held in their own app, whatever it is about ("chat with Kumar about the bus tickets").
+  if (chatJob(text)) return false;
+  if (THEIR_OWN.test(official ? text.replace(/\bdownload\b/gi, " ") : text)) return false;
+  if (official) return true;
   return LIVE_BROWSE_REQUEST.test(text) || isLiveSiteRequest(text) || BOOKING.test(text) || WEB_ADDRESS.test(text) || Boolean(directBrowseUrl(text));
 }
 
@@ -53,6 +60,8 @@ export function startPage(goal = "") {
   if (/amazon\.in\/s/.test(searched)) return searched;
   const named = SITES.find(([re]) => re.test(text));
   if (named) return named[1];
+  const office = officialStart(text);
+  if (office) return office;
   if (BOOKING.test(text) || LIVE_BROWSE_REQUEST.test(text)) {
     const kind = KINDS.find(([re]) => re.test(text));
     if (kind) return kind[1];
@@ -63,9 +72,18 @@ export function startPage(goal = "") {
 // ─── What the agent is told ────────────────────────────────────────────────
 
 /** How to work in VetroAI's own browser, instead of OPEN_INSTRUCTIONS. */
-export const BROWSER_INSTRUCTIONS = `You are in VetroAI's own browser window, with your own mouse and keyboard. There are no apps, tabs, address bar or Start menu here, only the page.
+export const BROWSER_INSTRUCTIONS = `You are in VetroAI's own browser window, with your own mouse and keyboard. There are no apps, address bar or Start menu here, only the page.
 Under "ON THE PAGE" is every button, link and field on it, each with a number. Use the number, not a position: {"action": "click", "id": 12}, {"action": "type", "id": 7, "text": "Chennai"} (it clicks into the field and types, and "clear": true replaces what is there, "enter": true presses ENTER after), {"action": "select", "id": 9, "option": "Male"} for a drop-down list. Items marked "below" or "above" are further down or up the page: use them by number all the same, with no scrolling first. If the picture looks blank but the list has the items you need, go by the list. Give x and y only for something you can see in the picture that has no number (a seat on a seat map, a point on a map). {"action": "open", "url": "https://…"} goes to an address; ALT+LEFT goes back. A date field takes "YYYY-MM-DD".
 A field that suggests as you type (a city, a place) needs one of its suggestions clicked, so look before going on. Anything can come up in between (a cookie notice, an offer, a pop-up, "download our app", a location or notification question, an error): deal with it yourself and go on with the goal: close it, skip it, continue as a guest, or open the page again. If the choice is sold out or the site doesn't work, take the next best choice or another site for the same thing. Check what is already filled in before doing it again. Only if the page asks to prove you are human, or can't go on without signing in, stop with done, success false and "needs".`;
+
+/** Tabs, when the desktop app has them (1.5.2 on). `tabs`: from browser.look(). */
+export function tabsNote(tabs) {
+  if (!Array.isArray(tabs) || !tabs.length) return "";
+  return `TABS. You can open more tabs and go back whenever it helps, and the page you leave stays exactly as it is, with what is filled in: {"action": "open", "url": "https://…", "tab": "new"} opens a page in a new tab, {"action": "tab", "to": 2} goes to a tab, {"action": "close_tab", "to": 2} closes one. Use a new tab to look something up in the middle of a form or a booking, to compare two sites, or for a second part of the goal; put what you found in "note", then go back to the first tab and carry on there. A site may open a tab itself (a pop-up, a payment page): go on in it, and come back when it is done. Close what you no longer need, never one with unfinished work.
+OPEN TABS:\n${tabs.map((t) => `${t.id}. ${line(t.title, 70) || "(new tab)"} — ${line(t.url, 100)}${t.on ? " ← you are here" : ""}`).join("\n")}`;
+}
+/** The same on the person's own screen, where the keyboard does it. */
+export const SCREEN_TABS = `You may leave what you are doing for something it needs, and come back: in a browser CTRL+T opens a new tab (then type the address and ENTER), CTRL+TAB and CTRL+SHIFT+TAB go through the tabs, CTRL+1 to CTRL+8 go to a tab, CTRL+W closes the one in front; ALT+TAB goes to the last window. Never load another address over a half-filled form: use a new tab. Put what you found in "note", go back, check that the page is as you left it, and carry on. Never close a tab or window the person had open.`;
 
 /** More than one action in a reply: a form filled in one round trip, not one per field. */
 export const batchInstructions = (own) => `Be fast: put every action you are already sure of in ONE reply. After the first action, list the ones that follow in "then": ${own
@@ -73,15 +91,21 @@ export const batchInstructions = (own) => `Be fast: put every action you are alr
   : '{"action": "type", "x": 420, "y": 310, "text": "Asha", "then": [{"action": "type", "x": 420, "y": 380, "text": "28"}, {"action": "key", "key": "ENTER"}], "expect": "…"} ("type" with x and y clicks into that field first)'}. Use it for a whole form, for typing and then pressing ENTER, for choosing options and then Continue. Only for things already on this screen that the earlier actions won't move or replace; stop the list where you need to look first. At most 8, and never "open" or "done" in it.`;
 
 /** Deciding instead of asking. */
-export const DECIDE_INSTRUCTIONS = `DECIDE FOR THEM. The person gave you this task so they would not be asked questions. Never stop to ask about something you can settle:
+const DECIDE = `DECIDE FOR THEM. The person gave you this task so they would not be asked questions. Never stop to ask about something you can settle:
 - Use what they said, in the goal, earlier in this chat, or in ABOUT THE PERSON.
-- Name, title and gender: if their gender is given, use it. If only the name is, choose the one that name usually goes with, in the culture the name is from (Priya, Asha, Lakshmi: female, Ms; Arun, Karthik, Vetri: male, Mr). Never leave or pick the first option just because it comes first.
 - Time, seat, bus, price, sort order: the best rated of the reasonably priced ones, at a normal hour, a window or lower seat when there is a choice, unless they said otherwise.
 - Boarding or pick-up point: the nearest to the person. Drop point: the one nearest where they are going, or else the main one in that city.
 - Optional extras (insurance, donations, add-ons, offers, marketing messages): no.
 Then go on, and list every choice you made for them in the final summary, so they can change one.
 Stop for the person only when you need something you cannot know and must not make up (a phone number, an age nobody gave), for signing in, a password or an OTP, and before paying. First do everything else that can be done without it. Then reply {"action": "done", "success": false, "needs": "your mobile number and age", "summary": "…"}: "needs" says in a few words, in their language, all that you need, in one go.
 A booking or an order counts as reached when the payment page shows the right details: reply done with success true, and say in the summary what was chosen, what it costs, and that only the payment is left for them. Never pay.`;
+
+const NAME_RULE = `- Name, title and gender: if their gender is given, use it. If only the name is, choose the one that name usually goes with, in the culture the name is from (Priya, Asha, Lakshmi: female, Ms; Arun, Karthik, Vetri: male, Mr). Never leave or pick the first option just because it comes first.`;
+const OFFICIAL_NAME_RULE = "- Name, title and gender: on this official form, only what they told you. Their name does NOT tell you their gender: if they didn't say it, leave it as it is and ask for it in \"needs\" with the rest. The same for every other fact about them.";
+const DECIDE_START = "ABOUT THE PERSON.\n";
+/** A bus seat may go by the name's usual gender; a passport may not. */
+export const decideInstructions = (goal = "") => DECIDE.replace(DECIDE_START, `${DECIDE_START}${isOfficialJob(goal) ? OFFICIAL_NAME_RULE : NAME_RULE}\n`);
+export const DECIDE_INSTRUCTIONS = decideInstructions();
 
 export const NEAREST_INSTRUCTIONS = `To choose the nearest of several places (boarding points, pick-up points, shops), don't guess and don't ask: {"action": "nearest", "places": ["Koyambedu", "Guindy", "Tambaram"], "city": "Chennai"} measures how far each is from the person and gives the distances back in the action log. Give the names as the page writes them, all of them at once. If where the person is isn't known, add "near" with the area they live in or named. If that isn't known either, choose the main one in the city.`;
 
@@ -108,7 +132,7 @@ export function actionChain(action) {
   if (!action) return [];
   const { then, ...first } = action;
   const out = [first];
-  if (["done", "open", "nearest"].includes(first.action)) return out;
+  if (["done", "open", "nearest", "tab", "close_tab"].includes(first.action)) return out;
   for (const next of Array.isArray(then) ? then : []) {
     if (!next || !CHAINABLE.has(next.action) || out.length >= MAX_CHAIN) break;
     const { then: _nested, ...step } = next;
@@ -192,7 +216,9 @@ export function carriedOnGoal(task, prompt, now = Date.now()) {
   const goal = lastGoal(task);
   const text = line(prompt, 400);
   if (!run || !goal || !text || now - (last.finishedAt || 0) > FRESH_MS) return "";
-  const answers = Boolean(run.needs) && text.length <= 300 && !/\?$/.test(text) && !wantsScreenControl(text);
+  // "Submit the passport application" is the go-ahead it asked for, not a new job.
+  const goAhead = /^(?:yes|ok(?:ay)?|sure|submit|confirm|go ahead|it'?s (?:right|correct|fine)|correct)\b/i.test(text);
+  const answers = Boolean(run.needs) && text.length <= 300 && !/\?$/.test(text) && (goAhead || !wantsScreenControl(text));
   if (run.needs && isFollowUp(text)) return goal;
   if (!answers && !(text.length <= 160 && CORRECTION.test(text) && !wantsScreenControl(text))) return "";
   return `${goal}${SINCE_SAID} "${text}". Carry on from where it stopped.)`;

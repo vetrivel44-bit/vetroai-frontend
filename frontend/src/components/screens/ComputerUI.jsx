@@ -32,17 +32,27 @@ import { startComputerRun } from "../../lib/usageClient";
 import { SHEET_INSTRUCTIONS, deckInput, isResearchFileRequest, sheetInput, sheetMarkdown, slidesCode, topicTitle, wantedFiles } from "../../lib/researchDeliverables";
 import { settleResearch } from "../../lib/research";
 import { mergeBrowseEvent } from "../../lib/browseLog";
-import {
+import { MAX_BUSY_WAITS, busyWait,
   ACTION_ONLY_PROMPT, CONFIRM_PROMPT, FINISH_INSTRUCTIONS, GRID_INSTRUCTIONS, OPEN_INSTRUCTIONS, EXPECT_INSTRUCTIONS, USER_MOVED_NOTE, checkLastAction, KEEP_GOING_NOTE, MAX_ACTION_ERRORS, MAX_MOUSE_EXCUSES, MAX_UNREADABLE_REPLIES, STEP_RETRY_DELAYS_MS, STUCK_NOTE, CANT_SEE_NEEDS, THUMB, isBlank, lookPatiently, showedUp, untilSettled, UNCHANGED_AT_MOST, actionErrorText, blamesMouse, changedPixels, describeAgentAction,
-  directBrowseUrl, scriptedDesktopPlan, doneVerdict, finalMessage, grayscale, screenMovedOn, gridToPixels, isControlStopped, isStuck, normalizeKeyAction, parseAgentAction, performDesktopAction, prepareTypeAction, TYPE_INSTRUCTIONS, retryableStatus, stepLabel,
+  directBrowseUrl, scriptedDesktopPlan, doneVerdict, finalMessage, grayscale, screenMovedOn, GRID, gridToPixels, isControlStopped, isStuck, normalizeKeyAction, parseAgentAction, performDesktopAction, prepareTypeAction, TYPE_INSTRUCTIONS, retryableStatus, stepLabel,
   youtubePlayQuery, mailComposeUrl, whatsAppJob, whatsAppSteps, appTaskNote,
   TASK_INSTRUCTIONS, BLOCKER_INSTRUCTIONS, situationNotes,
 } from "../../lib/screenAgent";
-import {
-  BROWSER_INSTRUCTIONS, DECIDE_INSTRUCTIONS, NEAREST_INSTRUCTIONS, actionChain, batchInstructions, browserHands, carriedOnGoal, chatContext, earlierNote,
+import { SCREEN_TABS, tabsNote,
+  BROWSER_INSTRUCTIONS, decideInstructions, NEAREST_INSTRUCTIONS, actionChain, batchInstructions, browserHands, carriedOnGoal, chatContext, earlierNote,
   asksHere, isOwnBrowserJob, itemList, personNote, roundPlace, startPage, wantsPlace, withItem,
 } from "../../lib/ownBrowser";
 import { NOTE_INSTRUCTIONS, loopWatch, noteBook } from "../../lib/loopWatch";
+import AgentPointer from "./AgentPointer";
+import { steadySleep } from "../../lib/steadyTimer";
+import { BOOKING_CHECK, EXACT_INSTRUCTIONS, isBookingJob, wrongSeat } from "../../lib/exactBooking";
+import { CARE_INSTRUCTIONS, WHOSE_WORDS, carefulSteps } from "../../lib/carefulSteps";
+import { BEGIN_NOTE, CHAT_DONE_CHECK, chatJob, chatRules, conversation, patienceFor, silentEnd, waitForNews } from "../../lib/chatForThem";
+import { FACTS_INSTRUCTIONS, askFor, madeUp, saidBy } from "../../lib/personFacts";
+import {
+  MAX_SITE_REFUSALS, NEEDS_LINK, OFFICIAL_JOB_INSTRUCTIONS, SITE_ON_SCREEN_INSTRUCTIONS, STRICT_INSTRUCTIONS, TRUSTED_SITE_INSTRUCTIONS, addressTyped, hostOf, leftForThem, isOfficialJob, isStrictJob, officialStart, refusedNote, siteGate,
+  NO_SEARCH_NOTE, firstThatOpens, otherWww, isSearchEngine, isTempleJob, pickTempleSite, templeName, templeNote, templeSites, givenLinks,
+} from "../../lib/trustedSites";
 import { DESKTOP_CONTROL_REQUEST, LIVE_BROWSE_REQUEST, decideScreenTask, wantsScreenControl } from "../../lib/screenIntent";
 import { humanStep, isFollowUp, lastGoal, threadFor, youTubeShortcut } from "../../lib/computerRouting";
 import ScreenRunCard from "./ScreenRunCard";
@@ -141,11 +151,10 @@ const stripRepeatedFence = (text) => String(text || "").replace(/^\s*```[\w-]*\s
 // task easily runs 30-60+ small steps. This is a runaway backstop, not a
 // realistic budget — the stop button and Ctrl+Shift+X both work at any step.
 const MAX_AGENT_STEPS = 80;
-// Every step is a full network round trip, so a full-resolution 4K screenshot
-// (several MB) directly costs latency — downscale before sending. The model's
-// coordinates then come back in this smaller space and get multiplied back up
-// to real screenshot-pixel space before any click actually happens.
-const AGENT_SCREEN_MAX_WIDTH = 1280;
+// The model points on a 0-1000 grid, and now and then in the picture's own
+// pixels instead: 724 for 905 on a 1280x800 picture, so the click missed. The
+// picture is therefore always 1000x1000, where both are the same point. (As
+// many pixels as the 1280x800 one before it, and small text reads as well.)
 // Only the last few steps are actually useful context for "what's the next
 // move" — including all 80 possible steps in every prompt would make the
 // request (and therefore each round trip) slower as a run goes on. Enough of
@@ -161,30 +170,20 @@ function loadImageElement(src) {
   });
 }
 
-// Returns the blob actually sent to the model plus the scale factor needed to
-// convert coordinates it reports (in the downscaled image) back to real
-// screenshot-pixel space.
+// The picture sent to the model, and the real screenshot's own size.
 async function prepareScreenshotForModel(dataUrl) {
   const img = await loadImageElement(dataUrl);
-  const naturalWidth = img.naturalWidth || img.width;
-  const naturalHeight = img.naturalHeight || img.height;
-  if (!naturalWidth || naturalWidth <= AGENT_SCREEN_MAX_WIDTH) {
-    const blob = await (await fetch(dataUrl)).blob();
-    return { blob, scale: 1, width: naturalWidth, height: naturalHeight };
-  }
-  const scale = naturalWidth / AGENT_SCREEN_MAX_WIDTH;
-  const width = AGENT_SCREEN_MAX_WIDTH;
-  const height = Math.round(naturalHeight / scale);
+  const width = img.naturalWidth || img.width;
+  const height = img.naturalHeight || img.height;
   const canvas = document.createElement("canvas");
-  canvas.width = width;
-  canvas.height = height;
-  canvas.getContext("2d").drawImage(img, 0, 0, width, height);
-  const resized = await new Promise(resolve => canvas.toBlob(resolve, "image/jpeg", 0.82));
-  if (resized) return { blob: resized, scale, width, height };
-  // Canvas encoding failed for some reason — fall back to the original,
-  // uncompressed screenshot rather than losing the step.
-  const blob = await (await fetch(dataUrl)).blob();
-  return { blob, scale: 1, width: naturalWidth, height: naturalHeight };
+  canvas.width = GRID;
+  canvas.height = GRID;
+  const pen = canvas.getContext("2d");
+  pen.imageSmoothingQuality = "high";
+  pen.drawImage(img, 0, 0, GRID, GRID);
+  const resized = await new Promise(resolve => canvas.toBlob(resolve, "image/jpeg", 0.86));
+  // Couldn't be drawn: the original, rather than losing the step.
+  return { blob: resized || await (await fetch(dataUrl)).blob(), width, height };
 }
 
 // The top YouTube video for a search, opened playing; the results page when
@@ -239,6 +238,36 @@ async function nearestPlaces(body, signal) {
   const payload = res.ok ? await res.json() : null;
   return payload?.success ? payload.data : null;
 }
+/** Is this host the official website of a known organisation? null: couldn't be looked up. */
+async function verifySite(host, signal) {
+  const res = await fetch(`${API}/site-check`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ host }), signal: AbortSignal.any ? AbortSignal.any([signal, AbortSignal.timeout(9000)]) : signal });
+  const payload = res.ok ? await res.json() : null;
+  return payload?.data?.verified ?? null;
+}
+/** The official addresses for a temple job, best first, one that answers in front. */
+async function officialTempleSites(goal, signal) {
+  if (!isTempleJob(goal)) return [];
+  let urls = templeSites(goal);
+  const within = (ms) => (AbortSignal.any ? AbortSignal.any([signal, AbortSignal.timeout(ms)]) : signal);
+  if (!urls.length) {
+    const name = templeName(goal);
+    if (!name) return [];
+    try {
+      const res = await fetch(`${API}/site-find`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }), signal: within(9000) });
+      urls = [pickTempleSite(name, (await res.json())?.data?.results)].filter(Boolean);
+    } catch { signal.throwIfAborted?.(); }
+    return urls;
+  }
+  // Any answer will do, even one that can't be read from here.
+  const best = await firstThatOpens(urls.flatMap(u => [u, otherWww(u)]), (u) => fetch(u, { mode: "no-cors", cache: "no-store", credentials: "omit", referrerPolicy: "no-referrer", signal: within(4500) }).then(() => true));
+  signal.throwIfAborted?.();
+  return [best, ...urls.filter(u => hostOf(u) !== hostOf(best))];
+}
+// Aimed at by position, a button or field still has the words the model read on it.
+const named = (a) => {
+  const words = String(a.on || a.field || "").replace(/\s+/g, " ").trim().slice(0, 80);
+  return words && !a.item && ["click", "type", "paste"].includes(a.action) ? { ...a, item: words } : a;
+};
 const nearestNote = (found) => {
   if (!found?.places?.length) return " — couldn't be measured: where they are isn't known, or the map has none of these. Choose by the area they live in or named, else the main one, and say so in the summary.";
   const unknown = found.unknown?.length ? ` Not on the map: ${found.unknown.join(", ")}.` : "";
@@ -964,7 +993,7 @@ export default function ComputerUI({ onClose, onUpgrade, memories = [] }) {
       // No screen control to ask for: this window can't reach the person's
       // mouse, keyboard, files or other apps.
       try {
-        await browser.start("Opening the page");
+        await browser.start("Opening the page", { carryOn: Boolean(opts.carryOn) });
       } catch (error) {
         fail(`VetroAI's browser couldn't be opened: ${actionErrorText(error)}.`);
         abortRef.current = null;
@@ -1007,17 +1036,43 @@ export default function ComputerUI({ onClose, onUpgrade, memories = [] }) {
     // and typing was the step that missed. A mail opens Gmail compose already
     // filled in, so the only click left is Send. WhatsApp is opened so the
     // search is of chats, not of the web.
-    const mailUrl = own ? "" : mailComposeUrl(goal);
-    const searchUrl = own || mailUrl ? "" : directBrowseUrl(goal);
-    const openUrl = mailUrl || searchUrl;
+    const talk = own ? null : chatJob(goal); // a conversation to hold for them
+    const waJob = own ? null : talk ? (talk.app === "whatsapp" ? { contact: talk.contact, message: "" } : null) : whatsAppJob(goal);
+    const mailUrl = own || talk ? "" : mailComposeUrl(goal);
+    const searchUrl = own || mailUrl || talk || isTempleJob(goal) ? "" : directBrowseUrl(goal);
+    // An application begins on the official website, not on whatever a search shows.
+    // A temple's official website is known, or found, before anything is opened.
+    const templeUrls = talk || waJob || givenLinks(goal).length ? [] : await officialTempleSites(goal, controller.signal);
+    const officialUrl = own || mailUrl || searchUrl || waJob || talk ? "" : templeUrls[0] || officialStart(goal);
+    const openUrl = mailUrl || searchUrl || officialUrl;
+    // Only trusted websites, or one whose link the person gave in this chat.
+    const gate = siteGate({
+      words: [goal, ...task.messages.filter(m => m.role === "user").map(m => m.display || m.content)],
+      strict: isStrictJob(goal),
+      verify: (host) => verifySite(host, controller.signal),
+    });
+    let refusals = 0;
+    let searches = 0;
+    let leftButtons = 0;
+    let otherSeats = 0;
+    const careful = carefulSteps(goal, { check: isBookingJob(goal) ? BOOKING_CHECK : "", official: isOfficialJob(goal) });
+    let heldBack = 0;
+    const chat = talk ? conversation(goal, talk, { said: task.messages.filter(m => m.role === "user").map(m => m.content).join("\n") }) : null;
+    let quietSince = Date.now();
+    let notBegun = 0;
+    let falseAlarms = 0; // looked at the chat again, and nothing new was there
+    const askedFor = new Map(); // details it wanted to make up -> how often
+    let lastSafe = "";
+    let leaving = false;
     let openedWhatsApp = false;
     if (own) {
       // Straight to the site. Carrying on, the page it stopped at is still
       // open, with everything filled in so far.
       const page = opts.carryOn ? await browser.look().catch(() => null) : null;
-      const first = page?.url ? "" : startPage(goal);
+      const first = page?.url ? "" : (templeUrls[0] || startPage(goal));
       if (first) {
         try {
+          gate.opened(first);
           await browser.act({ action: "open", url: first });
           log.push(`Opened ${first}`);
           said.push(`Opened ${first}`);
@@ -1026,13 +1081,13 @@ export default function ComputerUI({ onClose, onUpgrade, memories = [] }) {
         }
       }
     } else if (openUrl && desktop.openApp) {
-      setWorking(mailUrl ? "Opening Gmail" : "Opening the search");
+      setWorking(mailUrl ? "Opening Gmail" : officialUrl ? "Opening the website" : "Opening the search");
       try {
         await performDesktopAction(desktop, { action: "open", url: openUrl });
-        log.push(mailUrl ? `Opened Gmail compose: ${mailUrl}` : `Opened the search directly: ${searchUrl}`);
-        said.push(mailUrl ? "Opened the email, ready to send" : "Opened the search results");
+        log.push(mailUrl ? `Opened Gmail compose: ${mailUrl}` : officialUrl ? `Opened ${officialUrl}` : `Opened the search directly: ${searchUrl}`);
+        said.push(mailUrl ? "Opened the email, ready to send" : officialUrl ? `Opened ${officialUrl}` : "Opened the search results");
       } catch { /* the model can still open it */ }
-    } else if (!openUrl && whatsAppJob(goal) && desktop.openApp) {
+    } else if (!openUrl && waJob && desktop.openApp) {
       setWorking("Opening WhatsApp");
       try {
         await performDesktopAction(desktop, { action: "open", app: "WhatsApp" });
@@ -1056,6 +1111,7 @@ export default function ComputerUI({ onClose, onUpgrade, memories = [] }) {
     // The model said it's finished: the next step looks at a fresh screenshot
     // before that is believed.
     let confirming = false;
+    let busy = 0; // waits in a row for a busy model or a lost connection
     let unreadable = 0; // replies in a row that weren't an action
     let outcome = null; // { kind: "done" | "failed", summary }
     let actionErrors = 0;
@@ -1072,8 +1128,7 @@ export default function ComputerUI({ onClose, onUpgrade, memories = [] }) {
       const seen = async () => screenThumb(await desktop.screenshot());
       let beforeTyping = null;
       let keysRan = false; // WhatsApp's quick keys, all of them
-      const script = !own && !openUrl && desktop.openApp ? scriptedDesktopPlan(goal) : null;
-      const waJob = whatsAppJob(goal);
+      const script = !own && !openUrl && desktop.openApp && !talk ? scriptedDesktopPlan(goal) : null;
       const waSteps = !script && openedWhatsApp && waJob?.contact ? whatsAppSteps(waJob) : null;
       if (script) {
         try {
@@ -1149,11 +1204,42 @@ export default function ComputerUI({ onClose, onUpgrade, memories = [] }) {
 
         // Its own browser also says what is on the page: each button, link
         // and field by name, so nothing has to be aimed at.
-        const page = own ? await lookPatiently(() => browser.look(), { tries: 3 }) : null;
+        let page = own ? await lookPatiently(() => browser.look(), { tries: 3 }) : null;
+        // A click, an advert or a redirect may have led anywhere. A site that
+        // can't be trusted is left before anything on it is read or filled in.
+        if (own) {
+          let place = await gate.landed(page.url);
+          if (!place.ok) {
+            // It may only be passing through on the way to the real page.
+            await new Promise(resolve => setTimeout(resolve, 1200));
+            page = await lookPatiently(() => browser.look(), { tries: 3 });
+            place = await gate.landed(page.url);
+          }
+          if (controller.signal.aborted) throw new DOMException("Stopped", "AbortError");
+          if (!place.ok) {
+            log.push(refusedNote(place.host));
+            // The click did something: this isn't being stuck on the same page.
+            const led = history[history.length - 1];
+            if (led && led.changed === null) led.changed = true;
+            said.push(`Left ${place.host}: not a website it can trust`);
+            setWorking("Leaving a website it can't trust");
+            if (++refusals >= MAX_SITE_REFUSALS) {
+              outcome = { kind: "failed", summary: "I couldn't find a website for this that I can trust, so I stopped.", needs: NEEDS_LINK };
+              break;
+            }
+            // Back keeps what was filled in; when that doesn't leave it, the last good page is opened again.
+            const back = page.tabs?.length > 1 ? { action: "close_tab" } : leaving ? { action: "open", url: lastSafe || "https://www.google.com/" } : { action: "key", key: "LEFT", modifiers: ["ALT"] };
+            leaving = !leaving;
+            await browser.act(back).catch(() => {});
+            continue;
+          }
+          leaving = false;
+          if (page.url) lastSafe = page.url;
+        }
         const shotDataUrl = page ? page.image : await lookPatiently(() => desktop.screenshot(), { ready: async (shot) => !isBlank(await screenThumb(shot)) });
         // The pointer stays where it was until the next move, so it glides on from there.
         setAgentView(prev => ({ taskId, own, screenshot: shotDataUrl, action: null, step: step + 1, target: prev?.taskId === taskId && !prev.done ? prev.target : null }));
-        const [{ blob: shotBlob, scale: shotScale, width: shotWidth, height: shotHeight }, thumb] = await Promise.all([
+        const [{ blob: shotBlob, width: shotWidth, height: shotHeight }, thumb] = await Promise.all([
           prepareScreenshotForModel(shotDataUrl),
           screenThumb(shotDataUrl),
         ]);
@@ -1167,6 +1253,7 @@ export default function ComputerUI({ onClose, onUpgrade, memories = [] }) {
           if (!last.changed) {
             log[last.logIndex] += " — nothing on the screen changed";
             if (typeof last.saidIndex === "number") said[last.saidIndex] += " (nothing changed)";
+            if (last.line) chat.unsent(last.line); // the click missed: that message never went out
           }
         }
         previousThumb = thumb;
@@ -1194,18 +1281,31 @@ export default function ComputerUI({ onClose, onUpgrade, memories = [] }) {
           EXPECT_INSTRUCTIONS,
           NOTE_INSTRUCTIONS,
           FINISH_INSTRUCTIONS,
-          DECIDE_INSTRUCTIONS,
+          decideInstructions(goal),
+          WHOSE_WORDS,
+          FACTS_INSTRUCTIONS,
+          ...(own || isOfficialJob(goal) || isBookingJob(goal) ? [CARE_INSTRUCTIONS] : []),
+          ...(isBookingJob(goal) ? [EXACT_INSTRUCTIONS] : []),
+          TRUSTED_SITE_INSTRUCTIONS,
+          ...(own ? [] : [SITE_ON_SCREEN_INSTRUCTIONS]),
+          ...(isOfficialJob(goal) ? [OFFICIAL_JOB_INSTRUCTIONS] : []),
+          ...(isStrictJob(goal) ? [STRICT_INSTRUCTIONS] : []),
+          ...(templeUrls.length ? [templeNote(templeUrls)] : []),
           ...(own || wantsPlace(goal) ? [NEAREST_INSTRUCTIONS] : []),
           ...situationNotes(goal),
           recentLog.length
             ? `${skippedCount ? `(${skippedCount} earlier step${skippedCount > 1 ? "s" : ""} omitted)\n` : ""}Most recent actions:\n${recentLog.map((line, i) => `${skippedCount + i + 1}. ${line}`).join("\n")}`
             : "No actions taken yet — this is the first step.",
+          officialUrl ? `${officialUrl} is already open in the browser: go on from there.` : "",
           searchUrl ? `The search is already open at ${searchUrl}. Do not click a search box and do not search again. Read what is on screen and finish the rest of the goal.` : "",
           mailUrl ? "Gmail compose is already open with the recipient and their exact words. Click Send. Do not change the words and do not search again." : "",
-          appTaskNote(goal, { keysRan }),
+          talk ? chatRules(goal, talk, { opened: keysRan, begun: chat.lines.length > 0 }) : "",
+          appTaskNote(goal, { keysRan, chat: Boolean(talk) }),
           // The last action is held to what the model said it would do.
-          ...(confirming ? [CONFIRM_PROMPT] : [checkLastAction(history[history.length - 1])].filter(Boolean)),
+          ...(confirming ? [CONFIRM_PROMPT, ...(talk ? [CHAT_DONE_CHECK] : []), ...(isBookingJob(goal) ? [BOOKING_CHECK] : [])] : [checkLastAction(history[history.length - 1])].filter(Boolean)),
           ...(page ? [`THE PAGE: ${page.title || "(no title)"} — ${page.url || "(nothing open yet)"}\nON THE PAGE:\n${itemList(page.items) || "(nothing to click yet; use the picture, or wait)"}`] : []),
+          own ? tabsNote(page?.tabs) : SCREEN_TABS,
+          page?.downloads?.length ? `FILES: ${page.downloads.map(d => `${d.name} (${d.state})`).join("; ")}. Nothing has to be saved by hand.` : "",
           notes.text(),
           loops.warning(),
           unreadable ? ACTION_ONLY_PROMPT : "",
@@ -1231,6 +1331,8 @@ export default function ComputerUI({ onClose, onUpgrade, memories = [] }) {
         // One busy moment (a 429, a server waking up, a dropped connection)
         // used to end the whole run; the step is tried again first.
         let response = null;
+        let raw = "";
+        try {
         for (let attempt = 0; ; attempt++) {
           let retryable = false;
           try {
@@ -1250,7 +1352,18 @@ export default function ComputerUI({ onClose, onUpgrade, memories = [] }) {
           await new Promise(resolve => setTimeout(resolve, STEP_RETRY_DELAYS_MS[attempt]));
           if (controller.signal.aborted) throw new DOMException("Stopped", "AbortError");
         }
-        const raw = await readStream(response, taskId, assistantId, "", null, { quiet: true });
+        raw = await readStream(response, taskId, assistantId, "", null, { quiet: true });
+        busy = 0;
+        } catch (error) {
+          // Busy for a minute, or the internet gone for a moment: the task waits
+          // and goes on where it was, instead of ending half done.
+          const pause = controller.signal.aborted || error?.name === "AbortError" ? 0 : busyWait(error);
+          if (!pause || ++busy > MAX_BUSY_WAITS) throw error;
+          waits++;
+          setWorking("The AI is busy. Going on in a moment…");
+          for (let ms = 0; ms < pause && !controller.signal.aborted; ms += 1000) await steadySleep(1000);
+          continue;
+        }
         const parsed = parseAgentAction(raw);
         if (!parsed) {
           // Words instead of an action: nothing was done, so it is asked again
@@ -1263,9 +1376,11 @@ export default function ComputerUI({ onClose, onUpgrade, memories = [] }) {
         // A retyped field is replaced, not added to; a sum's × is typed as *.
         const chain = [];
         for (const one of actionChain(parsed)) {
-          chain.push(withItem(prepareTypeAction(normalizeKeyAction(one), [...history.flatMap(h => h.chain || [h.action]), ...chain]), page?.items));
+          chain.push(named(withItem(prepareTypeAction(normalizeKeyAction(one), [...history.flatMap(h => h.chain || [h.action]), ...chain]), page?.items)));
         }
-        const action = chain[0];
+        // (A line break would send a chat message in halves.)
+        if (chat) for (const a of chain) if (a.action === "type") a.text = String(a.text || "").replace(/\s*\n+\s*/g, " ");
+        let action = chain[0];
 
         // "The user is moving the mouse, so I stopped" isn't an ending.
         if (blamesMouse(action) && mouseExcuses < MAX_MOUSE_EXCUSES) {
@@ -1281,7 +1396,8 @@ export default function ComputerUI({ onClose, onUpgrade, memories = [] }) {
           const lastStep = history[history.length - 1];
           // (Its own browser waits for each action to finish, so the picture
           // the model just judged is already a fresh one.)
-          const settled = !failed && !confirming && (own ? step >= 1 : lastStep?.changed === true && step >= 2);
+          // A booking is always held against what was asked for once more.
+          const settled = !failed && !confirming && !talk && !isBookingJob(goal) && (own ? step >= 1 : lastStep?.changed === true && step >= 2);
           const needs = failed ? String(action.needs || "").replace(/\s+/g, " ").trim().slice(0, 300) : "";
           const description = needs ? `Needs from you: ${needs}` : failed ? `Stopped: ${action.summary || "it couldn't go on"}`
             : confirming || settled ? "Checked the screen: the goal is reached"
@@ -1305,6 +1421,109 @@ export default function ComputerUI({ onClose, onUpgrade, memories = [] }) {
           continue;
         }
         confirming = false;
+
+        // An address it wants to open, and the one it says it is on, are
+        // checked first. On a site that can't be trusted it may only leave.
+        const wanted = chain.map(a => (a.action === "open" ? a.url : a.action === "type" ? addressTyped(a.text) : "")).find(Boolean);
+        const leaves = action.action === "wait" || action.action === "open" || (action.action === "key" && action.modifiers?.length > 0);
+        const onSite = !own && !leaves ? addressTyped(parsed.site) : "";
+        let refused = "";
+        // A temple is never looked for with a search engine: that is where the copies are.
+        if (wanted && isSearchEngine(wanted) && isTempleJob(goal)) {
+          log.push(NO_SEARCH_NOTE(templeUrls));
+          if (++searches >= 5) outcome = { kind: "failed", summary: "The official website couldn't be opened.", needs: NEEDS_LINK };
+          continue;
+        }
+        for (const address of [onSite, wanted].filter(Boolean)) {
+          const verdict = await gate.check(address);
+          if (!verdict.ok) { refused = verdict.host || String(address).slice(0, 80); break; }
+        }
+        if (refused) {
+          log.push(refusedNote(refused));
+          said.push(`Didn't use ${refused}: not a website it can trust`);
+          if (++refusals >= MAX_SITE_REFUSALS) outcome = { kind: "failed", summary: "I couldn't find a website for this that I can trust, so I stopped.", needs: NEEDS_LINK };
+          continue;
+        }
+        if (wanted) gate.opened(wanted);
+        // Paying, and the last step of an application, are for the person.
+        const theirs = chain.findIndex(a => leftForThem(a, goal));
+        if (theirs === 0) {
+          log.push(leftForThem(action, goal));
+          said.push(`Left “${action.item}” for you`);
+          if (++leftButtons >= 3) outcome = { kind: "failed", summary: "everything I can do is filled in.", needs: `check the page and press “${action.item}” yourself` };
+          continue;
+        }
+        if (theirs > 0) chain.length = theirs;
+        // Final, harmful or costly buttons: held back, with the reason. What
+        // comes before one in the same reply is still done.
+        for (let i = 0; i < chain.length; i++) {
+          const why = careful.judge(chain[i]);
+          if (!why) continue;
+          log.push(why);
+          chain.length = i;
+          heldBack++;
+        }
+        if (!chain.length) {
+          if (heldBack >= 12) outcome = { kind: "failed", summary: "I couldn't finish this safely, so I stopped.", needs: "a look at the page: tell me how to go on" };
+          continue;
+        }
+        const otherSeat = chain.map(a => wrongSeat(a, goal)).find(Boolean);
+        if (otherSeat) {
+          log.push(otherSeat);
+          if (++otherSeats >= 4) outcome = { kind: "failed", summary: "The seat you asked for couldn't be chosen.", needs: "another seat number, or “any seat”" };
+          continue;
+        }
+        // A detail about the person that they never gave isn't filled in. The
+        // other fields still are; nothing is pressed after a gap like that.
+        const personSaid = saidBy({ goal, messages: task.messages.filter(m => m.role === "user").map(m => m.content), memories: memories.map(m => (typeof m === "string" ? m : m?.text || "")), area });
+        const invented = chain.map(a => madeUp(a, { items: page?.items, said: personSaid, mayGuessGender: !isOfficialJob(goal) }));
+        const firstGap = invented.findIndex(Boolean);
+        if (firstGap >= 0) {
+          let missing = "";
+          chain.forEach((a, i) => {
+            if (!invented[i]) return;
+            log.push(invented[i]);
+            const ask = askFor(a);
+            askedFor.set(ask, (askedFor.get(ask) || 0) + 1);
+            if (askedFor.get(ask) >= 3) missing = [...askedFor.keys()].join(", ");
+          });
+          if (missing) {
+            outcome = { kind: "failed", summary: "Everything I know is filled in.", needs: missing };
+            continue;
+          }
+          const rest = chain.filter((a, i) => !invented[i] && (i < firstGap || ["type", "select"].includes(a.action)));
+          if (!rest.length) continue;
+          chain.length = 0;
+          chain.push(...rest);
+          action = chain[0];
+        }
+
+        if (chat) {
+          // Only waiting for their answer: watched here, without the model, as long as people take.
+          // The conversation is theirs to begin, even when an old message of theirs is the last.
+          if (chain.every(a => a.action === "wait") && talk.starts && !chat.lines.length && notBegun < 4) {
+            notBegun++;
+            log.push(BEGIN_NOTE);
+            continue;
+          }
+          if (chain.every(a => a.action === "wait")) {
+            waits++;
+            setWorking(`Waiting for ${talk.contact || "their"}${talk.contact ? " to reply" : " reply"}`);
+            const patience = patienceFor(goal);
+            const came = await waitForNews({ sleep: steadySleep, look: seen, baseline: thumb, isNew: showedUp, until: quietSince + patience, notBefore: Math.min(30000, falseAlarms * 5000), stopped: () => controller.signal.aborted });
+            if (controller.signal.aborted) throw new DOMException("Stopped", "AbortError");
+            falseAlarms++;
+            if (came === "silent") outcome = { kind: "done", summary: silentEnd(talk, chat.lines, patience) };
+            else chat.heard();
+            continue;
+          }
+          const why = chat.judge(chain);
+          if (why) {
+            log.push(why);
+            if (++heldBack >= 12) outcome = { kind: "failed", summary: "I stopped the chat, because I couldn't go on with it safely.", needs: "a look at the chat: tell me what to answer" };
+            continue;
+          }
+        }
 
         const judged = loops.judge(chain, { thumb, page: pageKey, lastChanged: history[history.length - 1]?.changed ?? null });
         if (!judged.ok) {
@@ -1346,12 +1565,8 @@ export default function ComputerUI({ onClose, onUpgrade, memories = [] }) {
         // it in "Most recent actions", and a scaled-up copy there gets repeated
         // and scaled again every step — clicks ran off the screen.
         const description = chain.map(describeAgentAction).join(", then ");
-        // Grid -> pixels of the image it saw -> real screenshot pixels.
-        const toScreen = (a) => {
-          const out = gridToPixels(a, shotWidth, shotHeight);
-          if (shotScale !== 1) for (const k of ["x", "y", "fromX", "fromY", "toX", "toY"]) if (typeof out[k] === "number") out[k] *= shotScale;
-          return out;
-        };
+        // Grid -> real screenshot pixels.
+        const toScreen = (a) => gridToPixels(a, shotWidth, shotHeight);
 
         log.push(description);
         said.push(chain.map(humanStep).map((s, i) => (i ? s.charAt(0).toLowerCase() + s.slice(1) : s)).join(", then "));
@@ -1361,7 +1576,7 @@ export default function ComputerUI({ onClose, onUpgrade, memories = [] }) {
         // clears the one left from the step before.
         const target = toScreen(typeof action.itemX === "number" ? { x: action.itemX, y: action.itemY } : action);
         const marker = typeof target.x === "number" && typeof target.y === "number"
-          ? { x: target.x, y: target.y, naturalWidth: shotWidth * shotScale, naturalHeight: shotHeight * shotScale }
+          ? { x: target.x, y: target.y, naturalWidth: shotWidth, naturalHeight: shotHeight }
           : null;
         setAgentView(prev => (prev ? { ...prev, action: description, target: marker } : prev));
         // Kept on the task (not just `log`) so the step list survives a
@@ -1388,6 +1603,12 @@ export default function ComputerUI({ onClose, onUpgrade, memories = [] }) {
             delete act.app;
           }
           try {
+            // Typing by position, after a click that may have changed the page:
+            // the words mustn't land on another website.
+            if (own && n > 0 && ["type", "paste"].includes(act.action) && act.id === undefined) {
+              const here = await browser.look();
+              if (hostOf(here.url) !== hostOf(page.url)) throw new Error("the page changed before this was typed");
+            }
             const done = await performDesktopAction(desktop, act);
             result = done ?? result;
             actionErrors = 0;
@@ -1408,9 +1629,15 @@ export default function ComputerUI({ onClose, onUpgrade, memories = [] }) {
           }
         }
         if (failedAt >= 0) continue;
+        const line = chat?.sent(chain);
+        if (line) {
+          quietSince = Date.now();
+          falseAlarms = 0;
+          said[said.length - 1] = `${line.they ? `${talk.contact || "They"}: “${line.they.slice(0, 200)}” → ` : ""}You: “${line.you.slice(0, 300)}”`;
+        }
         // A copy changes the clipboard, not the screen, and a wait is allowed
         // to change nothing: neither is checked for a change.
-        if (action.action !== "copy" && action.action !== "wait") history.push({ action, chain, expect: action.expect, changed: null, logIndex: log.length - 1, saidIndex: said.length - 1 });
+        if (action.action !== "copy" && action.action !== "wait") history.push({ action, chain, expect: action.expect, changed: null, line, logIndex: log.length - 1, saidIndex: said.length - 1 });
         // Lets the model see what it actually copied on the next step, instead
         // of guessing blindly at what a Ctrl+C grabbed.
         if (chain.some(a => a.action === "copy") && result?.text) {
@@ -2389,22 +2616,11 @@ export default function ComputerUI({ onClose, onUpgrade, memories = [] }) {
                             No translate: the arrow's tip is at the SVG's own origin, so the
                             element's top-left corner is the click point. */}
                         {!agentView.done && agentView.target && (
-                          <div
-                            data-testid="agent-cursor"
-                            className="absolute pointer-events-none agent-pointer"
-                            style={{
-                              left: `${(agentView.target.x / agentView.target.naturalWidth) * 100}%`,
-                              top: `${(agentView.target.y / agentView.target.naturalHeight) * 100}%`,
-                            }}
-                          >
-                            {/* A small dark arrow that glides from point to point (agent-pointer
-                                in ComputerUI.css), with a soft ring where it clicks. */}
-                            {agentView.action && <span key={agentView.step} className="agent-pointer-ring" />}
-                            <svg width="16" height="16" viewBox="0 0 22 22" className="relative block" style={{ filter: "drop-shadow(0 1px 1.5px rgba(0,0,0,.35))" }}>
-                              <path d="M1 1 L1 15.2 L4.9 11.6 L7.4 17.2 L10 16 L7.6 10.6 L12.8 10.3 Z"
-                                fill="#111" stroke="#fff" strokeWidth="1.6" strokeLinejoin="round" />
-                            </svg>
-                          </div>
+                          <AgentPointer
+                            x={(agentView.target.x / agentView.target.naturalWidth) * 100}
+                            y={(agentView.target.y / agentView.target.naturalHeight) * 100}
+                            clicked={Boolean(agentView.action)} step={agentView.step}
+                          />
                         )}
                       </div>
                       <div className="mt-2 text-xs text-stone-600 flex items-start gap-1.5">

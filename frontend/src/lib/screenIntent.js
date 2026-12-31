@@ -13,6 +13,8 @@
 // "open a new tab", "open my downloads folder", "play arijit songs on
 // spotify") used to run as a chat answer that only described doing it.
 
+import { chatJob } from "./chatForThem.js";
+import { isOfficialJob } from "./trustedSites.js";
 import { isLiveSiteRequest } from "./liveSites.js";
 
 // The app name has to directly follow the verb. A loose "verb within 50
@@ -72,7 +74,7 @@ const ABOUT_GIVEN_FILE = /\b(?:attached|attachment|uploaded|i (?:sent|shared|gav
 export function wantsScreenControl(prompt = "") {
   const text = String(prompt);
   if (ABOUT_GIVEN_FILE.test(text)) return false;
-  return DESKTOP_CONTROL_REQUEST.test(text) || LIVE_BROWSE_REQUEST.test(text) || isLiveSiteRequest(text) || ACT_ON_COMPUTER_REQUEST.test(text);
+  return DESKTOP_CONTROL_REQUEST.test(text) || LIVE_BROWSE_REQUEST.test(text) || isLiveSiteRequest(text) || ACT_ON_COMPUTER_REQUEST.test(text) || isOfficialJob(text) || Boolean(chatJob(text));
 }
 
 const JUDGE_TIMEOUT_MS = 3500;

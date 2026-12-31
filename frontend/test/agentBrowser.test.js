@@ -33,6 +33,13 @@ test("the picture is of the part of the page in view", () => {
   assert.match(PAGE_SCRIPT, /left: scrollX, top: scrollY/);
 });
 
+test("a ticket is downloaded, a program never", () => {
+  const { safeFileName } = require("../../desktop/agentPage.cjs");
+  assert.equal(safeFileName("Ticket 12.pdf"), "Ticket 12.pdf");
+  assert.equal(safeFileName("../../a/b:c?.pdf"), "b_c_.pdf");
+  for (const bad of ["setup.exe", "ticket.pdf.scr", "x.BAT", "app.apk", "", "..", "run.exe."]) assert.equal(safeFileName(bad), "", bad);
+});
+
 const SCREEN = { x: 0, y: 0, width: 1920, height: 1080 };
 // What Windows does with an absolute position.
 const lands = ({ dx, dy }, s) => ({ x: s.x + Math.floor((dx * s.width) / 65536), y: s.y + Math.floor((dy * s.height) / 65536) });

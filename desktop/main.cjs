@@ -1,4 +1,4 @@
-const { app, BrowserWindow, desktopCapturer, dialog, globalShortcut, ipcMain, screen, clipboard } = require("electron");
+const { app, BrowserWindow, desktopCapturer, dialog, globalShortcut, ipcMain, screen, clipboard, powerSaveBlocker } = require("electron");
 const screenshot = require("screenshot-desktop");
 const { mouse, keyboard, Button, Key, Point } = require("@nut-tree-fork/nut-js");
 const os = require("os");
@@ -123,6 +123,21 @@ function showIndicator(on) {
   indicatorWindow = pill;
 }
 
+// VetroAI's own pointer, drawn over the screen: it glides to where the click
+// will be. `at` as the click gets it (physical pixels on Windows). The
+// person's mouse stays where it is. Only on the main screen, like the glow.
+async function showPointer(at, click = false) {
+  const win = glowWindow;
+  if (!win || win.isDestroyed() || win.webContents.isLoading()) return;
+  const p = MOUSE_IN_PHYSICAL_PIXELS ? screen.screenToDipPoint({ x: Math.round(at.x), y: Math.round(at.y) }) : at;
+  const b = win.getBounds();
+  const x = Math.round(p.x - b.x), y = Math.round(p.y - b.y);
+  if (x < 0 || y < 0 || x > b.width || y > b.height) return;
+  const drawn = win.webContents.executeJavaScript(`window.point ? point(${x}, ${y}, ${Boolean(click)}) : 0`).catch(() => 0);
+  const time = await Promise.race([drawn, new Promise((resolve) => setTimeout(() => resolve(0), 150))]);
+  if (time > 0) await new Promise((resolve) => setTimeout(resolve, Math.min(300, time)));
+}
+
 function setPillText(text) {
   pillText = text;
   const pill = indicatorWindow;
@@ -167,6 +182,7 @@ function emergencyStop() {
   stopped = true;
   controlEnabled = false;
   working = working === null ? null : false;
+  stayAwake(false);
   agentBrowser.stop();
   keyboard.releaseKey(Key.LeftControl, Key.LeftShift, Key.LeftAlt).catch(() => {});
   broadcast();
@@ -265,7 +281,8 @@ function createWindow() {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: false,
-      webSecurity: true
+      webSecurity: true,
+      backgroundThrottling: false // it runs the task while minimised
     }
   });
   mainWindow.removeMenu();
@@ -274,6 +291,7 @@ function createWindow() {
   // A reload or a crash of the app ends any run it had going: no glow left
   // saying VetroAI is working when nothing is.
   const runEnded = () => {
+    stayAwake(false);
     agentBrowser.finish().catch(() => {});
     if (working) { working = false; broadcast(); }
   };
@@ -439,8 +457,16 @@ ipcMain.handle("computer:come-back", () => {
 });
 // The app says when a run starts and ends, and what it is doing now: the glow
 // and the pill show only while it works, and the pill says the step.
+// The screen stays on while VetroAI works: once it slept or locked in the
+// middle of a download or a long chat, there was nothing left to see.
+let awake = null;
+function stayAwake(on) {
+  if (on && awake === null) awake = powerSaveBlocker.start("prevent-display-sleep");
+  else if (!on && awake !== null) { powerSaveBlocker.stop(awake); awake = null; }
+}
 ipcMain.handle("computer:working", (_event, info) => {
   const on = Boolean(info?.on);
+  stayAwake(on);
   if (on) setPillText(pillLabel(info?.label));
   if (working !== on) {
     working = on;
@@ -499,6 +525,7 @@ function screenPoint(x, y, nameX = "x", nameY = "y") {
 ipcMain.handle("computer:move", async (_event, action) => {
   await requireControl();
   const point = screenPoint(action.x, action.y);
+  await showPointer(point);
   await withOwnMouse(point, async () => {});
   return { ok: true, ...point, userMoved: false };
 });
@@ -507,6 +534,7 @@ ipcMain.handle("computer:click", async (_event, action) => {
   const buttons = { left: Button.LEFT, right: Button.RIGHT, middle: Button.MIDDLE };
   const button = buttons[action.button] || Button.LEFT;
   const target = action.x !== undefined && action.y !== undefined ? screenPoint(action.x, action.y) : null;
+  if (target) await showPointer(target, true);
   if (target && ownMouse) {
     agentCursor = target;
     await clearOfIndicator(() => ownMouse.click(target, { button: action.button, double: Boolean(action.double) }), { at: target });
@@ -570,6 +598,7 @@ ipcMain.handle("computer:scroll", async (_event, action) => {
   const scroll = () => (amount > 0 ? mouse.scrollDown(amount) : mouse.scrollUp(Math.abs(amount)));
   if (action.x !== undefined && action.y !== undefined) {
     const target = screenPoint(action.x, action.y);
+    await showPointer(target);
     if (ownMouse) await clearOfIndicator(() => ownMouse.scroll(target, amount), { at: target });
     else await withOwnMouse(target, () => clearOfIndicator(scroll));
   } else {
@@ -582,6 +611,7 @@ ipcMain.handle("computer:drag", async (_event, action) => {
   const from = screenPoint(action.fromX, action.fromY, "fromX", "fromY");
   const to = screenPoint(action.toX, action.toY, "toX", "toY");
   const duration = Math.max(80, Math.min(280, finite(action.duration ?? 160, "duration")));
+  await showPointer(from, true);
   await clearOfIndicator(async () => {
     const before = await mouse.getPosition();
     await mouse.setPosition(new Point(from.x, from.y));
@@ -716,10 +746,14 @@ ipcMain.handle("computer:youtube-play", async (_event, action) => {
 // OTPs are refused in agentPage.cjs, whatever the model asks for.
 ipcMain.handle("agent-browser:start", async (_event, info) => {
   stopped = false;
-  await agentBrowser.start({ label: info?.label });
+  stayAwake(true);
+  await agentBrowser.start({ label: info?.label, carryOn: Boolean(info?.carryOn) });
   return { ok: true };
 });
 ipcMain.handle("agent-browser:look", () => agentBrowser.look());
 ipcMain.handle("agent-browser:act", (_event, action) => agentBrowser.act(action));
 ipcMain.handle("agent-browser:label", (_event, info) => { agentBrowser.label(info?.label); });
-ipcMain.handle("agent-browser:finish", (_event, info) => agentBrowser.finish({ show: Boolean(info?.show) }));
+ipcMain.handle("agent-browser:finish", (_event, info) => {
+  stayAwake(false);
+  return agentBrowser.finish({ show: Boolean(info?.show) });
+});

@@ -65,7 +65,9 @@ export function humanStep(action = {}) {
   const expect = TIDY(action.expect).replace(/[.]$/, "");
   const aim = expect ? ` — to see ${expect.charAt(0).toLowerCase()}${expect.slice(1)}` : "";
   switch (action.action) {
-    case "open": return action.youtube ? `Played “${TIDY(action.youtube).slice(0, 60)}” on YouTube` : `Opened ${TIDY(action.app || action.url)}`;
+    case "open": return action.youtube ? `Played “${TIDY(action.youtube).slice(0, 60)}” on YouTube` : `Opened ${TIDY(action.app || action.url)}${action.tab ? " in a new tab" : ""}`;
+    case "tab": return "Went to another tab";
+    case "close_tab": return "Closed a tab";
     case "click": return `${action.double ? "Double-clicked" : action.button === "right" ? "Right-clicked" : "Clicked"}${action.item ? ` “${TIDY(action.item).slice(0, 60)}”` : aim || " on the screen"}`;
     case "move": return "Moved the pointer";
     case "type": return `Typed “${TIDY(action.text).slice(0, 60)}”`;

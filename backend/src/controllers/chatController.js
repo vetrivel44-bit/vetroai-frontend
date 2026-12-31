@@ -746,4 +746,25 @@ async function siteCheck(req, res) {
   return successResponse(res, "Site check", await checkSite(req.body?.host));
 }
 
-module.exports = { siteCheck, sanitizePrompt, SYSTEM_PROMPT_LIMIT, chat, attachImages, quizCard, generateTitle, followUps, flashcards, getHealth, medicalAnswer, textToSpeech, getAttachmentContext, normalizeMessages, COMPUTER_STEP_LIMIT, searchIntent, screenIntent };
+// POST /api/site-find { name } — what a search finds for a temple's official
+// website. The app decides which address, if any, is certainly the real one
+// (frontend trustedSites.js, pickTempleSite). Only a name is ever searched.
+const found = new Map(); // name -> { at, results }
+async function siteFind(req, res) {
+  const name = String(req.body?.name || "").replace(/[^\p{L}\p{M}\s.'-]/gu, " ").replace(/\s+/g, " ").trim().slice(0, 60);
+  if (name.length < 4) return successResponse(res, "Site find", { name, results: [] });
+  const key = name.toLowerCase();
+  const kept = found.get(key);
+  if (kept && Date.now() - kept.at < 24 * 3600_000) return successResponse(res, "Site find", { name, results: kept.results });
+  const { searchTavily, searchKeyless } = require("./searchController");
+  const query = `${name} official website online booking india.gov.in`;
+  const raw = (await searchTavily(query).catch(() => null)) || (await searchKeyless(query).catch(() => null));
+  const results = (raw?.results || []).slice(0, 10).map((r) => ({ url: String(r.url || "").slice(0, 400), title: String(r.title || "").slice(0, 200), content: String(r.content || r.snippet || "").slice(0, 400) }));
+  if (results.length) {
+    if (found.size >= 2000) found.delete(found.keys().next().value);
+    found.set(key, { at: Date.now(), results });
+  }
+  return successResponse(res, "Site find", { name, results });
+}
+
+module.exports = { siteFind, siteCheck, sanitizePrompt, SYSTEM_PROMPT_LIMIT, chat, attachImages, quizCard, generateTitle, followUps, flashcards, getHealth, medicalAnswer, textToSpeech, getAttachmentContext, normalizeMessages, COMPUTER_STEP_LIMIT, searchIntent, screenIntent };
