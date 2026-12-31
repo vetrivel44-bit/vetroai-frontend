@@ -756,10 +756,9 @@ async function siteFind(req, res) {
   const key = name.toLowerCase();
   const kept = found.get(key);
   if (kept && Date.now() - kept.at < 24 * 3600_000) return successResponse(res, "Site find", { name, results: kept.results });
-  const { searchTavily, searchKeyless } = require("./searchController");
+  const search = require("./searchController");
   const query = `${name} official website online booking india.gov.in`;
-  const raw = (await searchTavily(query).catch(() => null)) || (await searchKeyless(query).catch(() => null));
-  const results = (raw?.results || []).slice(0, 10).map((r) => ({ url: String(r.url || "").slice(0, 400), title: String(r.title || "").slice(0, 200), content: String(r.content || r.snippet || "").slice(0, 400) }));
+  const results = (await search.findPages(query).catch(() => [])).slice(0, 20).map((r) => ({ url: String(r.url || "").slice(0, 400), title: String(r.title || "").slice(0, 200), content: String(r.content || r.description || "").slice(0, 400) }));
   if (results.length) {
     if (found.size >= 2000) found.delete(found.keys().next().value);
     found.set(key, { at: Date.now(), results });

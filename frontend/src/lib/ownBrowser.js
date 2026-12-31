@@ -93,7 +93,7 @@ export const batchInstructions = (own) => `Be fast: put every action you are alr
 /** Deciding instead of asking. */
 const DECIDE = `DECIDE FOR THEM. The person gave you this task so they would not be asked questions. Never stop to ask about something you can settle:
 - Use what they said, in the goal, earlier in this chat, or in ABOUT THE PERSON.
-- Time, seat, bus, price, sort order: the best rated of the reasonably priced ones, at a normal hour, a window or lower seat when there is a choice, unless they said otherwise.
+- Time, seat, bus, price, sort order: the best rated of the reasonably priced ones, at a normal hour, the most comfortable seat, unless they said otherwise.
 - Boarding or pick-up point: the nearest to the person. Drop point: the one nearest where they are going, or else the main one in that city.
 - Optional extras (insurance, donations, add-ons, offers, marketing messages): no.
 Then go on, and list every choice you made for them in the final summary, so they can change one.

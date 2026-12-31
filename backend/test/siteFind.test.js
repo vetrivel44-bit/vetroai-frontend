@@ -13,8 +13,8 @@ const call = async (name) => {
 
 test("only a name is searched, once, and the results come back short", async () => {
   const asked = [];
-  const original = search.searchTavily;
-  search.searchTavily = async (q) => { asked.push(q); return { results: [{ url: "https://a.gov.in/", title: "A", content: "x".repeat(900) }] }; };
+  const original = search.findPages;
+  search.findPages = async (q) => { asked.push(q); return [{ url: "https://a.gov.in/", title: "A", content: "x".repeat(900) }]; };
   try {
     const first = await call("Attukal temple <b>9876500000</b>");
     assert.equal(first.results[0].url, "https://a.gov.in/");
@@ -23,5 +23,5 @@ test("only a name is searched, once, and the results come back short", async () 
     await call("Attukal temple <b>9876500000</b>");
     assert.equal(asked.length, 1, "kept");
     assert.deepEqual((await call("")).results, []);
-  } finally { search.searchTavily = original; }
+  } finally { search.findPages = original; }
 });

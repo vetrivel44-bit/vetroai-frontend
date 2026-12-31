@@ -200,6 +200,12 @@ translate. PC: no Camera translate; + has files, Create image and Doodle
   date, number of people or seat is never swapped; when it isn't available the
   agent stops with the closest choices. A click on another seat is refused in
   code, and every booking is checked against the goal once before "done".
+- **Chosen well** (owner's request, `bestChoice.js`): a bus, hotel or product is
+  taken only after its rating and what people wrote were looked at (`reviewed`
+  in the reply; `reviewCheck` holds the button back until then, and warns once
+  under 3.5). Seats they didn't name are the most comfortable for that journey:
+  bus lower and middle, train lower and away from the doors, flight free window
+  near the wings, cinema middle and two thirds back; together when several go.
 - **Holding a conversation** (`chatForThem.js`): "chat with X till it ends" is
   not one message. It waits for replies without calling the model
   (`waitForNews`, 15 minutes), answers each once, is friendly or respectful by
@@ -245,7 +251,7 @@ translate. PC: no Camera translate; + has files, Create image and Doodle
   on (`carriedOnGoal`).
 Tested in `frontend/test/ownBrowser.test.js`, `agentBrowser.test.js`,
 `dispatchThread.test.js`, `loopWatch.test.js`, `trustedSites.test.js`,
-`personFacts.test.js`, `exactBooking.test.js`, `chatForThem.test.js`, `carefulSteps.test.js`,
+`personFacts.test.js`, `exactBooking.test.js`, `chatForThem.test.js`, `carefulSteps.test.js`, `bestChoice.test.js`,
 `backend/test/nearestPlaces.test.js`, `siteCheck.test.js`, `siteFind.test.js`.
 
 ## Festival looks on the home screen (owner's request)

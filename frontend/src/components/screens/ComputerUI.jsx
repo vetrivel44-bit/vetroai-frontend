@@ -43,6 +43,7 @@ import { SCREEN_TABS, tabsNote,
   asksHere, isOwnBrowserJob, itemList, personNote, roundPlace, startPage, wantsPlace, withItem,
 } from "../../lib/ownBrowser";
 import { NOTE_INSTRUCTIONS, loopWatch, noteBook } from "../../lib/loopWatch";
+import { reviewCheck, reviewInstructions, seatInstructions } from "../../lib/bestChoice";
 import AgentPointer from "./AgentPointer";
 import { steadySleep } from "../../lib/steadyTimer";
 import { BOOKING_CHECK, EXACT_INSTRUCTIONS, isBookingJob, wrongSeat } from "../../lib/exactBooking";
@@ -1055,6 +1056,7 @@ export default function ComputerUI({ onClose, onUpgrade, memories = [] }) {
     let searches = 0;
     let leftButtons = 0;
     let otherSeats = 0;
+    const reviewsSeen = reviewCheck(goal);
     const careful = carefulSteps(goal, { check: isBookingJob(goal) ? BOOKING_CHECK : "", official: isOfficialJob(goal) });
     let heldBack = 0;
     const chat = talk ? conversation(goal, talk, { said: task.messages.filter(m => m.role === "user").map(m => m.content).join("\n") }) : null;
@@ -1286,6 +1288,8 @@ export default function ComputerUI({ onClose, onUpgrade, memories = [] }) {
           FACTS_INSTRUCTIONS,
           ...(own || isOfficialJob(goal) || isBookingJob(goal) ? [CARE_INSTRUCTIONS] : []),
           ...(isBookingJob(goal) ? [EXACT_INSTRUCTIONS] : []),
+          reviewInstructions(goal),
+          seatInstructions(goal),
           TRUSTED_SITE_INSTRUCTIONS,
           ...(own ? [] : [SITE_ON_SCREEN_INSTRUCTIONS]),
           ...(isOfficialJob(goal) ? [OFFICIAL_JOB_INSTRUCTIONS] : []),
@@ -1457,7 +1461,7 @@ export default function ComputerUI({ onClose, onUpgrade, memories = [] }) {
         // Final, harmful or costly buttons: held back, with the reason. What
         // comes before one in the same reply is still done.
         for (let i = 0; i < chain.length; i++) {
-          const why = careful.judge(chain[i]);
+          const why = careful.judge(chain[i]) || reviewsSeen(chain[i]);
           if (!why) continue;
           log.push(why);
           chain.length = i;

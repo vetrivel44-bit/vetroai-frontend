@@ -41,4 +41,4 @@ export const EXACT_INSTRUCTIONS = `EXACTLY WHAT THEY ASKED FOR. First pick out o
 - What they did not name is yours to decide.`;
 
 /** Added to the check of a finished booking. */
-export const BOOKING_CHECK = `Before you say it's done, go through the goal once more, one thing at a time (what, which, date, time, seats, how many, whose name), and compare each with what this page shows. If one is different, correct it now. If one can't be seen here, open the summary or go back and look. In the final summary give each of them as the page shows it, and the total price.`;
+export const BOOKING_CHECK = `Before you say it's done, go through the goal once more, one thing at a time (what, which, date, time, seats, how many, whose name), and compare each with what this page shows. If one is different, correct it now. If one can't be seen here, look for a summary or "details" on this page, else go by what your notes and the action log say you chose. Never go back from a payment page only to look: the seats are held for this visit, and could be lost. In the final summary give each of them as the page shows it, and the total price.`;

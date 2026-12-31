@@ -218,6 +218,23 @@ async function searchKeyless(question) {
   return { provider: null, results: [] };
 }
 
+/**
+ * Every page a search gives, as it is: not only the news and reference sites
+ * an answer may be written from. For finding an address, where the caller
+ * decides which one is certain (POST /api/site-find).
+ */
+async function findPages(query) {
+  const apiKey = config.tavilyApiKey || process.env.TAVILY_API_KEY;
+  const inTime = (work) => Promise.race([work, new Promise((resolve) => { setTimeout(() => resolve([]), 6000).unref?.(); })]).catch(() => []);
+  const lists = await Promise.all([
+    apiKey ? inTime(Promise.resolve().then(() => tavily({ apiKey }).search(query, { maxResults: 10 })).then((r) => r?.results || [])) : [],
+    inTime(searchBingRss(query, {})),
+    inTime(searchDDG(query, {})),
+  ]);
+  const seen = new Set();
+  return lists.flat().filter((r) => r?.url && !seen.has(r.url) && seen.add(r.url));
+}
+
 // ── Image search ─────────────────────────────────────────────────────────────
 // Tavily's images for a search, when it has a key. The chat's gallery asks
 // Tavily and the keyless photo sources at once (services/photoSearch.js).
@@ -493,4 +510,4 @@ async function performSearch(req, res) {
   }
 }
 
-module.exports = { performSearch, searchWeb, searchForResearch, searchImages, tavilyImages, searchTavily, tavilySearch, searchInWindows, clipQuery, takeTurns, newsOnTopic, newsNote, searchDDG, searchBingRss, searchKeyless, parseRssItems };
+module.exports = { findPages, performSearch, searchWeb, searchForResearch, searchImages, tavilyImages, searchTavily, tavilySearch, searchInWindows, clipQuery, takeTurns, newsOnTopic, newsNote, searchDDG, searchBingRss, searchKeyless, parseRssItems };
