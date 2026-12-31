@@ -317,3 +317,23 @@ test("without its own key, Mistral Small goes through AI Router and reads the pi
   assert.equal(calls[0].body.model, "mistral/mistral-small", "not swapped for the Haiku vision model");
   assert.deepEqual(calls[0].body.messages[0].content[1], { type: "image_url", image_url: { url: "data:image/png;base64,AAAA" } });
 }));
+
+const PICTURE = [{ role: "user", content: "what is this?", images: [{ mimeType: "image/png", data: "AAAA" }] }];
+
+test("a picture goes to the backup model when the usual one is rate limited, and stays there for a while", withFetch([RATE_429, OK, OK], async (calls) => {
+  airouter.wakeVisionModels();
+  let by = "";
+  await airouter.generateStream(PICTURE, { onVisionModel: (m) => { by = m; } });
+  assert.deepEqual(calls.map((c) => c.body.model), [airouter.visionModel(), "google/gemini-3.5-flash-lite"]);
+  assert.equal(by, "google/gemini-3.5-flash-lite");
+  assert.equal(calls[1].body.messages[0].content[1].type, "image_url", "with the picture");
+  await airouter.generateStream(PICTURE);
+  assert.equal(calls[2].body.model, "google/gemini-3.5-flash-lite", "not asked again at once");
+  airouter.wakeVisionModels();
+}));
+
+test("a refused key is not tried on another vision model", withFetch([{ status: 401, body: "no" }], async (calls) => {
+  airouter.wakeVisionModels();
+  await assert.rejects(airouter.generateStream(PICTURE), /401/);
+  assert.equal(calls.length, 1);
+}));

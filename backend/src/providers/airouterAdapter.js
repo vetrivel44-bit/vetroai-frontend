@@ -189,7 +189,7 @@ async function resolveRejectedModel(key, model) {
 // requests for over 30s without answering (without it they answer in seconds).
 // `signal` (optional) cancels the request and its stream, e.g. a council
 // member that ran out of time.
-async function send(body, { stream, timeoutMs, model: wantedModel = defaultModel(), signal } = {}) {
+async function send(body, { stream, timeoutMs, model: wantedModel = defaultModel(), signal, patient = true } = {}) {
   const key = apiKey();
   let model = resolvedModels.get(wantedModel) || wantedModel;
   const request = async () => {
@@ -228,7 +228,7 @@ async function send(body, { stream, timeoutMs, model: wantedModel = defaultModel
       if (res.ok) resolvedModels.set(wantedModel, match);
     }
   }
-  for (const fallbackMs of rateLimitDelaysMs) {
+  for (const fallbackMs of patient ? rateLimitDelaysMs : []) {
     if (res.ok || !isTransientRateLimit(res.status, detail)) break;
     const waitMs = retryDelay(res, fallbackMs);
     logger.warn("airouterAdapter.rateLimited", { model, retryInMs: waitMs });
@@ -249,6 +249,19 @@ const carriesImages = (messages) => messages.some((m) => imagesOf(m).length > 0)
 function visionModel() {
   return config.airouterVisionModel || config.airouterHaikuModel || HAIKU_MODEL;
 }
+// The models that may read a picture, the usual one first. One that was just
+// rate limited or down goes to the back for a minute, so the next step of a
+// task doesn't knock there again.
+const VISION_REST_MS = 60_000;
+const visionResting = new Map(); // model -> until
+function visionModels() {
+  const all = [...new Set([visionModel(), ...String(config.airouterVisionFallback || "").split(",").map((m) => m.trim())].filter(Boolean))];
+  const rests = (m) => (visionResting.get(m) || 0) > Date.now();
+  return [...all.filter((m) => !rests(m)), ...all.filter(rests)];
+}
+// Worth asking another model: busy, down, slow or not offered. A refused key isn't.
+const otherModelMayAnswer = (error) => ![401, 402, 403].includes(Number(error?.statusCode || error?.status)) && !/service error: 40[123]\b/.test(String(error?.message));
+
 // Models that can see a picture themselves. A text-only id (DeepSeek) still
 // goes to the vision model. Flash Lite is the document reader, so a scanned
 // page stays on it instead of being handed to Haiku.
@@ -275,18 +288,30 @@ async function generateStream(messages, options = {}) {
   // pictures always goes to the vision model: the others are text-only.
   // `keepModel`, or a model that can see (holdsItsPictures), reads the
   // pictures itself.
-  const { temperature, maxTokens, airouterModel, signal, keepModel } = options;
+  const { temperature, maxTokens, airouterModel, signal, keepModel, onVisionModel } = options;
   try {
     const startedAt = Date.now();
     const vision = carriesImages(messages);
     const hold = Boolean(airouterModel) && (keepModel || holdsItsPictures(airouterModel));
-    const model = vision && !hold ? visionModel() : (airouterModel || defaultModel());
-    const res = await send({
+    const models = vision && !hold ? visionModels() : [airouterModel || defaultModel()];
+    const ask = (model, patient) => send({
       messages: messages.map(toOpenAIMessage),
       temperature: temperature ?? config.airouterTemperature ?? 0.7,
       max_tokens: maxTokens ?? config.airouterMaxTokens ?? 8192,
-    }, { stream: true, timeoutMs: startTimeoutMs(), model, signal });
-    return timed(res.body, model, startedAt, Date.now() - startedAt);
+    }, { stream: true, timeoutMs: startTimeoutMs(), model, signal, patient });
+    for (let i = 0; ; i++) {
+      const model = models[i];
+      const last = i === models.length - 1;
+      try {
+        const res = await ask(model, last);
+        if (vision && !hold) { onVisionModel?.(model); visionResting.delete(model); }
+        return timed(res.body, model, startedAt, Date.now() - startedAt);
+      } catch (err) {
+        if (last || signal?.aborted || !otherModelMayAnswer(err)) throw err;
+        visionResting.set(model, Date.now() + VISION_REST_MS);
+        logger.warn("airouterAdapter.visionFallback", { from: model, to: models[i + 1], error: String(err.message).slice(0, 200) });
+      }
+    }
   } catch (err) {
     logger.error("airouterAdapter.generateStream", { error: err.message });
     throw err;
@@ -347,6 +372,7 @@ function reasoningAlwaysOn(modelId) {
 
 module.exports = {
   visionModel,
+  wakeVisionModels: () => visionResting.clear(),
   holdsItsPictures,
   toOpenAIMessage,
   generateStream,

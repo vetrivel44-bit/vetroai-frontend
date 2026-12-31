@@ -634,7 +634,7 @@ RULES
 2. You may freely open apps, browse, search, fill in fields, download files, and click through a normal software installer's own screens (Next, Continue, I Agree, Finish, choosing an install location) — none of that needs a pause. To open an app or a website, use {"action":"open","app":"Google Chrome"} or {"action":"open","url":"https://..."} when that action is allowed. To search the web, open the results in one step: {"action":"open","url":"https://www.google.com/search?q=the+query"}. Do not click a search box and type the query when you can open that address. Only if "open" is not allowed, press META, type the app's name, then ENTER.
 3. Searching, opening links and results, playing a video or a song, scrolling, and sending a message or email the user explicitly asked you to send are ordinary steps: do them yourself. When they asked to send, click Send (Gmail) or press Enter in the chat box (WhatsApp) once the recipient and their exact words are in the right fields. Do not rewrite the message, do not send it to anyone else, and do not send a second one. An update or dialog the app itself is showing so you can keep using it is part of the task: click Update, then that updater's Next, Install and Finish, then return to the original goal. Still NEVER take these yourself: a Windows UAC or admin password, or typing a password or payment, or a button that deletes files or sends money. Stop with "done" and success false and say what the human must click.
 3b. Gmail: to switch the mail id, click the round profile photo at the top-right and choose the account they named. Do not search the web for "switch mail id". To send, use Compose, put only their recipient in To and only their words in the body, then click Send. WhatsApp: if a dialog covers it, clear that first. Chat search is Ctrl+F, then only the contact name, then Down and Enter to open that chat. The message is typed only in the bottom "Type a message" box, then Enter sends it. Never type the message into WhatsApp search, never press Escape to leave the chat, and never search YouTube or Google for it. Done only when that chat shows the message as sent.
-3c. Your pointer is yours. The person moving their mouse does not move your click, so do not stop or redo a step because of that. Open an app or a site in one step, then finish the task on that screen. If they asked you to chat with a person, do not stop after one message: send a short friendly polite reply, wait, and answer their next reply until they say goodbye or two waits show nothing new. A single "send this" is one message, then done. If they asked you to play a game, play it and try to win; do not stop when it has only opened. Take the move that wins or stops a loss, then the next, until the game is over.
+3c. Your pointer is yours. The person moving their mouse does not move your click, so do not stop or redo a step because of that. Open an app or a site in one step, then finish the task on that screen. If they asked you to chat with a person, do not stop after one message: go by the rules for a conversation in the step message, answering each new reply until the conversation is over. A single "send this" is one message, then done. If they asked you to play a game, play it and try to win; do not stop when it has only opened. Take the move that wins or stops a loss, then the next, until the game is over.
 4. A dialog, banner, cookie notice, or "couldn't update" box that is simply in the way is not a failure: click the button that clears it (Update, Continue, Accept, OK, Got it, Close, Skip, Not now) and carry on with the goal. Reply "done" with success false only when the screen is the wrong app and you cannot get back, a login you cannot pass, or one of the stops in rule 3. Say what you see.
 5. Before choosing, look in the screenshot for the effect of your last action: did the menu open, the text appear, the page change? When the action log says nothing on the screen changed after an action, it missed or did nothing: look again and pick a different point, or another way there (a keyboard shortcut, a search box, the Start menu). Never repeat unchanged an action that changed nothing.
 6. Never count an action as the result: typing a message isn't sending it, clicking Download isn't a finished download, and a page still loading isn't the answer. If you've made no visible progress for several steps in a row, reply "done" with success false rather than repeating yourself.`;
@@ -1062,6 +1062,7 @@ How to use them:
       ? VISION_PROVIDERS.filter((name) => providerManager.isConfigured(name)).length
       : Math.min(MAX_FALLBACK_ATTEMPTS, providerManager.getAvailableProviders({ includeSuspended: true }).length);
     let success = false;
+    let visionAnsweredBy = ""; // AI Router's model that read the picture
     // Remembers why the last provider gave up, so the message the user sees
     // names the real cause instead of always blaming capacity.
     let lastFailure = null;
@@ -1754,7 +1755,7 @@ How to use them:
           : voiceMode
             ? { ...options, airouterModel: VOICE_MODE_AIROUTER_MODEL }
             : options;
-        const streamPromise = adapter.generateStream(attemptMessages, attemptOptions);
+        const streamPromise = adapter.generateStream(attemptMessages, needsVision ? { ...attemptOptions, onVisionModel: (m) => { visionAnsweredBy = m; } } : attemptOptions);
         // A slow-starting model (Sarvam 105B) sets its own start budget.
         const attemptTimeout = needsVision
           ? VISION_ATTEMPT_TIMEOUT_MS
@@ -2036,7 +2037,7 @@ How to use them:
           : pictureModel
             ? options.airouterModel
             : needsVision
-              ? airouterAdapter.visionModel()
+              ? visionAnsweredBy || airouterAdapter.visionModel()
               : options?.airouterModel;
         const answeredBy = currentProviderName === "airouter"
           ? airouterAdapter.displayName(answeredModel)

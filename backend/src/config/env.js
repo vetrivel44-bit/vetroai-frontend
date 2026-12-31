@@ -96,6 +96,9 @@ module.exports = {
     // Reads pictures when a turn carrying images comes to AI Router (second
     // after Gemini): Claude Haiku 5.5, about $0.10 in / $0.50 out per million.
     airouterVisionModel: getEnv("AIROUTER_VISION_MODEL", "anthropic/claude-haiku-5.5"),
+    // Reads the picture when the one above is rate limited or down. Without it
+    // every step of a computer task failed for minutes at a time.
+    airouterVisionFallback: getEnv("AIROUTER_VISION_FALLBACK", "google/gemini-3.5-flash-lite,anthropic/claude-sonnet-5.6"),
     // The only image generator: Gemini 3.1 Flash Lite Image (Nano Banana 2 Lite).
     airouterImageModel:  getEnv("AIROUTER_IMAGE_MODEL",  "google/gemini-3.1-flash-lite-image"),
     // Audio overview (services/audioOverview.js): the model that writes the
