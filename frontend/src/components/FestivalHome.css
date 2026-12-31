@@ -124,7 +124,7 @@ main.is-festive .fc-reminder { background: rgba(255, 252, 246, .92); color: #332
 @media (prefers-reduced-motion: reduce) {
   .fest-scene { transition: none; }
 }
-@media (max-height: 520px) {
+@media (max-height: 580px) {
   .fest-ornament { display: none; }
   .fest-message { margin-top: 6px; }
 }
