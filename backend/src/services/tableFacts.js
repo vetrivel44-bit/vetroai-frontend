@@ -283,7 +283,7 @@ async function tableFacts({ about, zone = "", clockText = "" } = {}, { ask, sear
       const values = (p) => (day ? [p.sky, p.low, p.high, p.rain] : [p.sky, p.temp, p.feels, p.humidity, p.wind, p.low, p.high, p.rain]);
       result = {
         rows: [[list.heading[0] || "Place", ...columns], ...found.places.map((p) => [p.name, ...(p.found ? values(p) : ["not found"])].map((v) => String(v ?? "")))],
-        source: `Open-Meteo, ${found.at || "now"}`, missing: Math.max(0, list.total - list.rows.length),
+        source: `${found.source || "Open-Meteo"}, ${found.at || "now"}`, missing: Math.max(0, list.total - list.rows.length),
       };
     }
   } else {

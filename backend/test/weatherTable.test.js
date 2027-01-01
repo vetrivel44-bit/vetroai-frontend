@@ -58,6 +58,7 @@ test("a weather service that doesn't answer gives no made-up weather", async () 
 
 test("a request that hangs is sent again beside it, a refused one at once", async () => {
   for (const first of [() => new Promise(() => {}), () => Promise.reject(new Error("HTTP 503"))]) {
+    w.clearCache(); // (weather is kept for half an hour)
     let asked = 0;
     w.setGetJson(async (url) => {
       if (!url.includes("/forecast")) return { results: TOWNS.erode };
@@ -66,4 +67,37 @@ test("a request that hangs is sent again beside it, a refused one at once", asyn
     assert.equal((await w.weatherTable({ places: [{ name: "Erode" }] })).places[0].temp, 28);
     assert.equal(asked, 2);
   }
+});
+
+const norway = (start, temps) => ({ properties: { timeseries: temps.map((t, i) => ({ time: new Date(Date.parse(start) + i * 3600e3).toISOString(), data: { instant: { details: { air_temperature: t, relative_humidity: 60, wind_speed: 2 } }, next_1_hours: { summary: { symbol_code: "partlycloudy_day" }, details: { probability_of_precipitation: i } } } })) } });
+const PLACES = [{ name: "Erode", town: "Erode", lat: 11.34, lng: 77.72 }, { name: "Salem", town: "Salem", lat: 11.65, lng: 78.16 }];
+
+test("with the first weather service out of calls, the second one fills the table", async () => {
+  let asked = 0;
+  w.setGetJson(async (url) => {
+    const { host } = new URL(url);
+    if (host === "api.met.no") { asked++; return norway("2027-01-01T00:00:00Z", Array.from({ length: 48 }, (_, i) => 20 + (i % 24 < 12 ? i % 24 : 24 - (i % 24)))); }
+    if (host.startsWith("api.open-meteo")) throw new Error("HTTP 429");
+    return { results: [], features: [] };
+  }, 5);
+  const r = await w.weatherTable({ places: PLACES });
+  assert.equal(r.source, "MET Norway");
+  const erode = r.places[0];
+  assert.deepEqual([erode.name, erode.found, erode.sky, erode.temp, erode.wind, erode.low, erode.high], ["Erode", true, "Partly cloudy", 20, 7, 20, 32]);
+  assert.ok(erode.feels > 15 && erode.feels < 25);
+  await w.weatherTable({ places: PLACES });
+  assert.equal(asked, 2, "kept for half an hour, not asked again");
+});
+
+test("late in the day, today's high and low aren't guessed from what is left of it", async () => {
+  w.setGetJson(async (url) => {
+    const { host } = new URL(url);
+    if (host === "api.met.no") return norway("2027-01-01T13:00:00Z", Array(40).fill(22)); // (after six in the evening there)
+    if (host.startsWith("api.open-meteo")) throw new Error("HTTP 429");
+    return { results: [], features: [] };
+  }, 5);
+  const now = (await w.weatherTable({ places: PLACES })).places[0];
+  assert.deepEqual([now.temp, now.low, now.high], [22, null, null]);
+  const tomorrow = (await w.weatherTable({ places: PLACES, day: 1 })).places[0];
+  assert.deepEqual([tomorrow.temp, tomorrow.low, tomorrow.high], [undefined, 22, 22]);
 });

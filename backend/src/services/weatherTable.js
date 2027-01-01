@@ -8,6 +8,7 @@ const { WEATHER_CODES } = require("./pluginLiveService");
 const TIMEOUT_MS = 7000;
 const MAX_PLACES = 120;
 const AT_ONCE = 20;
+const NORWAY_AT_ONCE = 12;
 const PER_CALL = 50; // places in one weather request
 const CACHE_MAX = 3000;
 const spots = new Map(); // "town|region" -> { lat, lng, name, region }
@@ -96,6 +97,39 @@ async function eachOf(list, atOnce, work) {
 
 const round = (n) => (Number.isFinite(n) ? Math.round(n) : null);
 
+// ── When Open-Meteo doesn't answer ──
+// Its free limit is counted per place and per server address, and Render's
+// address is shared: on 1 January 2027 every table came back empty. The
+// Norwegian weather service (free, no key, the whole world) fills in then.
+const SKIES = [[/thunder/, "Thunderstorm"], [/heavyrainshowers/, "Heavy rain showers"], [/lightrainshowers/, "Light rain showers"], [/rainshowers/, "Rain showers"], [/heavyrain/, "Heavy rain"], [/lightrain/, "Light rain"], [/rain/, "Rain"], [/sleet/, "Sleet"], [/snow/, "Snow"], [/fog/, "Fog"], [/clearsky/, "Clear sky"], [/fair/, "Mainly clear"], [/partlycloudy/, "Partly cloudy"], [/cloudy/, "Overcast"]];
+const skyOf = (code) => SKIES.find(([re]) => re.test(String(code || "")))?.[1] || "";
+const feelsLike = (temp, humidity, wind) => temp + 0.33 * (humidity / 100) * 6.105 * Math.exp((17.27 * temp) / (237.7 + temp)) - 0.7 * wind - 4; // (wind in m/s)
+
+/** One place's answer from MET Norway as a row, or null. Days go by the sun's time there, close enough for a day's high and low. */
+function fromNorway(data, lng, which) {
+  const hours = (data?.properties?.timeseries || []).map((t) => ({ ...t.data, when: new Date(Date.parse(t.time) + (lng / 15) * 3600e3) })).filter((h) => h.instant?.details && !Number.isNaN(+h.when));
+  if (!hours.length) return null;
+  const dayOf = (h) => Math.floor(+h.when / 864e5);
+  const ofDay = hours.filter((h) => dayOf(h) === dayOf(hours[0]) + which);
+  const temps = ofDay.map((h) => h.instant.details.air_temperature).filter(Number.isFinite);
+  if (!temps.length) return null;
+  const from = which ? 0 : hours[0].when.getUTCHours(); // (today's hours before now aren't in it)
+  const rains = ofDay.map((h) => h.next_1_hours?.details?.probability_of_precipitation ?? h.next_6_hours?.details?.probability_of_precipitation).filter(Number.isFinite);
+  const noon = ofDay.find((h) => h.when.getUTCHours() >= 12) || ofDay[0];
+  const c = (which ? noon : hours[0]);
+  const now = c.instant.details;
+  return {
+    found: true, sky: skyOf((c.next_1_hours || c.next_6_hours || c.next_12_hours)?.summary?.symbol_code),
+    ...(which ? {} : { temp: round(now.air_temperature), feels: round(feelsLike(now.air_temperature, now.relative_humidity, now.wind_speed)), humidity: round(now.relative_humidity), wind: round(now.wind_speed * 3.6) }),
+    low: from <= 6 ? round(Math.min(...temps)) : null, high: from <= 13 ? round(Math.max(...temps)) : null, rain: rains.length ? round(Math.max(...rains)) : null,
+  };
+}
+
+// Asked again within half an hour, the weather is the same.
+const KEPT_MS = 30 * 60_000;
+const keptRows = new Map(); // "lat,lng|day" -> { until, row, at }
+const rowKey = (spot, which) => `${Number(spot.lat).toFixed(2)},${Number(spot.lng).toFixed(2)}|${which}`;
+
 /**
  * `places`: [{ name, town, region }]; `day`: 0 today and now, 1 tomorrow, 2 the
  * day after; a place may bring `also`, other spellings, and lat and lng for when
@@ -109,8 +143,14 @@ async function weatherTable({ places, day } = {}) {
   const known = where.map((spot, i) => ({ spot, i })).filter((w) => w.spot);
   const out = asked.map((p) => ({ name: p.name, found: false }));
   let at = "";
-  for (let from = 0; from < known.length; from += PER_CALL) {
-    const part = known.slice(from, from + PER_CALL);
+  const give = ({ spot, i }, row) => Object.assign(out[i], { lat: spot.lat, lng: spot.lng, ...row });
+  for (const w of known) {
+    const was = keptRows.get(rowKey(w.spot, which));
+    if (was?.until > Date.now()) { give(w, was.row); at ||= was.at; }
+  }
+  const toAsk = known.filter((w) => !out[w.i].found);
+  for (let from = 0; from < toAsk.length; from += PER_CALL) {
+    const part = toAsk.slice(from, from + PER_CALL);
     const params = new URLSearchParams({
       latitude: part.map((w) => Number(w.spot.lat).toFixed(4)).join(","), longitude: part.map((w) => Number(w.spot.lng).toFixed(4)).join(","),
       timezone: "auto", forecast_days: "3",
@@ -126,14 +166,29 @@ async function weatherTable({ places, day } = {}) {
       if (!part[n] || (which ? d.temperature_2m_max?.[which] : c.temperature_2m) === undefined) return;
       at ||= which ? d.time?.[which] || "" : String(c.time || "").replace("T", " ");
       const sky = WEATHER_CODES[code] || "";
-      Object.assign(out[part[n].i], {
-        found: true, lat: part[n].spot.lat, lng: part[n].spot.lng, sky: sky.charAt(0).toUpperCase() + sky.slice(1),
+      give(part[n], {
+        found: true, sky: sky.charAt(0).toUpperCase() + sky.slice(1),
         ...(which ? {} : { temp: round(c.temperature_2m), feels: round(c.apparent_temperature), humidity: round(c.relative_humidity_2m), wind: round(c.wind_speed_10m) }),
         low: round(d.temperature_2m_min?.[which]), high: round(d.temperature_2m_max?.[which]), rain: round(d.precipitation_probability_max?.[which]),
       });
     });
   }
-  return { at, places: out };
+  let source = "Open-Meteo";
+  const missed = toAsk.filter((w) => !out[w.i].found);
+  if (missed.length) {
+    await eachOf(missed, NORWAY_AT_ONCE, async (w) => {
+      const row = fromNorway(await getJson(`https://api.met.no/weatherapi/locationforecast/2.0/complete?lat=${Number(w.spot.lat).toFixed(4)}&lon=${Number(w.spot.lng).toFixed(4)}`), w.spot.lng, which);
+      if (row) give(w, row);
+    });
+    if (missed.some((w) => out[w.i].found)) source = missed.length === known.length ? "MET Norway" : "Open-Meteo and MET Norway";
+    logger.warn("weatherTable.secondSource", { missed: missed.length, found: missed.filter((w) => out[w.i].found).length });
+  }
+  if (keptRows.size > CACHE_MAX) keptRows.clear();
+  for (const w of toAsk) {
+    const { name: _name, lat: _lat, lng: _lng, ...row } = out[w.i];
+    if (row.found) keptRows.set(rowKey(w.spot, which), { until: Date.now() + KEPT_MS, row, at });
+  }
+  return { at, source, places: out };
 }
 
-module.exports = { weatherTable, setGetJson: (fn, again = 2000) => { getJson = fn; askAgainMs = again; }, clearCache: () => spots.clear() };
+module.exports = { weatherTable, setGetJson: (fn, again = 2000) => { getJson = fn; askAgainMs = again; }, clearCache: () => { spots.clear(); keptRows.clear(); } };
