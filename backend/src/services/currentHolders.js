@@ -9,7 +9,7 @@ const { config } = require("../config/env");
 
 const TIMEOUT_MS = 7000;
 const KEPT_MS = 30 * 60_000;
-const PAGE_MAX = 18_000;
+const PAGE_MAX = 24_000;
 const MIN_ROWS = 4;
 const COLUMNS = 4; // the place, who, since when, the party
 
@@ -142,7 +142,7 @@ function holdersTables(html, role = "") {
     .map((rows) => {
       const says = (c) => rows.slice(1).filter((r) => /\p{L}{2}|\d/u.test(r[c] || "") && !/^(?:\(?list\)?|flag|portrait)$/i.test(r[c].trim())).length > rows.length / 3;
       const columns = rows[0].map((_, c) => c).filter((c) => !/^(?:born|date of birth|appointed by|portrait)/i.test(rows[0][c]) && says(c)).slice(0, COLUMNS);
-      return rows.map((r) => columns.map((c) => (r[c] || "").replace(/\s*\(\s*list\s*\)/i, "")));
+      return Object.assign(rows.map((r) => columns.map((c) => (r[c] || "").replace(/\s*\(\s*list\s*\)/i, ""))), { heading: rows.heading });
     });
 }
 
@@ -167,8 +167,10 @@ async function currentHolders(question, opts) {
       html = await extract(address).catch((e) => { throw new Error(`${err.message}; extract: ${e.message}`); });
       if (!html) throw err;
     }
-    // A redirect to a page on the post itself has the ones before in it.
-    const tables = /\b(?:current|incumbent|sitting|present)\b/i.test(title) ? holdersTables(html, want.role) : [];
+    // It may lead to the page on the post itself, with the ones before in it
+    // too: there only the tables under "Current list" count.
+    const NOW = /\b(?:current|incumbent|sitting|present)\b/i;
+    const tables = holdersTables(html, want.role).filter((t) => NOW.test(title) || NOW.test(t.heading));
     if (!tables.length) throw new Error(`no table on "${title}"`);
     const text = tables.map((rows) => rows.map((r) => r.join(" | ").replace(/(?:\s*\|\s*){2,}/g, " | ")).join("\n")).join("\n\n").slice(0, PAGE_MAX);
     const page = { title, url: `https://en.wikipedia.org/wiki/${encodeURIComponent(title.replace(/ /g, "_"))}`, text, rows: tables.flat().length };

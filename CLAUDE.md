@@ -87,6 +87,11 @@ minutes (`backend/src/utils/keepAwake.js`).
   wide something must be to be seen from the Moon. The answer is corrected
   with those figures before it is kept. A writing rule is not also sent to
   `letterFacts`.
+- **Who holds a post comes from today's list** (`currentHolders.js`): "all the
+  CMs" had Stalin and five others from memory. Wikipedia's list of the present
+  ones is read (chat, search page and spreadsheets), no search is paid for, and what
+  surely changes is never written from memory (`SURELY_CHANGES`).
+  `listProblem` in `/api/table-facts` says why a list could not be read.
 - **"The ai wedding" may be news:** an open question ("tell about X", "the X")
   is also searched as "X news" (`openTopic`, `newsOnTopic`). When the reports
   are about one event those words name, that event is the answer.
@@ -107,7 +112,7 @@ minutes (`backend/src/utils/keepAwake.js`).
   don't count as found (`hasTheNames`). A month in its
   first days isn't added to a search. When truly nothing is found the answer
   says so kindly and asks one question (`NOTHING_FOUND`), never "no trusted source".
-Tested in `backend/test/searchAgain.test.js`, `ownSite.test.js`, `keylessSearch.test.js`, `searchRelevance.test.js`, `answerCheck.test.js`,
+Tested in `backend/test/searchAgain.test.js`, `currentHolders.test.js`, `ownSite.test.js`, `keylessSearch.test.js`, `searchRelevance.test.js`, `answerCheck.test.js`,
 `answerCheckChat.test.js` and `newsTopic.test.js`.
 
 ## Agents work together on a big request, only when needed (owner's request)
@@ -238,6 +243,17 @@ translate. PC: no Camera translate; + has files, Create image and Doodle
   online: `PLAYS_ANYONE` is the owner's testing switch, **to be set to false
   before real users come** (chess sites close accounts for it). Rated games
   against people are always refused (`chessRefusal`).
+- **Works the way Skydive does** (owner's request): the models see pictures, not
+  a video, so the app does the watching (`liveEye.js`): the next action starts
+  when the last one shows, and a screen that turns into another one while the
+  model thinks is asked about anew (12 times a run at most). One reply does a
+  whole way (`liveSteps.js`: `on` names things on the next page, `pick` takes a
+  suggestion) and is acted on while it is written. Every check in code still
+  runs on the button really there.
+- **Few credits** (owner's request, `quickStep.js`): a plain step in its own browser goes
+  to `AIROUTER_STEP_MODEL` with a page of rules; choosing, checking, paying
+  pages, trouble, official papers and temples stay with the careful model. Don't add
+  long instructions to `QUICK_RULES`; a rule that must hold belongs in code.
 - **Chosen well** (owner's request, `bestChoice.js`): a bus, hotel or product is
   taken only after its rating and what people wrote were looked at (`reviewed`
   in the reply; `reviewCheck` holds the button back until then, and warns once
@@ -249,7 +265,7 @@ translate. PC: no Camera translate; + has files, Create image and Doodle
   was taken for a retry, which pressed CTRL+A). `needsFacts` has the server look
   up the whole table while the app opens (`POST /api/table-facts`,
   `tableFacts.js`: two models write the list and fill each other's gaps;
-  weather from Open-Meteo for every place, never a model; "TN" read by the
+  weather from Open-Meteo for every place, MET Norway when that is out of calls, never a model; "TN" read by the
   person's time zone). `write_table` checks that the cells are empty, pastes,
   reads back, goes on below; filled cells are never written over unless they
   asked for a change. Same for a list in Word or Notepad, added at the end.
@@ -308,7 +324,7 @@ translate. PC: no Camera translate; + has files, Create image and Doodle
   on (`carriedOnGoal`).
 Tested in `frontend/test/ownBrowser.test.js`, `agentBrowser.test.js`,
 `dispatchThread.test.js`, `loopWatch.test.js`, `trustedSites.test.js`,
-`personFacts.test.js`, `exactBooking.test.js`, `chatForThem.test.js`, `carefulSteps.test.js`, `bestChoice.test.js`, `chessPlayer.test.js`, `sheetWork.test.js`,
+`personFacts.test.js`, `exactBooking.test.js`, `chatForThem.test.js`, `carefulSteps.test.js`, `bestChoice.test.js`, `chessPlayer.test.js`, `sheetWork.test.js`, `liveSteps.test.js`, `liveEye.test.js`, `quickStep.test.js`,
 `backend/test/nearestPlaces.test.js`, `siteCheck.test.js`, `siteFind.test.js`, `tableFacts.test.js`, `weatherTable.test.js`.
 
 ## Festival looks on the home screen (owner's request)

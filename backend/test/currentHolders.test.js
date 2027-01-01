@@ -47,6 +47,10 @@ test("the page is asked for once in half an hour; a page about something else is
   clearKept();
   setGetPage(async () => pageOf("Chief minister (India)"));
   assert.equal(await currentHolders("cm of all indian states"), null);
+  // (The list may be a part of it, as it is now: then that part counts.)
+  setGetPage(async () => pageOf("Chief minister (India)").replace("<p>As of today</p>", "<h2>Current list</h2><h3>Legend</h3>"));
+  assert.match((await currentHolders("cm of all indian states")).text, /A\. Bose/);
+  clearKept();
   setGetPage(async () => { throw new Error("HTTP 500"); });
   assert.equal(await currentHolders("cm of all indian states"), null);
 });

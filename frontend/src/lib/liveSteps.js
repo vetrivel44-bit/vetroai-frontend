@@ -5,6 +5,8 @@
 // there. Anything that isn't plainly the thing meant ends the list, and the
 // model looks again.
 
+import { actWatching } from "./liveEye.js";
+
 const PAGE_WAIT_MS = 5000; // for a page that hasn't come yet
 const THERE_WAIT_MS = 1200; // once it is there, for its last parts
 const PICK_WAIT_MS = 1800;
@@ -145,7 +147,12 @@ export async function runAhead(chain, { page, look, act, judge = () => "", lande
     onStep({ action, page: seen, n });
     const before = seen.items;
     try {
-      result = (await act(action)) ?? result;
+      const did = await actWatching(action, { act, look, before: seen, last: n === chain.length - 1 && !action.pick, sleep, now });
+      result = did.result ?? result;
+      if (did.page) {
+        seen = did.page;
+        if (!await landed(seen.url)) { done = n + 1; return end("this led to another website"); }
+      }
     } catch (error) {
       error.at = n;
       throw error;
@@ -168,7 +175,7 @@ export async function runAhead(chain, { page, look, act, judge = () => "", lande
         const no = judge(click, seen.items, { changed: true });
         if (no) return end(no);
         onStep({ action: click, page: seen, n });
-        try { await act(click); } catch (error) { error.at = n; throw error; }
+        try { await actWatching(click, { act, look, before: seen, sleep, now }); } catch (error) { error.at = n; throw error; }
         picked.push(String(found.item.name).slice(0, 60));
         stale = true;
       } else if (found.shown.length) {

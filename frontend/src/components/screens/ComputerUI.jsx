@@ -33,7 +33,7 @@ import { SHEET_INSTRUCTIONS, deckInput, isResearchFileRequest, sheetInput, sheet
 import { settleResearch } from "../../lib/research";
 import { mergeBrowseEvent } from "../../lib/browseLog";
 import { MAX_BUSY_WAITS, busyWait,
-  ACTION_ONLY_PROMPT, CONFIRM_PROMPT, FINISH_INSTRUCTIONS, GRID_INSTRUCTIONS, OPEN_INSTRUCTIONS, EXPECT_INSTRUCTIONS, USER_MOVED_NOTE, checkLastAction, KEEP_GOING_NOTE, MAX_ACTION_ERRORS, MAX_MOUSE_EXCUSES, MAX_UNREADABLE_REPLIES, STEP_RETRY_DELAYS_MS, STUCK_NOTE, CANT_SEE_NEEDS, THUMB, isBlank, lookPatiently, showedUp, untilSettled, UNCHANGED_AT_MOST, actionErrorText, blamesMouse, changedPixels, describeAgentAction,
+  ACTION_ONLY_PROMPT, CONFIRM_PROMPT, FINISH_INSTRUCTIONS, GRID_INSTRUCTIONS, OPEN_INSTRUCTIONS, EXPECT_INSTRUCTIONS, USER_MOVED_NOTE, checkLastAction, KEEP_GOING_NOTE, MAX_ACTION_ERRORS, MAX_MOUSE_EXCUSES, MAX_UNREADABLE_REPLIES, STEP_RETRY_DELAYS_MS, STUCK_NOTE, CANT_SEE_NEEDS, THUMB, isBlank, lookPatiently, showedUp, untilSettled, UNCHANGED_AT_MOST, CHANGED_BY_HAND, actionErrorText, blamesMouse, changedPixels, describeAgentAction,
   directBrowseUrl, scriptedDesktopPlan, doneVerdict, finalMessage, grayscale, screenMovedOn, GRID, gridToPixels, isControlStopped, isStuck, normalizeKeyAction, parseAgentAction, performDesktopAction, prepareTypeAction, TYPE_INSTRUCTIONS, retryableStatus, stepLabel,
   youtubePlayQuery, mailComposeUrl, whatsAppJob, whatsAppSteps, appTaskNote,
   TASK_INSTRUCTIONS, BLOCKER_INSTRUCTIONS, situationNotes,
@@ -48,6 +48,8 @@ import { NOTE_INSTRUCTIONS, loopWatch, noteBook } from "../../lib/loopWatch";
 import { reviewCheck, reviewInstructions, seatInstructions } from "../../lib/bestChoice";
 import { chessNote, chessRefusal, chessInstructions, engineFor, fullFen, isChessJob, playChess } from "../../lib/chessPlayer";
 import { AHEAD_INSTRUCTIONS, WRITE_AHEAD, earlyAction, isPayPage, runAhead } from "../../lib/liveSteps";
+import { MAX_FRESH_LOOKS, MAX_FRESH_LOOKS_IN_ALL, pageChanged, pageSign, watchWhileThinking } from "../../lib/liveEye";
+import { QUICK_RULES, handsOver, needsCare } from "../../lib/quickStep";
 import AgentPointer from "./AgentPointer";
 import { steadySleep } from "../../lib/steadyTimer";
 import { BOOKING_CHECK, EXACT_INSTRUCTIONS, isBookingJob, wrongSeat } from "../../lib/exactBooking";
@@ -1203,6 +1205,9 @@ export default function ComputerUI({ onClose, onUpgrade, memories = [] }) {
     let mouseExcuses = 0;
     let waits = 0;
     let stuckAt = 0; // how many actions there were when it was told so
+    let careAsked = false; // the quick model left this step to the careful one
+    let freshLooks = 0; // in a row: the screen became another one while the model thought
+    let freshInAll = 0;
     const begunAt = new Date(); // (the same words every step: the model needn't read them anew)
     const notes = noteBook(); // what it saw on screens that are gone
     const loops = loopWatch(goal); // scrolling on and on, or going round in circles
@@ -1356,14 +1361,21 @@ export default function ComputerUI({ onClose, onUpgrade, memories = [] }) {
           leaving = false;
           if (page.url) lastSafe = page.url;
         }
-        const shotDataUrl = page ? page.image : await lookPatiently(() => desktop.screenshot(), { ready: async (shot) => !isBlank(await screenThumb(shot)) });
+        let shotDataUrl = page ? page.image : await lookPatiently(() => desktop.screenshot(), { ready: async (shot) => !isBlank(await screenThumb(shot)) });
         const shotAt = Date.now();
         // The pointer stays where it was until the next move, so it glides on from there.
         setAgentView(prev => ({ taskId, own, screenshot: shotDataUrl, action: null, step: step + 1, target: prev?.taskId === taskId && !prev.done ? prev.target : null }));
-        const [{ blob: shotBlob, width: shotWidth, height: shotHeight }, thumb] = await Promise.all([
+        let [{ blob: shotBlob, width: shotWidth, height: shotHeight }, thumb] = await Promise.all([
           prepareScreenshotForModel(shotDataUrl),
           screenThumb(shotDataUrl),
         ]);
+        // Looked at so soon that the last action may not show yet: a moment
+        // more, before it is called a click that missed.
+        if (!own && history.at(-1)?.changed === null && thumb && previousThumb && changedPixels(previousThumb, thumb) <= UNCHANGED_AT_MOST) {
+          await new Promise(resolve => setTimeout(resolve, 200));
+          shotDataUrl = await lookPatiently(() => desktop.screenshot(), { ready: async (shot) => !isBlank(await screenThumb(shot)) });
+          [{ blob: shotBlob, width: shotWidth, height: shotHeight }, thumb] = await Promise.all([prepareScreenshotForModel(shotDataUrl), screenThumb(shotDataUrl)]);
+        }
         // Its own browser also shows changes a picture can't (further down the page).
         const pageKey = page ? JSON.stringify([page.url, page.title, page.items.map(({ x, y, ...item }) => item)]) : "";
         // Did the last action change anything? The model is told, so a click
@@ -1396,7 +1408,9 @@ export default function ComputerUI({ onClose, onUpgrade, memories = [] }) {
         const atPayment = own && !confirming && step >= 1 && isBookingJob(goal) && isPayPage(page);
         // What stays the same all along comes first, and the model is told
         // where it ends, so that it is read once and not every step.
-        const steady = [
+        const quick = !needsCare({ own, goal, page, log, confirming, atPayment, unreadable, asked: careAsked });
+        careAsked = false;
+        const steady = (quick ? [QUICK_RULES, `Goal: ${goal}`, earlier, personNote({ memories, place, area, now: begunAt })] : [
           `Goal: ${goal}`,
           earlier,
           personNote({ memories, place, area, now: begunAt }),
@@ -1423,7 +1437,7 @@ export default function ComputerUI({ onClose, onUpgrade, memories = [] }) {
           ...situationNotes(goal),
           sheetJob ? SHEET_ON_SCREEN : listJob ? DOC_INSTRUCTIONS : "",
           isChessJob(goal) ? chessInstructions(goal) : "",
-        ].filter(Boolean).join("\n\n");
+        ]).filter(Boolean).join("\n\n");
         const stepPrompt = [
           steady,
           recentLog.length
@@ -1437,13 +1451,13 @@ export default function ComputerUI({ onClose, onUpgrade, memories = [] }) {
           // The last action is held to what the model said it would do.
           ...(confirming ? [CONFIRM_PROMPT, ...(talk ? [CHAT_DONE_CHECK] : []), ...(isBookingJob(goal) ? [BOOKING_CHECK] : [])] : [checkLastAction(history[history.length - 1]), atPayment ? BOOKING_CHECK : ""].filter(Boolean)),
           ...(page ? [`THE PAGE: ${page.title || "(no title)"} — ${page.url || "(nothing open yet)"}\nON THE PAGE:\n${itemList(page.items) || "(nothing to click yet; use the picture, or wait)"}`] : []),
-          own ? tabsNote(page?.tabs) : SCREEN_TABS,
+          own ? (quick && !(page?.tabs?.length > 1) ? "" : tabsNote(page?.tabs)) : SCREEN_TABS,
           page?.downloads?.length ? `FILES: ${page.downloads.map(d => `${d.name} (${d.state})`).join("; ")}. Nothing has to be saved by hand.` : "",
           notes.text(),
           listJob ? book.text() : "",
           loops.warning(),
           unreadable ? ACTION_ONLY_PROMPT : "",
-          own ? WRITE_AHEAD : "",
+          own && !quick ? WRITE_AHEAD : "",
           "Reply with exactly one JSON object for the next step, per your instructions."
         ].filter(Boolean).join("\n\n");
 
@@ -1459,6 +1473,7 @@ export default function ComputerUI({ onClose, onUpgrade, memories = [] }) {
         body.append("provider", "auto");
         body.append("mode", "computer_use");
         body.append("steady", String(steady.length));
+        if (own) body.append("step", quick ? "quick" : "own");
         body.append("messages", JSON.stringify([{ role: "user", content: stepPrompt }]));
         body.append("safeMode", "true");
         body.append("files", shotBlob, "screen.jpg");
@@ -1469,11 +1484,24 @@ export default function ComputerUI({ onClose, onUpgrade, memories = [] }) {
         let raw = "";
         let rest = null; // the end of a reply already being acted on
         let movedOn = null;
+        // While it thinks the screen is watched on. When it becomes another
+        // one, this question is dropped and the new picture is asked about.
+        const thisStep = new AbortController();
+        const stopToo = () => thisStep.abort();
+        controller.signal.addEventListener("abort", stopToo, { once: true });
+        const stopEye = freshLooks >= MAX_FRESH_LOOKS || freshInAll >= MAX_FRESH_LOOKS_IN_ALL || confirming ? () => {} : watchWhileThinking({
+          sleep: steadySleep, everyMs: own ? 700 : 300, forMs: own ? 2200 : 4000,
+          look: own ? () => browser.look() : async () => { const image = await desktop.screenshot(); return { image, thumb: await screenThumb(image) }; },
+          changed: (frame) => (own ? pageChanged(page, frame) : changedPixels(thumb, frame.thumb) > CHANGED_BY_HAND),
+          still: (a, b) => (own ? pageSign(a) === pageSign(b) : changedPixels(a.thumb, b.thumb) <= CHANGED_BY_HAND / 4),
+          onFrame: (frame) => setAgentView(prev => (prev && !prev.done ? { ...prev, screenshot: frame.image } : prev)),
+          onChange: stopToo,
+        });
         try {
         for (let attempt = 0; ; attempt++) {
           let retryable = false;
           try {
-            response = await fetch(`${API}/chat`, { method: "POST", body, signal: controller.signal });
+            response = await fetch(`${API}/chat`, { method: "POST", body, signal: thisStep.signal });
             if (response.ok) break;
             retryable = retryableStatus(response.status);
             if (!retryable || attempt >= STEP_RETRY_DELAYS_MS.length) {
@@ -1481,7 +1509,7 @@ export default function ComputerUI({ onClose, onUpgrade, memories = [] }) {
               throw new Error(data.message || `Server error: ${response.status}`);
             }
           } catch (error) {
-            if (error.name === "AbortError" || controller.signal.aborted) throw error;
+            if (error.name === "AbortError" || thisStep.signal.aborted) throw error;
             // fetch itself failing is the network; anything else is final.
             if (!(retryable || error instanceof TypeError) || attempt >= STEP_RETRY_DELAYS_MS.length) throw error;
           }
@@ -1500,13 +1528,27 @@ export default function ComputerUI({ onClose, onUpgrade, memories = [] }) {
             if (!own) movedOn ??= replans < 1 ? screenMovedOn(desktop, thumb, screenThumb) : null;
             const ready = own ? earlyAction(text, parseAgentAction) : null;
             // A choice by reviews says so in the reply: read it all when it isn't there yet.
-            if (ready && !(ready.action === "click" && !ready.reviewed && reviewInstructions(goal))) onEarly(JSON.stringify(ready));
+            if (ready && (quick || !(ready.action === "click" && !ready.reviewed && reviewInstructions(goal)))) onEarly(JSON.stringify(ready));
           },
         });
         raw = await Promise.race([whole, early]);
         rest = whole.catch(() => "");
         busy = 0;
+        freshLooks = 0;
         } catch (error) {
+          if (thisStep.signal.aborted && !controller.signal.aborted) {
+            freshLooks++;
+            freshInAll++;
+            waits++;
+            // (The last action did do something, only later than the look.)
+            const led = history.at(-1);
+            if (led && !led.line && led.changed === false) {
+              led.changed = true;
+              log[led.logIndex] = log[led.logIndex].replace(/ — nothing on the screen changed$/, "");
+              if (typeof led.saidIndex === "number") said[led.saidIndex] = said[led.saidIndex].replace(/ \(nothing changed\)$/, "");
+            }
+            continue;
+          }
           // Busy for a minute, or the internet gone for a moment: the task waits
           // and goes on where it was, instead of ending half done.
           const pause = controller.signal.aborted || error?.name === "AbortError" ? 0 : busyWait(error);
@@ -1515,6 +1557,8 @@ export default function ComputerUI({ onClose, onUpgrade, memories = [] }) {
           setWorking("The AI is busy. Going on in a moment…");
           for (let ms = 0; ms < pause && !controller.signal.aborted; ms += 1000) await steadySleep(1000);
           continue;
+        } finally {
+          stopEye();
         }
         const parsed = parseAgentAction(raw);
         if (!parsed) {
@@ -1525,6 +1569,12 @@ export default function ComputerUI({ onClose, onUpgrade, memories = [] }) {
         }
         unreadable = 0;
         notes.add(parsed.note);
+        // Not a step for the quick model: the careful one looks at the same page.
+        if (quick && handsOver(parsed)) {
+          careAsked = true;
+          waits++;
+          continue;
+        }
         // A retyped field is replaced, not added to; a sum's × is typed as *.
         const chain = [];
         for (const one of actionChain(parsed, { ahead: own })) {
@@ -1932,7 +1982,7 @@ export default function ComputerUI({ onClose, onUpgrade, memories = [] }) {
         }
         // An app or a page needs a moment to appear; a keypress or a click less.
         // (Its own browser has already waited for the page.)
-        if (!own) await new Promise(resolve => setTimeout(resolve, action.action === "open" ? 500 : 200));
+        if (!own) await new Promise(resolve => setTimeout(resolve, action.action === "open" ? 400 : 100));
       }
 
       // Running out of steps is not finishing.
