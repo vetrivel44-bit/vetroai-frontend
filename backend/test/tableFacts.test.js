@@ -107,6 +107,22 @@ test("figures that change are searched, a private list is never made up", async 
   });
   assert.equal(whole.rows.length, 6);
   assert.equal(whole.missing, 0);
+  // Nothing found for figures that change: no table, rather than one from memory.
+  assert.equal(await tableFacts({ about: "top 5 richest people" }, { ask: ask("[]"), search: async () => null }), null);
+  const unplanned = [];
+  await tableFacts({ about: "top 5 richest people" }, { ask: async (m) => (/^You read/.test(m[0].content) ? "sorry" : ask("[]")(m)), search: async (q) => { unplanned.push(q); return { context: "a page", results: [] }; } });
+  assert.deepEqual(unplanned, ["top 5 richest people"]);
   assert.equal(await tableFacts({ about: "names of all my classmates" }, { ask: async () => '{"subject": "classmates", "search": "", "private": true}' }), null);
   assert.equal(await tableFacts({ about: "" }, {}), null);
+});
+
+test("a model that hangs doesn't hold up the sheet: what was found goes back", async () => {
+  const before = Date.now();
+  const got = await tableFacts({ about: "capitals of 5 countries" }, {
+    budgetMs: 300,
+    ask: async (m) => (/^You read/.test(m[0].content) ? '{"subject": "capitals of 5 countries", "search": ""}' : /Already in/.test(m[1].content) ? new Promise(() => {}) : "TOTAL: 5\n| Country | Capital |\n|---|---|\n| France | Paris |\n| Japan | Tokyo |"),
+  });
+  assert.equal(got.rows.length, 3);
+  assert.equal(got.missing, 3);
+  assert.ok(Date.now() - before < 2000);
 });

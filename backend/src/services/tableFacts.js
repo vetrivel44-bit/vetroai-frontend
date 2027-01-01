@@ -12,6 +12,10 @@ const logger = require("../utils/logger");
 const { weatherTable } = require("./weatherTable");
 
 const CALL_MS = 40_000;
+const PLAN_MS = 15_000;
+// All of it together: after this what was found goes back, so a slow minute at
+// the AI never leaves the spreadsheet waiting (the app waits 85 s).
+const BUDGET_MS = 70_000;
 const SEARCH_MS = 20_000;
 const READ_MS = 8_000;
 const PAGE_PART = 9_000;
@@ -169,16 +173,20 @@ const within = (work, ms) => {
  * (another one for another n); `search(query)` resolves to what the web says,
  * `read(url)` to one page of it.
  */
-async function tableFacts({ about, zone = "", clockText = "" } = {}, { ask, search, read, weather = weatherTable }) {
+async function tableFacts({ about, zone = "", clockText = "" } = {}, { ask, search, read, weather = weatherTable, budgetMs = BUDGET_MS }) {
   const started = Date.now();
   const wanted = String(about || "").replace(/\s+/g, " ").trim().slice(0, 600);
   if (wanted.length < 3) return null;
-  const say = (rules, input, n) => within(ask([{ role: "system", content: [rules, clockText].filter(Boolean).join("\n\n") }, { role: "user", content: input }], n), CALL_MS);
+  const left = () => started + budgetMs - Date.now();
+  const say = async (rules, input, n, ms = CALL_MS) => {
+    if (left() <= 0) throw new Error("no time left");
+    return within(ask([{ role: "system", content: [rules, clockText].filter(Boolean).join("\n\n") }, { role: "user", content: input }], n), Math.min(ms, left()));
+  };
   const clock = /^[\w+/-]{2,40}$/.test(zone) ? `\nThe person's clock is set to ${zone}.` : "";
 
   let plan = null;
   for (let n = 0; n < 2 && !plan; n++) {
-    const text = await say(READ_RULES, `Request: ${wanted}${clock}`, n).catch(() => "");
+    const text = await say(READ_RULES, `Request: ${wanted}${clock}`, n, PLAN_MS).catch(() => "");
     try { plan = JSON.parse(/\{[\s\S]*\}/.exec(text)?.[0] || "null"); } catch { /* asked again */ }
   }
   if (plan?.private === true) return null;
@@ -199,7 +207,8 @@ async function tableFacts({ about, zone = "", clockText = "" } = {}, { ask, sear
       };
     }
   } else {
-    const query = String(plan?.search || "").trim().slice(0, 200);
+    // (No plan came back: searched in their own words, never written from memory.)
+    const query = String(plan ? plan.search || "" : wanted).trim().slice(0, 200);
     const asked = numberAsked(wanted);
     const pages = query && search ? await within(search(query), SEARCH_MS).catch(() => null) : null;
     const context = String(pages?.context || "").slice(0, CONTEXT_MAX);
@@ -213,10 +222,10 @@ async function tableFacts({ about, zone = "", clockText = "" } = {}, { ask, sear
       // (A check that throws out nearly everything has misread it.)
       return odd.length && odd.length <= table.rows.length * 0.7 ? { ...table, rows: table.rows.filter((_, n) => !odd.includes(n + 1)) } : table;
     };
-    let table = await write(context);
+    let table = query && !context ? null : await write(context);
     // A search shows only pieces of a page: the pages that have the first of the
     // ranking are opened, and the list is read from there.
-    if (table && context && read && asked > table.rows.length) {
+    if (table && context && read && asked > table.rows.length && left() > READ_MS) {
       const first = table.rows[0][0];
       const opened = await Promise.all((pages.results || []).slice(0, 5).map((r) => within(read(r.url), READ_MS).catch(() => null)));
       const lists = opened.map((page) => {
