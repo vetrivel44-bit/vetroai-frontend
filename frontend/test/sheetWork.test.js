@@ -10,11 +10,13 @@ import { wantsScreenControl } from "../src/lib/screenIntent.js";
 const DISTRICTS = "open spreadsheet and note all the districts of tn weather";
 
 // A spreadsheet with only some rows in view: it scrolls as the selection moves.
-function pretendSheet({ cells = {}, rowsInView = 15, edge = "active", covered = false, unselected = false } = {}) {
+function pretendSheet({ cells = {}, rowsInView = 15, edge = "active", covered = false, unselected = false, asks = 0 } = {}) {
   const at = { row: 1, col: 1 }; // the active cell
   const end = { row: 1, col: 1 }; // the other corner of the selection
   let top = 1;
   let pressed = 0;
+  let question = 0;
+  let held = "";
   let clipboard = "the person's own words";
   const key = (r, c) => `${r},${c}`;
   const view = (r) => { if (r < top) top = r; if (r >= top + rowsInView) top = r - rowsInView + 1; };
@@ -27,6 +29,7 @@ function pretendSheet({ cells = {}, rowsInView = 15, edge = "active", covered = 
     click: async (_b, _d, x, y) => { at.row = end.row = top + Math.floor((y - 40) / 20); at.col = end.col = 1 + Math.floor(x / 100); },
     pressKey: async (name, mods = []) => {
       pressed++;
+      if (question) { if (name === "ENTER" && question === 1) { question = 0; put(held); } else if (name === "ESCAPE") question = 0; return; }
       const filled = Object.keys(cells).filter((k) => cells[k]).map((k) => k.split(",").map(Number));
       if (mods.includes("CTRL")) {
         if (name === "HOME") { at.row = at.col = end.row = end.col = 1; view(1); }
@@ -43,7 +46,9 @@ function pretendSheet({ cells = {}, rowsInView = 15, edge = "active", covered = 
     writeClipboard: async (text) => { clipboard = text; },
     readClipboard: async () => ({ text: clipboard }),
     copy: async () => {
+      if (question === 1) return { text: clipboard };
       if (covered) return { text: clipboard };
+      if (question > 1) question--; // the question is still on its way
       const rows = [];
       for (let r = Math.min(at.row, end.row); r <= Math.max(at.row, end.row); r++) {
         const row = [];
@@ -56,11 +61,15 @@ function pretendSheet({ cells = {}, rowsInView = 15, edge = "active", covered = 
     paste: async (text) => {
       assert.ok(text.length <= 2000, "the desktop app cuts a longer paste");
       if (covered) return;
-      const rows = text.split("\n").map((l) => l.split("\t"));
-      rows.forEach((row, i) => row.forEach((v, j) => { cells[key(at.row + i, at.col + j)] = v; }));
-      if (!unselected) { end.row = at.row + rows.length - 1; end.col = at.col + rows[0].length - 1; }
+      if (asks) { question = asks; held = text; return; }
+      put(text);
     },
   };
+  function put(text) {
+    const rows = text.split("\n").map((l) => l.split("\t"));
+    rows.forEach((row, i) => row.forEach((v, j) => { cells[key(at.row + i, at.col + j)] = v; }));
+    if (!unselected) { end.row = at.row + rows.length - 1; end.col = at.col + rows[0].length - 1; }
+  }
 }
 const quick = { sleep: async () => {} };
 const table = (n, from = 1) => Array.from({ length: n }, (_, i) => [`District ${from + i}`, "Sunny", "31"]);
@@ -109,6 +118,12 @@ test("a new sheet is filled from A1 with a handful of keys, not one per row", as
     const loose = pretendSheet({ unselected: true });
     assert.equal((await writeFresh(loose, { rows }, quick)).written, n);
     assert.deepEqual(loose.column(2), rows.map((r) => r[1]));
+  }
+  // And while it is still opening, the question comes late: ESCAPE must not close it.
+  for (const asks of [1, 2, 4]) {
+    const late = pretendSheet({ unselected: true, asks });
+    assert.equal((await writeFresh(late, { rows: table(60) }, quick)).written, 60, `late by ${asks}`);
+    assert.equal(late.column(1).length, 60);
   }
   // Gaps in the first column: the next piece still goes below.
   const gaps = Array.from({ length: 90 }, (_, i) => [i % 7 ? `Name of a place ${i}` : "", `Value number ${i + 1}`]);

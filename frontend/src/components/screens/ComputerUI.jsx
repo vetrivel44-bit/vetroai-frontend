@@ -1294,9 +1294,14 @@ export default function ComputerUI({ onClose, onUpgrade, memories = [] }) {
           if (await ready) {
             const { rows } = book.rowsFor({ rows: "ready" });
             setWorking(`Writing ${rows.length} rows`);
-            const wrote = await writeFresh(desktop, { rows, ...sheetOpened }, {
+            const quickly = () => writeFresh(desktop, { rows, ...sheetOpened }, {
               stopped: () => controller.signal.aborted,
               onRows: (n) => setWorking(`Wrote ${n} of ${rows.length} rows`),
+            });
+            const wrote = await quickly().then(async (first) => {
+              // Nothing went in (it was still opening): once more, when it is still an empty sheet.
+              if (first.ok || first.written || !await sheetReady(desktop, { ...sheetOpened, forMs: 4000, stopped: () => controller.signal.aborted })) return first;
+              return quickly();
             }).catch((error) => {
               if (isControlStopped(error) || controller.signal.aborted) throw new DOMException("Stopped", "AbortError");
               return { ok: false, written: 0, error: actionErrorText(error) };
@@ -1723,7 +1728,13 @@ export default function ComputerUI({ onClose, onUpgrade, memories = [] }) {
           said.push(`Writing ${rows.length} rows`);
           const spot = gridToPixels(action, shotWidth, shotHeight);
           const write = listJob && !sheetJob ? writeLines : writeTable;
-          const wrote = await write(desktop, { x: spot.x, y: spot.y, rows, replace: mayReplace(goal) && (action.replace === true || action.replace === "true") }, {
+          // Still the new sheet with nothing in it: the quick way, from A1.
+          const fresh = sheetOpened && sheetJob && !book.count && !mayReplace(goal)
+            ? await writeFresh(desktop, { rows, ...sheetOpened }, { stopped: () => controller.signal.aborted }).catch((error) => {
+              if (isControlStopped(error) || controller.signal.aborted) throw new DOMException("Stopped", "AbortError");
+              return null;
+            }) : null;
+          const wrote = fresh && (fresh.ok || fresh.written) ? fresh : await write(desktop, { x: spot.x, y: spot.y, rows, replace: mayReplace(goal) && (action.replace === true || action.replace === "true") }, {
             stopped: () => controller.signal.aborted, first: !book.count,
             onRows: (n) => setWorking(`Wrote ${n} of ${rows.length} rows`),
           }).catch((error) => {

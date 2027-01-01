@@ -256,29 +256,43 @@ export async function writeFresh(desktop, { rows, google = false }, { sleep = wa
     await desktop.pressKey("HOME", ["CTRL"]);
     if (written > 1 && !gaps) { await desktop.pressKey("DOWN", ["CTRL"]); await desktop.pressKey("DOWN", []); } else for (let i = 0; i < written; i++) await desktop.pressKey("DOWN", []);
   };
+  // From the first of the rows just pasted to the end of the sheet.
+  const choose = async (part) => {
+    await desktop.pressKey("ESCAPE", []);
+    await desktop.pressKey("HOME", ["CTRL"]);
+    if (written && gaps) for (let i = 0; i < written; i++) await desktop.pressKey("DOWN", []);
+    else if (written) {
+      await desktop.pressKey("DOWN", ["CTRL"]); // the last row that is in now
+      for (let i = 1; i < part.length; i++) await desktop.pressKey("UP", []);
+    }
+    await desktop.pressKey("END", ["CTRL", "SHIFT"]);
+  };
   try {
     if (!table.length || await emptySheet(desktop, { google }) !== "empty") return { ok: false, fresh: false, written: 0 };
     for (const part of chunksOf(table)) {
       if (stopped()) throw new Error(STOPPED);
       await desktop.paste(toTsv(part));
-      await sleep(200);
-      let back = await read();
-      // LibreOffice's "Text Import" question: its OK is right.
-      if (back === null) { await desktop.pressKey("ENTER", []); await sleep(600); back = await read(); }
-      if (back === null || !sameTable(back, part)) {
-        // (Not left selected, after that question: selected from its first row.)
-        await sleep(300);
-        await desktop.pressKey("ESCAPE", []);
-        await desktop.pressKey("HOME", ["CTRL"]);
-        if (written && gaps) for (let i = 0; i < written; i++) await desktop.pressKey("DOWN", []);
-        else if (written) {
-          await desktop.pressKey("DOWN", ["CTRL"]); // the last row that is in now
-          for (let i = 1; i < part.length; i++) await desktop.pressKey("UP", []);
+      // A sheet that is still opening takes the rows a moment later: read until
+      // they are there. (ESCAPE too soon closed the question below, and the rows
+      // were lost; the slow way after that took 20 seconds.)
+      let right = false;
+      let questions = 0;
+      let chosen = 0;
+      for (let tries = 0; tries < 12 && !right; tries++) {
+        if (stopped()) throw new Error(STOPPED);
+        await sleep(tries ? 300 : 150);
+        const back = await read(1);
+        if (back === null) {
+          // LibreOffice's "Text Import" question: its OK is right.
+          if (questions++ < 2) { await desktop.pressKey("ENTER", []); await sleep(300); }
+        } else if (sameTable(back, part)) right = true;
+        else if (bareText(back) || questions || tries > 6) {
+          // (Not left selected, after that question: selected from its first row.)
+          if (++chosen > 3) break;
+          await choose(part);
         }
-        await desktop.pressKey("END", ["CTRL", "SHIFT"]);
-        back = await read();
       }
-      if (back === null || !sameTable(back, part)) return { ok: false, fresh: true, written, error: "the rows couldn't be read back from the sheet as they were pasted" };
+      if (!right) return { ok: false, fresh: true, written, error: "the rows couldn't be read back from the sheet as they were pasted" };
       written += part.length;
       onRows?.(written);
       await below();
