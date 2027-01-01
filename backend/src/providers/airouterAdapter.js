@@ -302,12 +302,14 @@ async function generateStream(messages, options = {}) {
   // pictures always goes to the vision model: the others are text-only.
   // `keepModel`, or a model that can see (holdsItsPictures), reads the
   // pictures itself.
-  const { temperature, maxTokens, airouterModel, signal, keepModel, onVisionModel, steadyChars = 0 } = options;
+  const { temperature, maxTokens, airouterModel, signal, keepModel, onVisionModel, steadyChars = 0, screenStep } = options;
   try {
     const startedAt = Date.now();
     const vision = carriesImages(messages);
     const hold = Boolean(airouterModel) && (keepModel || holdsItsPictures(airouterModel));
-    const models = vision && !hold ? visionModels() : [airouterModel || defaultModel()];
+    // A plain step goes to the quick model; the usual ones are there when it can't.
+    const first = screenStep === "quick" && config.airouterStepModel && !((visionResting.get(config.airouterStepModel) || 0) > Date.now()) ? [config.airouterStepModel] : [];
+    const models = vision && !hold ? [...new Set([...first, ...visionModels()])] : [airouterModel || defaultModel()];
     const ask = async (model, patient) => {
       const marked = mayMark(model, steadyChars);
       const request = (list) => send({

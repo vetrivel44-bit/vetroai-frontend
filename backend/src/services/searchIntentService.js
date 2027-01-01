@@ -21,6 +21,7 @@ const { comparedThings, needsLiveInfo, TIMELESS_MODES, LIVE_INFO_PATTERNS, CHAT_
 const { queryTerms } = require("./searchPassages");
 const decider = require("./deciderService");
 const { HOLDER_ROLE } = require("./answerCheck");
+const { holdersAsked } = require("./currentHolders");
 const { withThisMonth } = require("./searchFreshness");
 
 // Waiting longer than this for a yes/no would hold up every reply.
@@ -130,7 +131,9 @@ const SURE_LOOKUP = [
   /\b(?:best|good|top|cheap(?:est)?|famous|nice|affordable|budget|popular)\b(?! (?:way|ways|habits?|practices?|time)\b).{2,60}\b(?:in|near|at|around|under|below|within)\s+\S/i,
   /\b(?:reviews? (?:of|for|on)|worth (?:buying|it)|should i buy|where (?:to|can i) (?:buy|get|find|stay|eat|watch)|near me|nearby|near by|timings?|opening hours|phone number|contact number|customer care|helpline|entry fee|ticket price|net worth|(?:redeem|promo|coupon|gift|working|active) codes?)\b/i,
 ];
-const isSureLookup = (q) => SURE_LOOKUP.some((p) => p.test(q)) && !CHAT_REFERENCE_PATTERNS.some((p) => p.test(q));
+// Who holds a post is never answered from memory: it has the one before.
+const WHO_HOLDS = /\b(?:who(?:'s|\s+is|\s+are)|name(?:\s+of)?)\s+(?:the\s+)?(?:\w+\s+){0,3}?(?:cm|pm|chief minister|prime minister|president|governor|ceo|mayor|captain|head coach|chief justice|(?:\w+ )?minister)s?\s+(?:of|for)\b(?!.{0,60}\b(?:first|19\d\d|20[01]\d)\b)/i;
+const isSureLookup = (q) => (SURE_LOOKUP.some((p) => p.test(q)) || WHO_HOLDS.test(q) || Boolean(holdersAsked(q))) && !CHAT_REFERENCE_PATTERNS.some((p) => p.test(q));
 
 /** Is VetroAI compared with something else here? */
 const isVersusSelf = (q) => { const { self, names } = comparedThings(q); return self && names.length > 0; };

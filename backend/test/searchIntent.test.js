@@ -149,10 +149,13 @@ test("\"Ur name\" is answered without a search, with auto-search on or in Web Se
 
 test("real lookups that mention a model, an AI or Ur are still judged", async (t) => {
   const asked = withJudge(t, () => "SEARCH");
-  for (const query of ["what model is the iphone 17", "which ai is best for coding", "who is the ceo of google", "ancient city of ur"]) {
+  for (const query of ["what model is the iphone 17", "which ai is best for coding", "ancient city of ur"]) {
     assert.deepEqual(await intent.decideSearch({ query }), { search: true, by: "model" }, query);
   }
-  assert.equal(asked.length, 4);
+  assert.equal(asked.length, 3);
+  // (Who holds a post is searched without asking: a judge's no gave the one before.)
+  for (const query of ["who is the ceo of google", "cm of all indian states"]) assert.equal((await intent.decideSearch({ query })).search, true, query);
+  assert.equal(asked.length, 3);
 });
 
 test("the judge reads text-speak in plain words, and knows about it", async (t) => {
@@ -287,7 +290,7 @@ test("a clearly current question is searched without asking the judge", async (t
   for (const query of ["What is the latest version of Node.js right now?", "wat is the weather in chennai 2day", "who is the current CM of Tamil Nadu"]) {
     const d = await intent.decideSearch({ query });
     assert.equal(d.search, true, query);
-    assert.equal(d.reason, "current");
+    assert.match(d.reason, /^(?:current|lookup)$/);
   }
   assert.equal(asked.length, 0, "the judge wasn't asked");
   assert.equal(intent.isClearlyCurrent("what is electric current"), false);

@@ -9,6 +9,7 @@ const { describeClock } = require("../services/clockService");
 const { webSearchProfile } = require("../services/searchEffort");
 const { searchProcedure } = require("../services/searchProcedure");
 const { annotateTrust, trustNote, usableSources, isCareful, TRUSTED_DOMAINS, subjectFor, domainsFor, spreadSources, agreementNote, sourceHost } = require("../services/sourceTrust");
+const { currentHolders, holdersNote } = require("../services/currentHolders");
 const { officialPages, wikipedia } = require("../services/ownSite");
 const { relevantPassages } = require("../services/searchPassages");
 const { searchWords, otherSearches, foundLittle, isEvent, hasTheNames, searchAgain, triedNote, NOTHING_FOUND } = require("../services/searchAgain");
@@ -463,6 +464,16 @@ async function searchWeb(query, { clock, effort, queries = [], question = "", nu
   snippets.push(`**Search Date**: ${todayStr} | **Searched**: ${searches.map((q) => `"${q}"`).join(", ")}`);
   if (wantsNow) {
     snippets.push("This question is about what is true now: use the figure most of the sources agree on, and prefer the newer pages when the dates differ. One newer page does not override several others.");
+  }
+
+  // "All the chief ministers": one page has everybody who holds the post today.
+  const posts = await currentHolders(question || query, { india: !clock?.timeZone || /Kolkata|Calcutta/.test(clock.timeZone) });
+  if (posts) {
+    const results = annotateTrust([{ title: posts.title, url: posts.url, description: "Everyone who holds the post today", content: posts.text.slice(0, 600) }], question || query);
+    snippets.push(`[${numberFor(results[0], 0)}] ${holdersNote(posts)}\n\n${posts.url}`);
+    move("read");
+    move(has("verify") ? "verify" : has("weigh") ? "weigh" : "check");
+    return { context: snippets.join("\n\n---\n\n"), results };
   }
 
   // ── Try Tavily first ──────────────────────────────────────────────────────

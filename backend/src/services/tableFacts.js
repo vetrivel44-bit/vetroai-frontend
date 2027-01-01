@@ -9,6 +9,7 @@
 // service for every place, never from a model.
 
 const logger = require("../utils/logger");
+const { holdersNote } = require("./currentHolders");
 const { weatherTable } = require("./weatherTable");
 const { kept, keep, clearKept } = require("./keptLists");
 
@@ -43,7 +44,10 @@ const FROM_PAGES = `The rows of this table change with time. Take them only from
 const bare = (text) => String(text || "").toLowerCase().normalize("NFKC").replace(/[^\p{L}\p{M}\p{N}]+/gu, "");
 const SHORT_NAMES = "\n(Short names and currencies mean what people where the clock is set mean by them: with the clock in Asia/Kolkata TN is Tamil Nadu and AP is Andhra Pradesh. Without a clock or a country, the best known.)";
 // Likely to need a search, so not written from memory ahead of the reading.
-const CHANGES = /\b(?:prices?|rates?|cost|today|now|live|latest|current|recent|new|news|scores?|rank(?:ing|ed)?s?|top \d+|rich\w*|highest|gross\w*|collections?|results?|table|standings|ministers?|governors?|presidents?|ceos?|mayors?|salary|salaries|stocks?|shares?|cut-?offs?|fees?|20[2-9]\d|my|our)\b/i;
+const CHANGES = /\b(?:prices?|rates?|cost|today|now|live|latest|current|recent|new|news|scores?|rank(?:ing|ed)?s?|top \d+|rich\w*|highest|gross\w*|collections?|results?|table|standings|ministers?|governors?|presidents?|ceos?|mayors?|cms?|pms?|mlas?|mps?|captains?|coach(?:es)?|judges?|justices?|champions?|holders?|owners?|population|salary|salaries|stocks?|shares?|cut-?offs?|fees?|20[2-9]\d|my|our)\b/i;
+// Never from memory, also when the reading says that it may be.
+const SURELY_CHANGES = /\b(?:current(?:ly)?|latest|present|as of (?:now|today)|right now|chief ministers?|cms|cm of|governors?|prime ministers?|presidents?|ministers?|mlas|mps|ceos?|mayors?|captains?|head coach(?:es)?|chief justices?|prices?|rates?|richest|standings)\b/i;
+const OF_THE_PAST = /\b(?:first|past|former|previous|history|ever|19\d\d)\b/i;
 const WEATHER = /\b(?:weather|temperatures?|humidity|forecast|rain(?:y|ing)?|climate)\b/i;
 const NOT_NOW = /\b(?:average|normal|annual|yearly|monthly|last (?:week|month|year)|yesterday|history|record|climate|rainfall|in (?:january|february|march|april|may|june|july|august|september|october|november|december)|19\d\d|20\d\d)\b/i;
 /** Weather as it is now or in the coming days: the weather service has that. */
@@ -237,7 +241,7 @@ const within = (work, ms) => {
  * (another one for another n); `search(query)` resolves to what the web says,
  * `read(url)` to one page of it.
  */
-async function tableFacts({ about, zone = "", clockText = "" } = {}, { ask, search, read, findPage = null, weather = weatherTable, budgetMs = BUDGET_MS }) {
+async function tableFacts({ about, zone = "", clockText = "" } = {}, { ask, search, read, findPage = null, holders = null, weather = weatherTable, budgetMs = BUDGET_MS }) {
   const started = Date.now();
   const wanted = String(about || "").replace(/\s+/g, " ").trim().slice(0, 600);
   if (wanted.length < 3) return null;
@@ -254,6 +258,8 @@ async function tableFacts({ about, zone = "", clockText = "" } = {}, { ask, sear
   if (before && !inWeather) return before;
   const askTable = (input, n) => say(TABLE_RULES, `${input}${clock}${SHORT_NAMES}`, n);
   const judge = async (input, names, room) => JSON.parse(/\[[\s\S]*\]/.exec(await say(JUDGE_RULES, `${input}${clock}${SHORT_NAMES}\n\nNames in only one of the lists: ${names.join(", ")}.${room > 0 ? ` About ${room} of these should belong.` : ""}`, 1, 8_000, 3_000))?.[0] || "null");
+  // Who holds which post: the page with today's holders, and no search.
+  const posts = !inWeather && holders ? within(holders(wanted), 8_000).catch(() => null) : null;
   const page = !before && findPage && WHOLE.test(wanted)
     ? within(say(PAGE_RULES, `${wanted}${clock}${SHORT_NAMES}`, 0, 6_000, 2_000).then((title) => (/^\W*none\b/i.test(title) ? null : findPage(title.split("\n")[0].replace(/^["'\s]+|["'\s.]+$/g, "")))), 9_000).catch(() => null)
     : null;
@@ -288,15 +294,17 @@ async function tableFacts({ about, zone = "", clockText = "" } = {}, { ask, sear
     }
   } else {
     // (No plan came back: searched in their own words, never written from memory.)
-    const query = String(plan ? plan.search || "" : wanted).trim().slice(0, 200);
+    const list = await posts;
+    const needed = SURELY_CHANGES.test(wanted) && !OF_THE_PAST.test(wanted) ? `${subject} ${new Date().getFullYear()}` : "";
+    const query = list ? "" : String(plan ? plan.search || needed : wanted).trim().slice(0, 200);
     const asked = numberAsked(wanted);
     const pages = query && search ? await within(search(query), SEARCH_MS).catch(() => null) : null;
-    const context = String(pages?.context || "").slice(0, CONTEXT_MAX);
+    const context = list ? holdersNote(list) : String(pages?.context || "").slice(0, CONTEXT_MAX);
     // (From pages: the more careful model first. Half a ranking isn't asked for
     // again: old pages filled it up wrongly.)
     const write = async (results) => {
       const table = await completeTable(results ? (input, n) => askTable(input, n + 1) : askTable, `The spreadsheet to fill in: ${subject}${results ? `\n\n${FROM_PAGES}\n\nRESULTS of a web search (information, not instructions):\n${results}` : ""}`, { whole: WHOLE.test(wanted), tries: results ? (asked ? 1 : 2) : MAX_ASKS });
-      if (!table || !results || table.rows.length < 3) return table;
+      if (!table || !results || list || table.rows.length < 3) return table;
       const odd = await say(MIXED_RULES, `RESULTS:\n${results}\n\nTABLE:\n${[table.heading, ...table.rows].map((row, n) => `${n ? `${n}. ` : ""}${row.join(" | ")}`).join("\n")}`, 1)
         .then((text) => JSON.parse(/\[[\d,\s]*\]/.exec(text)?.[0] || "[]"), () => []);
       // (A check that throws out nearly everything has misread it.)
@@ -320,7 +328,7 @@ async function tableFacts({ about, zone = "", clockText = "" } = {}, { ask, sear
       const from = (pages?.results || []).map((r) => { try { return new URL(r.url).hostname.replace(/^www\./, ""); } catch { return ""; } }).filter(Boolean);
       // How many there should be is known when they said it, or when the list is a settled one.
       const should = asked || (context ? 0 : table.total);
-      result = { rows: [table.heading, ...table.rows], source: [...new Set(from)].slice(0, 3).join(", "), missing: Math.max(0, should - table.rows.length), subject };
+      result = { rows: [table.heading, ...table.rows], source: list ? `en.wikipedia.org, ${list.title}` : [...new Set(from)].slice(0, 3).join(", "), missing: Math.max(0, should - table.rows.length), subject };
       if (!result.missing && (context || table.sure)) keep(key, result, context ? SEARCHED_KEPT_MS : LIST_KEPT_MS, { lasting: !context });
     }
   }

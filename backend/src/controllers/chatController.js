@@ -481,6 +481,8 @@ async function chat(req, res) {
         maxTokens,
         sarvamModel: sarvamModelFor(req.body?.modelLabel || provider) || undefined,
         airouterModel: airouterModelFor(req.body?.modelLabel || provider) || undefined,
+        // In its own browser: "quick" for a plain step, "own" for one that needs care.
+        ...(screenStep && ["quick", "own"].includes(req.body?.step) ? { screenStep: req.body.step } : {}),
         // A screen step: how much of its message is the same on every step.
         ...(screenStep && Number(req.body?.steady) > 0 ? { steadyChars: Math.floor(Number(req.body.steady)) } : {}),
         drawing: systemPrompt.includes("[DRAWING REQUEST"),
@@ -786,6 +788,7 @@ async function tableOf(req, res) {
     search: (query) => searchWeb(query, { clock, effort: "quick", question: query }),
     read: (url) => require("../services/pageReader").readPage(url),
     findPage: require("../services/listPage").listPage,
+    holders: (wanted) => require("../services/currentHolders").currentHolders(wanted, { india: !timeZone || /Kolkata|Calcutta/.test(timeZone) }),
   });
   return successResponse(res, "Table facts", table);
 }
