@@ -159,11 +159,11 @@ test("the judge reads text-speak in plain words, and knows about it", async (t) 
   const asked = withJudge(t, () => "SEARCH");
   // (A clearly current question, "weather in chennai 2day", is searched
   // without asking the judge: searchIntentService isClearlyCurrent.)
-  await intent.decideSearch({ query: "wat r the best phones under 20k" });
+  await intent.decideSearch({ query: "wat r rules of kabaddi" });
   const [system, user] = asked[0];
   assert.match(system.content, /"ur" is "your"/);
   assert.match(system.content, /questions to the assistant about itself/);
-  assert.match(user.content, /Latest message: wat r the best phones under 20k\n\(In plain words: what r the best phones under 20k\)$/);
+  assert.match(user.content, /Latest message: wat r rules of kabaddi\n\(In plain words: what r rules of kabaddi\)$/);
   // Ambiguous shorthand is left alone: no "ancient city of your".
   await intent.decideSearch({ query: "ancient city of ur" });
   assert.match(asked[1][1].content, /Latest message: ancient city of ur$/);
@@ -292,4 +292,17 @@ test("a clearly current question is searched without asking the judge", async (t
   assert.equal(asked.length, 0, "the judge wasn't asked");
   assert.equal(intent.isClearlyCurrent("what is electric current"), false);
   assert.equal(intent.isClearlyCurrent("update this code to the latest syntax"), false);
+});
+
+test("a question for real places, products or contact details is searched without asking the judge", async (t) => {
+  const asked = t.mock.method(global, "fetch", async () => { throw new Error("no judge needed"); });
+  for (const q of ["good pg for boys in Tambaram Chennai with rent", "best street food places in Gingee", "reviews of Sri Krishna Sweets", "is the Redmi Note 14 worth buying", "customer care number of Airtel"]) {
+    const d = await intent.decideSearch({ query: q, mode: "normal" });
+    assert.equal(d.search, true, q);
+    assert.equal(d.by, "rules", q);
+  }
+  assert.equal(asked.mock.callCount(), 0);
+  for (const q of ["best way to fit in at school", "write a poem about the best tea in Ooty", "my friend is good at chess in school"]) {
+    assert.notEqual((await intent.decideSearch({ query: q, mode: "normal" })).reason, "lookup", q);
+  }
 });

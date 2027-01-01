@@ -152,3 +152,11 @@ test("spoken Tamil and Hindi words aren't searched as names", () => {
   assert.equal(searchWords("delhi blast mein kya hua"), "delhi blast mein");
   for (const q of ["la liga table", "da vinci paintings", "Hemalatha case", "enna aachu", "bro movie"]) assert.equal(searchWords(q), q);
 });
+
+test("a case is looked for under other spellings when every page is about a namesake", async () => {
+  const { isEvent } = require("../src/services/searchAgain");
+  const namesakes = ["Hema Latha, bankruptcy case, New Jersey", "Hema Latha vs Damodaran case, Kerala", "B. Hema Latha, researcher", "Genji Inc. lawsuit"].map((title, i) => ({ url: String(i), title }));
+  assert.equal(foundLittle(namesakes, "Genji hema latha case"), true);
+  assert.equal(foundLittle([...namesakes, { url: "x", title: "Hema Latha case: what happened in Genji" }], "Genji hema latha case"), false);
+  for (const q of ["iphone 16 case", "best phone case under 500", "use case diagram", "in this case", "swot case study"]) assert.equal(isEvent(q), false, q);
+});

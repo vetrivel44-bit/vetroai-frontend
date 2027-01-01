@@ -58,6 +58,17 @@ minutes (`backend/src/utils/keepAwake.js`).
   `liveInfoIntent.js`, same in backend and frontend) always go to the judge.
 - **What to search:** a long or chatty message is rewritten into its question;
   a rewrite that changes the subject is refused (`staysOnSubject`).
+- **The whole web is read, trusted sites first** (owner's request,
+  `usableSources` in `sourceTrust.js`): never go back to a fixed list of sites;
+  it answered "street food in Gingee" from BBC Radio pages and the rest with "I
+  don't know". Ordinary websites count; people's posts for opinions or when
+  little is found; hoax and satire never. Health, law, money and crimes use only
+  trusted pages once there are two (`isCareful`). (Computer and Dispatch still
+  open trusted websites only.) Places, products and contact details are always
+  searched (`SURE_LOOKUP`).
+- **Layout by what was asked** (`SEARCH_ANSWER_STYLE`, same in the frontend):
+  options as a list, priced products in a table, how-to as steps, news in prose;
+  the answer comes first, and the search is never talked about.
 - **How recent:** questions about the past get no date window (`searchFreshness.js`).
 - **Which results:** pages about something else are left out before the model
   or the source cards see them, and newness only decides between equally good
@@ -92,8 +103,8 @@ minutes (`backend/src/utils/keepAwake.js`).
 - **Little found is looked for again** (`searchAgain.js`): names are typed by
   ear ("Genji hema latha" is Gingee's Hemalatha). A thin search is repeated with
   other spellings, split names joined and the local script, and a lead's own
-  headline is searched too. Regional newspapers are on the trusted list
-  (`sourceTrust.js`); blogs and social posts still never are. A month in its
+  headline is searched too; for a case or an accident, pages about namesakes
+  don't count as found (`hasTheNames`). A month in its
   first days isn't added to a search. When truly nothing is found the answer
   says so kindly and asks one question (`NOTHING_FOUND`), never "no trusted source".
 Tested in `backend/test/searchAgain.test.js`, `ownSite.test.js`, `keylessSearch.test.js`, `searchRelevance.test.js`, `answerCheck.test.js`,

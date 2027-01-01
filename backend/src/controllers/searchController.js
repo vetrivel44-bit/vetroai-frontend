@@ -11,7 +11,7 @@ const { searchProcedure } = require("../services/searchProcedure");
 const { annotateTrust, trustNote, usableSources, isCareful, TRUSTED_DOMAINS, subjectFor, domainsFor, spreadSources, agreementNote, sourceHost } = require("../services/sourceTrust");
 const { officialPages, wikipedia } = require("../services/ownSite");
 const { relevantPassages } = require("../services/searchPassages");
-const { searchWords, otherSearches, foundLittle, searchAgain, triedNote, NOTHING_FOUND } = require("../services/searchAgain");
+const { searchWords, otherSearches, foundLittle, isEvent, hasTheNames, searchAgain, triedNote, NOTHING_FOUND } = require("../services/searchAgain");
 const { relevantResults, dropUnrelated, rankResults, resultDate, wordMatch } = require("../services/searchRelevance");
 const {
   detectFreshness, asksForNow, openTopic, isAboutThePast, withThisMonth, withoutThisMonth, GOOGLE_NEWS_WHEN, DDG_TIME, BING_FRESHNESS,
@@ -479,7 +479,7 @@ async function searchWeb(query, { clock, effort, queries = [], question = "", nu
     queries.length ? null : newsOnTopic(query, today, (q) => searchTavily(q, { ...profile, depth: "basic", maxResults: 5 })),
     ownPages,
   ]);
-  const searched = [...(news ? [news] : []), ...plain].filter(({ res }) => res?.results?.length);
+  let searched = [...(news ? [news] : []), ...plain].filter(({ res }) => res?.results?.length);
   // Found, but little: the names may be spelt another way in the reports.
   let as = [];
   const askedPlain = searchWords(withoutThisMonth(searches[0]) || searches[0]);
@@ -487,7 +487,11 @@ async function searchWeb(query, { clock, effort, queries = [], question = "", nu
     const light = { ...profile, depth: "basic", maxResults: 5 };
     const again = await searchAgain(askedPlain, async (q) => (await searchTavily(q, light))?.results || [], { timeoutMs: Math.min(6000, deadline - Date.now() - 1500) });
     as = again.as;
-    if (again.results.length) searched.push({ q: as[0] || askedPlain, res: { results: again.results } });
+    if (again.results.length) {
+      // Found under the right names: pages about namesakes only confuse the answer.
+      if (isEvent(askedPlain) && again.results.length >= 2) searched = searched.map(({ q, res }) => ({ q, res: { ...res, answer: "", results: res.results.filter((r) => hasTheNames(r, askedPlain)) } }));
+      searched.push({ q: as[0] || askedPlain, res: { results: again.results } });
+    }
   }
   const found = [...(searched.length && own.length ? [{ q: question || query, res: { results: own } }] : []), ...searched].filter(({ res }) => res?.results?.length);
 

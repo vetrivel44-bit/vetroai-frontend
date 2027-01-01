@@ -11,6 +11,7 @@ const logger = require("../utils/logger");
 const airouter = require("../providers/airouterAdapter");
 const { queryTerms } = require("./searchPassages");
 const { wordMatch } = require("./searchRelevance");
+const { isCourtCase } = require("./sourceTrust");
 
 const ENOUGH = 3;
 const MAX_OTHER = 5;
@@ -80,9 +81,22 @@ async function otherSearches(query) {
   return [...written.slice(0, 3), ...joined.slice(0, 2), ...written.slice(3)].filter((q) => plain(q) && !seen.has(plain(q)) && seen.add(plain(q))).slice(0, MAX_OTHER);
 }
 
+// A court case, a crime, an accident: one event, with these people in it.
+const EVENT = /\b(?:murder\w*|missing|scam|accident|incident|arrest\w*|verdict|suicide|death|protest|attack)\b/i;
+const isEvent = (query) => (EVENT.test(String(query || "")) || isCourtCase(query)) && !/[^\p{Script=Latin}\P{L}]/u.test(String(query));
+
+/** Does this page have every name the question gives? */
+function hasTheNames(result, query) {
+  const names = queryTerms(query).filter((w) => !KIND.test(w) && !EVENT.test(w) && !/^\d+$/.test(w));
+  return !names.length || wordMatch(result, names.join(" ")) === 1;
+}
+
 /** Did the search find too little: few pages, or none naming most of what was asked? */
 function foundLittle(results, query) {
   if ((results || []).length < ENOUGH) return true;
+  // The whole web has a dozen people called Hema Latha: twelve pages, and not
+  // one of them about the case in Gingee.
+  if (isEvent(query) && !results.some((r) => hasTheNames(r, query))) return true;
   const all = { title: results.map((r) => `${r.title || ""} ${r.content || r.snippet || r.description || ""}`).join(" ") };
   const match = wordMatch(all, query);
   return match !== null && match < 0.6;
@@ -140,4 +154,4 @@ const triedNote = (as) => (as?.length
 // coverage … I can't confirm" reads like a refusal and helps nobody.
 const NOTHING_FOUND = "No page about this was found, also with other spellings. Write no [1]-style citation numbers. If it can be answered from general knowledge (how to do or fix something, tips, an explanation, what a well-known place, person or thing is known for), answer it fully and well from what you know, in the layout that fits, and say nothing about searching; only a current price, score, date or office is left out. If it is about a particular person, place, case or thing you don't know: don't state a number, date, price or name as a fact for it, and say in one short, friendly sentence that you didn't find it under this name. If you know anything settled about it, or about a well-known person, place or case with a very similar name, tell that first, and say it is that one. Then ask one question that would find it: the place, the full name, or roughly when it happened. Never use the words \"trusted source\", \"verified\", \"search results\", \"official or established outlet\" or \"can't confirm\", and don't list reasons why it wasn't found.";
 
-module.exports = { searchWords, joinedNames, otherSearches, foundLittle, searchAgain, triedNote, NOTHING_FOUND, setAskModel: (fn) => { const before = askModel; askModel = fn; return before; } };
+module.exports = { searchWords, joinedNames, otherSearches, foundLittle, isEvent, hasTheNames, searchAgain, triedNote, NOTHING_FOUND, setAskModel: (fn) => { const before = askModel; askModel = fn; return before; } };

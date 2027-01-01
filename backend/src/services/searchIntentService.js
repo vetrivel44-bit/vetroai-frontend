@@ -123,6 +123,15 @@ function isClearlyCurrent(q, now = new Date()) {
   return new RegExp(`\\b(${year}|${year + 1})\\b`).test(s);
 }
 
+// Asking for real places, products or contact details: no model knows today's.
+// The judge now and then said no, and "good pg for boys in Tambaram with rent"
+// was answered with three questions back.
+const SURE_LOOKUP = [
+  /\b(?:best|good|top|cheap(?:est)?|famous|nice|affordable|budget|popular)\b(?! (?:way|ways|habits?|practices?|time)\b).{2,60}\b(?:in|near|at|around|under|below|within)\s+\S/i,
+  /\b(?:reviews? (?:of|for|on)|worth (?:buying|it)|should i buy|where (?:to|can i) (?:buy|get|find|stay|eat|watch)|near me|nearby|near by|timings?|opening hours|phone number|contact number|customer care|helpline|entry fee|ticket price|net worth|(?:redeem|promo|coupon|gift|working|active) codes?)\b/i,
+];
+const isSureLookup = (q) => SURE_LOOKUP.some((p) => p.test(q)) && !CHAT_REFERENCE_PATTERNS.some((p) => p.test(q));
+
 /** Is VetroAI compared with something else here? */
 const isVersusSelf = (q) => { const { self, names } = comparedThings(q); return self && names.length > 0; };
 
@@ -152,6 +161,7 @@ async function decideSearch({ query, history = [], mode, clock, fast = false } =
   if (isCodeRequest(q)) return { search: CODE_NEEDS_WEB_RE.test(q), by: "rules", reason: "code" };
   // Someone's own talk and requests to write go to the judge, whatever time
   // words they have.
+  if (!isPersonalOrCreative(q) && isSureLookup(normalizeChatSpeak(q))) return { search: true, by: "rules", reason: "lookup" };
   if (!isPersonalOrCreative(q) && isClearlyCurrent(normalizeChatSpeak(q))) return { search: true, by: "rules", reason: "current" };
 
   const recent = (Array.isArray(history) ? history : [])
