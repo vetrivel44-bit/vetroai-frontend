@@ -82,11 +82,12 @@ test("a place the map writes another way is looked up again, and a far-off posit
 });
 
 test("figures that change are searched, a private list is never made up", async () => {
-  const replies = ['{"subject": "petrol price in each metro city of India today", "search": "petrol price today metro cities India"}', "TOTAL: 2\n| City | Price |\n|---|---|\n| Delhi | 94.77 |\n| Chennai | 100.80 |"];
+  const replies = ['{"subject": "petrol price in each metro city of India today", "search": "petrol price today metro cities India"}', "TOTAL: 2\n| City | Price |\n|---|---|\n| Delhi | 94.77 |\n| Chennai | 100.80 |\n| Kochi | N/A |"];
   const asked = [];
   const got = await tableFacts({ about: "petrol price in all metro cities" }, { ask: async (m) => { asked.push(input(m)); return replies.shift(); }, search: async (q) => ({ context: `prices for ${q}`, results: [{ url: "https://www.ndtv.com/a" }] }) });
   assert.match(asked[1], /RESULTS of a web search.*\nprices for petrol price today/);
-  assert.deepEqual(got.rows, [["City", "Price"], ["Delhi", "94.77"], ["Chennai", "100.80"]]);
+  assert.deepEqual(got.rows, [["City", "Price"], ["Delhi", "94.77"], ["Chennai", "100.80"], ["Kochi", ""]]);
+  assert.match(asked[1], /only from RESULTS/);
   assert.equal(got.source, "ndtv.com");
   assert.equal(await tableFacts({ about: "names of all my classmates" }, { ask: async () => '{"subject": "classmates", "search": "", "private": true}' }), null);
   assert.equal(await tableFacts({ about: "" }, {}), null);
