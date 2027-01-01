@@ -4,6 +4,7 @@ const ApiError = require("../utils/apiError");
 const logger = require("../utils/logger");
 const { config } = require("../config/env");
 const { searchKeyless, tavilySearch, newsOnTopic, takeTurns } = require("./searchController");
+const { currentHolders, holdersNote } = require("../services/currentHolders");
 const { searchQueryForTurn } = require("../services/searchIntentService");
 const { webSearchProfile } = require("../services/searchEffort");
 
@@ -47,6 +48,13 @@ async function performStructuredSearch(req, res) {
   }
 
   const started = Date.now();
+  // Everyone who holds a post now: one page has them all.
+  const posts = await currentHolders(query);
+  if (posts) {
+    return successResponse(res, "Search successful", {
+      provider: "wikipedia", query, answer: holdersNote(posts), results: normalizeResults([{ title: posts.title, url: posts.url, content: posts.text }]), tookMs: Date.now() - started,
+    });
+  }
   const apiKey = config.tavilyApiKey || process.env.TAVILY_API_KEY;
   if (apiKey) {
     try {

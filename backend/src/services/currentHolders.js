@@ -5,6 +5,7 @@
 // within hours of a swearing-in: that whole list is given to the model.
 
 const logger = require("../utils/logger");
+const { config } = require("../config/env");
 
 const TIMEOUT_MS = 7000;
 const KEPT_MS = 30 * 60_000;
@@ -15,9 +16,19 @@ const COLUMNS = 4; // the place, who, since when, the party
 // The page as anyone reads it, not the API: that one counts every request of a
 // shared server address together and often says "too many".
 let getPage = async (url) => {
-  const res = await fetch(url, { headers: { Accept: "text/html", "User-Agent": "VetroAI/1.0" }, signal: AbortSignal.timeout(TIMEOUT_MS) });
+  const res = await fetch(url, { headers: { Accept: "text/html", "User-Agent": "VetroAI-Search/1.0 (lists of office holders; https://vetroai.web.app)" }, signal: AbortSignal.timeout(TIMEOUT_MS) });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   return res.text();
+};
+
+// Wikipedia now and then refuses a cloud server altogether. Tavily reads the
+// page then (its own credits, not AI Router's), and gives it as Markdown.
+let extract = async (url) => {
+  const apiKey = config.tavilyApiKey || process.env.TAVILY_API_KEY;
+  if (!apiKey) return "";
+  const { tavily } = require("@tavily/core");
+  const got = await tavily({ apiKey }).extract([url], { extractDepth: "basic", format: "markdown", timeout: TIMEOUT_MS / 1000 });
+  return got?.results?.[0]?.rawContent || "";
 };
 
 const ROLES = [
@@ -104,9 +115,27 @@ function rowsOf(html) {
   return tables;
 }
 
+/** The same out of a page's Markdown. */
+function rowsOfMarkdown(text) {
+  const tables = [];
+  let rows = [];
+  let heading = "";
+  let over = "";
+  const close = () => { if (rows.length > MIN_ROWS) tables.push(Object.assign(rows, { heading })); rows = []; };
+  for (const line of String(text || "").slice(0, 3_000_000).split("\n")) {
+    const title = /^(#{1,4})\s+(.{1,200})/.exec(line);
+    if (title) { close(); if (title[1].length < 3) over = heading = title[2]; else heading = `${over}: ${title[2]}`; continue; }
+    if (!/^\s*\|/.test(line)) { if (line.trim()) close(); continue; }
+    if (/^[\s|:-]+$/.test(line)) continue;
+    rows.push(line.trim().replace(/^\||\|$/g, "").split(/(?<!\\)\|/).map((c) => c.replace(/\[\\?\[[^[\]]{1,12}\]\]\([^()]*\)/g, "").replace(/!\[[^\]]*\]\([^()]*(?:\([^()]*\)[^()]*)*\)/g, " ").replace(/\[([^[\]]*)\]\([^()]*(?:\([^()]*\)[^()]*)*\)/g, "$1").replace(/\[+\d+\]+/g, "").replace(/[*_`\\]/g, "").replace(/\s+/g, " ").trim().slice(0, 90)));
+  }
+  close();
+  return tables;
+}
+
 /** The tables that say who holds the post (not the one of their salaries), and of those the first columns that say something. */
 function holdersTables(html, role = "") {
-  const all = rowsOf(html);
+  const all = /<table\b/i.test(html) ? rowsOf(html) : rowsOfMarkdown(html);
   const deputies = all.filter((t) => /\bdeputy\b/i.test(t.heading));
   const wanted = /^deputy/.test(role) ? deputies : all.filter((t) => !deputies.includes(t));
   return wanted.filter(([head]) => /\b(?:office ?holder|incumbent|name|head of (?:state|government)|governor|took office|chief minister)\b/i.test(head.join(" ")) && !/salary|assets|pending/i.test(head.join(" ")))
@@ -117,6 +146,7 @@ function holdersTables(html, role = "") {
     });
 }
 
+let problem = ""; // why the last page could not be read
 const kept = new Map();
 /** The page of present holders a question needs: { title, url, text, rows }, or null. */
 async function currentHolders(question, opts) {
@@ -126,8 +156,17 @@ async function currentHolders(question, opts) {
   const before = kept.get(key);
   if (before && Date.now() - before.at < KEPT_MS) return before.page;
   try {
-    const html = await getPage(`https://en.wikipedia.org/wiki/${encodeURIComponent(want.title.replace(/ /g, "_"))}`);
-    const title = words(/<title>([^<]{1,200})<\/title>/i.exec(html)?.[1] || "").replace(/\s*[-–—]\s*Wikipedia$/, "");
+    const address = `https://en.wikipedia.org/wiki/${encodeURIComponent(want.title.replace(/ /g, "_"))}`;
+    let html = "";
+    let title = want.title;
+    try {
+      html = await getPage(address);
+      title = words(/<title>([^<]{1,200})<\/title>/i.exec(html)?.[1] || "").replace(/\s*[-–—]\s*Wikipedia$/, "");
+    } catch (err) {
+      logger.warn("currentHolders.refused", { error: err.message });
+      html = await extract(address).catch((e) => { throw new Error(`${err.message}; extract: ${e.message}`); });
+      if (!html) throw err;
+    }
     // A redirect to a page on the post itself has the ones before in it.
     const tables = /\b(?:current|incumbent|sitting|present)\b/i.test(title) ? holdersTables(html, want.role) : [];
     if (!tables.length) throw new Error(`no table on "${title}"`);
@@ -138,6 +177,7 @@ async function currentHolders(question, opts) {
     logger.info("currentHolders", { page: page.title, rows: page.rows });
     return page;
   } catch (err) {
+    problem = err.message;
     logger.warn("currentHolders.failed", { page: want.title, error: err.message });
     return null;
   }
@@ -146,4 +186,4 @@ async function currentHolders(question, opts) {
 /** How a model is told to use it. */
 const holdersNote = (page) => `**Who holds each post today**, the whole table of Wikipedia's page "${page.title}", kept up to date as holders change. Take EVERY name from this table, also where you remember somebody else: your memory and older pages have the ones before. Leave no place out, and add no name that isn't here (a place under president's rule or with the post vacant is written so).\n\n${page.text}`;
 
-module.exports = { currentHolders, holdersAsked, holdersNote, rowsOf, holdersTables, setGetPage: (fn) => { getPage = fn; }, clearKept: () => kept.clear() };
+module.exports = { lastProblem: () => problem, setExtract: (fn) => { extract = fn; }, rowsOfMarkdown, currentHolders, holdersAsked, holdersNote, rowsOf, holdersTables, setGetPage: (fn) => { getPage = fn; }, clearKept: () => kept.clear() };

@@ -9,7 +9,7 @@
 // service for every place, never from a model.
 
 const logger = require("../utils/logger");
-const { holdersNote } = require("./currentHolders");
+const { holdersNote, holdersAsked, lastProblem } = require("./currentHolders");
 const { weatherTable } = require("./weatherTable");
 const { kept, keep, clearKept } = require("./keptLists");
 
@@ -278,6 +278,7 @@ async function tableFacts({ about, zone = "", clockText = "" } = {}, { ask, sear
 
   let result = null;
   let listMs = 0;
+  let listProblem; // (said in the answer's data: a table from old pages looked the same as a right one)
   if (inWeather) {
     const list = before || await completeTable(askTable, `The list of places for this spreadsheet: ${subject}. Columns, exactly four: the name as the spreadsheet should show it | Town: its main town or headquarters, left empty when it has the same name | Lat | Lng: where that town is, in degrees with two decimals. The weather itself is added later: leave it out. Count them one by one from A to Z before you write TOTAL, the newest ones too.`, { whole: WHOLE.test(wanted), judge, page });
     listMs = Date.now() - started;
@@ -327,6 +328,7 @@ async function tableFacts({ about, zone = "", clockText = "" } = {}, { ask, sear
       const longer = lists.length ? await write(lists.join("\n\n---\n\n")) : null;
       if (longer && longer.rows.length > table.rows.length) table = longer;
     }
+    if (!list && holders && holdersAsked(wanted)) listProblem = lastProblem() || "late";
     if (table) {
       const from = (pages?.results || []).map((r) => { try { return new URL(r.url).hostname.replace(/^www\./, ""); } catch { return ""; } }).filter(Boolean);
       // How many there should be is known when they said it, or when the list is a settled one.
@@ -336,7 +338,7 @@ async function tableFacts({ about, zone = "", clockText = "" } = {}, { ask, sear
     }
   }
   logger.info("tableFacts", { rows: result?.rows.length || 0, missing: result?.missing ?? null, kept: Boolean(before), listMs, ms: Date.now() - started });
-  return result ? { ...result, subject, ms: { list: listMs, all: Date.now() - started } } : null;
+  return result ? { ...result, subject, ...(listProblem ? { listProblem } : {}), ms: { list: listMs, all: Date.now() - started } } : null;
 }
 
 module.exports = { clearKept, firstToAnswer, tableFacts, completeTable, readTable, withoutRepeats, isWeather, weatherDay };

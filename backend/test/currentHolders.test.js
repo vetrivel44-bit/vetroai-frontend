@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { currentHolders, holdersAsked, holdersTables, rowsOf, setGetPage, clearKept } = require("../src/services/currentHolders");
+const { currentHolders, holdersAsked, holdersTables, rowsOf, setGetPage, setExtract, clearKept } = require("../src/services/currentHolders");
 const { tableFacts, clearKept: clearLists } = require("../src/services/tableFacts");
 
 const HTML = `<p>As of today</p><table class="navbox"><tr><td>menu</td></tr></table>
@@ -10,7 +10,7 @@ const HTML = `<p>As of today</p><table class="navbox"><tr><td>menu</td></tr></ta
 <tr><th>Manipur</th><td colspan="3">Vacant (president's rule)</td></tr><tr><th>Sikkim</th><td></td><td>D. Lepcha</td><td>Blue</td></tr></tbody></table>`;
 const TITLE = "List of current Indian chief ministers";
 const pageOf = (title) => `<html><title>${title} - Wikipedia</title>${HTML}</html>`;
-test.beforeEach(() => { clearKept(); clearLists(); });
+test.beforeEach(() => { setExtract(async () => ""); clearKept(); clearLists(); });
 
 test("a list of present holders is known from other questions about the post", () => {
   const title = (q) => holdersAsked(q)?.title;
@@ -72,4 +72,12 @@ test("what changes is searched, even when the reading says it needn't be", async
   assert.equal(searched.length, 1);
   await tableFacts({ about: "multiplication table of 7" }, { ask, search: async (q) => { searched.push(q); return null; }, holders: async () => null });
   assert.equal(searched.length, 1);
+});
+
+test("when Wikipedia refuses the server, the page is read another way", async () => {
+  setGetPage(async () => { throw new Error("HTTP 403"); });
+  setExtract(async () => `# List\n\n## Current list\n\n| State | List | Officeholder | Party |\n| --- | --- | --- | --- |\n${["Assam", "Goa", "Kerala", "Sikkim"].map((n, i) => `| [${n}](https://x/${n}_(state)) | [List](x) | ![a](https://x/a_(b).jpg) [${"ABCD"[i]}. Person](https://x/p "t") | BJP[[1]](#c) |`).join("\n")}\n\n## Deputy chief minister\n\n| State | Officeholder |\n|---|---|\n| Assam | No One |\n| Goa | No One |\n| Kerala | No One |\n| Sikkim | No One |\n`);
+  const page = await currentHolders("cm of all indian states");
+  assert.match(page.text, /^State \| Officeholder \| Party\nAssam \| A\. Person \| BJP\n/);
+  assert.doesNotMatch(page.text, /No One/);
 });
