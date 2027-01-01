@@ -3,8 +3,8 @@
 // "Trusted" is not one list for every question. A film is on IMDb, a cricket
 // score is on ESPNcricinfo, a share price is on the exchange. Those sites are
 // trusted for that subject and are searched first. They are not trusted for a
-// different subject. Anything that matches no subject still uses official
-// sites and established outlets only.
+// different subject. Anything that matches no subject is looked up on the whole
+// web, official sites and established outlets first (sourceTrust.js).
 
 const { knownIn } = require("./ownSite");
 

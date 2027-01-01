@@ -83,3 +83,14 @@ test("a mahal is searched as a marriage hall, not corrected to a mall", () => {
   assert.equal(withLocalTerms("best marriage mahal in Salem"), "best marriage mahal in Salem");
   assert.equal(withLocalTerms("biggest mall in Salem"), "biggest mall in Salem");
 });
+
+test("a search answer is laid out by what was asked, and never talks about the search", () => {
+  const { SEARCH_ANSWER_STYLE } = require("../src/services/searchGrounding");
+  assert.match(SEARCH_ANSWER_STYLE, /with its \*\*name\*\* first/);
+  assert.match(SEARCH_ANSWER_STYLE, /go in a table/);
+  assert.match(SEARCH_ANSWER_STYLE, /numbered steps/);
+  assert.match(SEARCH_ANSWER_STYLE, /never label events/i);
+  assert.match(GROUNDING_RULE, /Never write about "the search results"/);
+  const { NOTHING_FOUND } = require("../src/services/searchAgain");
+  assert.match(NOTHING_FOUND, /answer it fully and well from what you know/);
+});

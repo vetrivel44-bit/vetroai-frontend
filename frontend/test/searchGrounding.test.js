@@ -2,13 +2,14 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 
-import { GROUNDING_RULE, searchQueryFor, isLikelyImageUrl } from "../src/lib/searchGrounding.js";
+import { GROUNDING_RULE, SEARCH_ANSWER_STYLE, searchQueryFor, isLikelyImageUrl } from "../src/lib/searchGrounding.js";
 
 const require = createRequire(import.meta.url);
 const backend = require("../../backend/src/services/searchGrounding.js");
 
 test("the app and the backend share the grounding rule and follow-up queries", () => {
   assert.equal(GROUNDING_RULE, backend.GROUNDING_RULE);
+  assert.equal(SEARCH_ANSWER_STYLE, backend.SEARCH_ANSWER_STYLE);
   const history = [{ role: "user", content: "who is the cm of tn" }];
   for (const q of ["then cm of tn in 2025 ?", "what about his party", "tell about gemini argon", "explain photosynthesis"]) {
     assert.equal(searchQueryFor(q, history), backend.searchQueryFor(q, history), q);

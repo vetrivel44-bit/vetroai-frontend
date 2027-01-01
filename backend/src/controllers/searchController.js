@@ -8,7 +8,7 @@ const { config } = require("../config/env");
 const { describeClock } = require("../services/clockService");
 const { webSearchProfile } = require("../services/searchEffort");
 const { searchProcedure } = require("../services/searchProcedure");
-const { annotateTrust, trustNote, onlyTrusted, TRUSTED_DOMAINS, subjectFor, domainsFor, spreadSources, agreementNote, sourceHost } = require("../services/sourceTrust");
+const { annotateTrust, trustNote, usableSources, isCareful, TRUSTED_DOMAINS, subjectFor, domainsFor, spreadSources, agreementNote, sourceHost } = require("../services/sourceTrust");
 const { officialPages, wikipedia } = require("../services/ownSite");
 const { relevantPassages } = require("../services/searchPassages");
 const { searchWords, otherSearches, foundLittle, searchAgain, triedNote, NOTHING_FOUND } = require("../services/searchAgain");
@@ -64,6 +64,9 @@ async function searchInWindows(search, query, baseOptions, timeoutMs) {
     const always = window === "subject-sites" || window === openRange;
     const hosts = new Set(found.map((r) => sourceHost(r))).size;
     if (!always && (hosts >= 6 || found.length >= Math.min(keep, 6))) break;
+    // The reference sites on a street in a small town are pages about
+    // something else: they are only asked when the open web had next to nothing.
+    if (window === "trusted-domains" && found.length >= 3 && !isCareful(q)) break;
     const asked = window === "subject-sites"
       ? clipQuery(`${q} (${domainsFor(q).slice(0, 5).map((domain) => `site:${domain}`).join(" OR ")})`)
       : q;
@@ -85,7 +88,8 @@ async function searchInWindows(search, query, baseOptions, timeoutMs) {
     ]).catch((err) => { if (!last) throw err; return null; }).finally(() => clearTimeout(timer));
     if (attempt) {
       const seen = new Set(found.map((r) => r.url));
-      const added = onlyTrusted(relevantResults(attempt.results, q), q).filter((r) => r?.url && !seen.has(r.url));
+      const about = relevantResults(attempt.results, q).filter((r) => window !== "trusted-domains" || (wordMatch(r, q) ?? 1) >= 0.5);
+      const added = usableSources(about, q).filter((r) => r?.url && !seen.has(r.url));
       // The search engine's summary goes with the results it was written from.
       if (!last || (added.length && !found.length)) last = attempt;
       found = [...found, ...added];
@@ -285,7 +289,7 @@ async function keylessOnce(question, pace) {
   const undated = withoutThisMonth(query) || query;
   const news = [["google-news", (_q, f) => searchGoogleNewsRss(undated, f)], ["bing", (_q, f) => searchBingNews(undated, f)]];
   const order = freshness.recent ? [...news, ...web, ["wikipedia", searchWikipedia]] : [...web, ["wikipedia", searchWikipedia], ...news];
-  const lists = await gather(order.map(([, run]) => run(query, freshness).then((found) => onlyTrusted(aboutTheQuestion(found, query), query))), pace);
+  const lists = await gather(order.map(([, run]) => run(query, freshness).then((found) => usableSources(aboutTheQuestion(found, query), query))), pace);
   const seen = new Set();
   // The same report under two addresses is one: its title says so.
   const keyOf = (r) => String(r.title || "").toLowerCase().replace(/\s+[-|–]\s+[^-|–]*$/, "").replace(/\W+/g, " ").trim() || r.url;
@@ -491,7 +495,7 @@ async function searchWeb(query, { clock, effort, queries = [], question = "", nu
     // Tavily's own one-line answer is a machine summary, sometimes wrong or
     // out of date: it is shown as that, to be checked against the pages.
     for (const { q, res } of found) {
-      if (res.answer) snippets.push(`**Search engine's short summary for "${q}"** (automatic; it can be wrong, so check it against the results below): ${res.answer}`);
+      if (res.answer) snippets.push(`**Search engine's short summary for "${q}"** (automatic; it can be wrong, so check it against the results below; never cite or mention it): ${res.answer}`);
     }
 
     const picked = takeTurns(found.map(({ q, res }) => res.results.map((r) => ({ r, q }))), found.length > 1 ? MAX_SOURCES : profile.maxResults);
