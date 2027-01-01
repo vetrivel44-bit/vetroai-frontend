@@ -1,14 +1,15 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { currentHolders, holdersAsked, rowsOf, setGetJson, clearKept } = require("../src/services/currentHolders");
+const { currentHolders, holdersAsked, holdersTables, rowsOf, setGetPage, clearKept } = require("../src/services/currentHolders");
 const { tableFacts, clearKept: clearLists } = require("../src/services/tableFacts");
 
 const HTML = `<p>As of today</p><table class="navbox"><tr><td>menu</td></tr></table>
 <table class="wikitable sortable"><tbody><tr><th>State</th><th>Portrait</th><th>Name<sup class="reference"><a>[1]</a></sup></th><th>Party</th></tr>
-<tr><th scope="row"><a href="#">Assam</a><br />(list)</th><td><img src="x"></td><td><span style="display:none">Bose, A</span>A. Bose</td><td rowspan="2">Red&#160;Party</td></tr>
+<tr><th scope="row"><a href="#">Assam</a><br />(list)</th><td><img src="x"></td><td><span style="display:none">Bose, A</span>A. Bose</td><td rowspan="2" data-mw='{"a":"<b>x</b>"}'>Red&#160;Party</td></tr>
 <tr><th>Goa</th><td></td><td>B. Naik</td></tr><tr><th>Kerala</th><td></td><td>C. Nair</td><td>Blue &amp; Green</td></tr>
 <tr><th>Manipur</th><td colspan="3">Vacant (president's rule)</td></tr><tr><th>Sikkim</th><td></td><td>D. Lepcha</td><td>Blue</td></tr></tbody></table>`;
-const parsed = { parse: { title: "List of current Indian chief ministers", text: HTML } };
+const TITLE = "List of current Indian chief ministers";
+const pageOf = (title) => `<html><title>${title} - Wikipedia</title>${HTML}</html>`;
 test.beforeEach(() => { clearKept(); clearLists(); });
 
 test("a list of present holders is known from other questions about the post", () => {
@@ -29,17 +30,24 @@ test("the table is read cell by cell, a shared cell in each of its rows", () => 
   rowsOf("<table class=wikitable><tr><td".repeat(20000));
 });
 
+test("the deputies on the same page are their own list", () => {
+  const two = `<h2 id="a">Chief ministers</h2>${HTML}<h2>Deputy chief minister</h2><h3>Current list</h3>${HTML.replace("A. Bose", "Z. Deputy")}`;
+  assert.deepEqual(holdersTables(two, "chief ministers").map((t) => t[1][1]), ["A. Bose"]);
+  assert.deepEqual(holdersTables(two, "deputy chief ministers").map((t) => t[1][1]), ["Z. Deputy"]);
+});
+
 test("the page is asked for once in half an hour; a page about something else isn't used", async () => {
   let n = 0;
-  setGetJson(async () => { n++; return parsed; });
+  setGetPage(async () => { n++; return pageOf(TITLE); });
   const page = await currentHolders("cm of all indian states");
+  assert.match(page.text, /^State \| Name \| Party\nAssam \| A\. Bose \| Red Party\n/);
   assert.match(page.text, /Kerala \| C\. Nair \| Blue/);
   await currentHolders("all the chief ministers of india");
   assert.equal(n, 1);
   clearKept();
-  setGetJson(async () => ({ parse: { title: "Chief minister (India)", text: HTML } }));
+  setGetPage(async () => pageOf("Chief minister (India)"));
   assert.equal(await currentHolders("cm of all indian states"), null);
-  setGetJson(async () => { throw new Error("HTTP 500"); });
+  setGetPage(async () => { throw new Error("HTTP 500"); });
   assert.equal(await currentHolders("cm of all indian states"), null);
 });
 
@@ -51,7 +59,7 @@ test("the spreadsheet's names come from that page, with no web search and nothin
     if (/read a request/.test(rules)) return '{"subject": "Chief ministers of all Indian states", "search": "", "private": false}';
     return "TOTAL: 5\n| State | Chief Minister |\n|---|---|\n| Assam | A. Bose |\n| Goa | B. Naik |\n| Kerala | C. Nair |\n| Manipur | Vacant |\n| Sikkim | D. Lepcha |";
   };
-  const got = await tableFacts({ about: "cm of all indian states" }, { ask, search: async () => { throw new Error("searched"); }, holders: async () => ({ title: parsed.parse.title, text: "Kerala | C. Nair", rows: 6 }) });
+  const got = await tableFacts({ about: "cm of all indian states" }, { ask, search: async () => { throw new Error("searched"); }, holders: async () => ({ title: TITLE, text: "Kerala | C. Nair", rows: 6 }) });
   assert.equal(got.rows.length, 6);
   assert.match(got.source, /wikipedia/i);
   assert.ok(asked.filter((a) => /spreadsheet to fill/.test(a)).every((a) => a.includes("Kerala | C. Nair")), "never written from memory");

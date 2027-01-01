@@ -143,14 +143,15 @@ async function weatherTable({ places, day } = {}) {
   const known = where.map((spot, i) => ({ spot, i })).filter((w) => w.spot);
   const out = asked.map((p) => ({ name: p.name, found: false }));
   let at = "";
+  const from = new Set(); // which services
   const give = ({ spot, i }, row) => Object.assign(out[i], { lat: spot.lat, lng: spot.lng, ...row });
   for (const w of known) {
     const was = keptRows.get(rowKey(w.spot, which));
-    if (was?.until > Date.now()) { give(w, was.row); at ||= was.at; }
+    if (was?.until > Date.now()) { give(w, was.row); at ||= was.at; from.add(was.source); }
   }
   const toAsk = known.filter((w) => !out[w.i].found);
-  for (let from = 0; from < toAsk.length; from += PER_CALL) {
-    const part = toAsk.slice(from, from + PER_CALL);
+  for (let first = 0; first < toAsk.length; first += PER_CALL) {
+    const part = toAsk.slice(first, first + PER_CALL);
     const params = new URLSearchParams({
       latitude: part.map((w) => Number(w.spot.lat).toFixed(4)).join(","), longitude: part.map((w) => Number(w.spot.lng).toFixed(4)).join(","),
       timezone: "auto", forecast_days: "3",
@@ -173,22 +174,23 @@ async function weatherTable({ places, day } = {}) {
       });
     });
   }
-  let source = "Open-Meteo";
   const missed = toAsk.filter((w) => !out[w.i].found);
   if (missed.length) {
     await eachOf(missed, NORWAY_AT_ONCE, async (w) => {
       const row = fromNorway(await getJson(`https://api.met.no/weatherapi/locationforecast/2.0/complete?lat=${Number(w.spot.lat).toFixed(4)}&lon=${Number(w.spot.lng).toFixed(4)}`), w.spot.lng, which);
       if (row) give(w, row);
     });
-    if (missed.some((w) => out[w.i].found)) source = missed.length === known.length ? "MET Norway" : "Open-Meteo and MET Norway";
     logger.warn("weatherTable.secondSource", { missed: missed.length, found: missed.filter((w) => out[w.i].found).length });
   }
   if (keptRows.size > CACHE_MAX) keptRows.clear();
   for (const w of toAsk) {
     const { name: _name, lat: _lat, lng: _lng, ...row } = out[w.i];
-    if (row.found) keptRows.set(rowKey(w.spot, which), { until: Date.now() + KEPT_MS, row, at });
+    if (!row.found) continue;
+    const source = missed.includes(w) ? "MET Norway" : "Open-Meteo";
+    from.add(source);
+    keptRows.set(rowKey(w.spot, which), { until: Date.now() + KEPT_MS, row, at, source });
   }
-  return { at, source, places: out };
+  return { at, source: [...from].sort().reverse().join(" and ") || "Open-Meteo", places: out };
 }
 
 module.exports = { weatherTable, setGetJson: (fn, again = 2000) => { getJson = fn; askAgainMs = again; }, clearCache: () => { spots.clear(); keptRows.clear(); } };

@@ -10,25 +10,25 @@ const TIMEOUT_MS = 7000;
 const KEPT_MS = 30 * 60_000;
 const PAGE_MAX = 18_000;
 const MIN_ROWS = 4;
+const COLUMNS = 4; // the place, who, since when, the party
 
-let getJson = async (url) => {
-  const res = await fetch(url, { headers: { Accept: "application/json", "User-Agent": "VetroAI/1.0" }, signal: AbortSignal.timeout(TIMEOUT_MS) });
+// The page as anyone reads it, not the API: that one counts every request of a
+// shared server address together and often says "too many".
+let getPage = async (url) => {
+  const res = await fetch(url, { headers: { Accept: "text/html", "User-Agent": "VetroAI/1.0" }, signal: AbortSignal.timeout(TIMEOUT_MS) });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  return res.json();
+  return res.text();
 };
 
 const ROLES = [
   [/\b(?:deputy|dy\.?)\s+(?:chief ministers?|cms?)\b/i, "deputy chief ministers"],
   [/\bchief ministers?\b|(?<!\b(?:in|per|by|sq|square|\d+) ?)\bcms?\b(?! ?(?:to|in|of (?:rain|snow))\b)/i, "chief ministers"],
   [/\bgovernors?\b/i, "governors"],
-  [/\bchief justices?\b/i, "chief justices"],
   [/\b(?:presidents?|prime ministers?|pms?|heads? of (?:state|government)|(?:world|country|countries'?) leaders?)\b/i, "heads of state and government"],
-  [/\b(?:ceos?|chief executives?)\b/i, "chief executive officers"],
-  [/\bmayors?\b/i, "mayors"],
 ];
 // The places a post is held in, each by somebody else.
-const IN_MANY = /\b(?:states?|uts?|union territor(?:y|ies)|countr(?:y|ies)|nations?|world|high courts?|companies|provinces|cities|india|indian|usa?|american)\b/i;
-const LIST = /\b(?:all|every|each|list|names?|table|complete|full|entire)\b|\b(?:cms|governors|ministers|presidents|justices|ceos|mayors|heads|leaders|pms)\b/i;
+const IN_MANY = /\b(?:states?|uts?|union territor(?:y|ies)|countr(?:y|ies)|nations?|world|provinces|india|indian|usa?|american)\b/i;
+const LIST = /\b(?:all|every|each|list|names?|table|complete|full|entire)\b|\b(?:cms|governors|ministers|presidents|heads|leaders|pms)\b/i;
 // The ones before, or something else about them.
 const NOT_NOW = /\b(?:first|past|former|previous|history|ever|since|until|ex|old|longest|youngest|oldest|female|women|salary|salaries|powers?|elected how|appointed|appoints?|role|duties|difference|between|19\d\d|19\d\ds)\b/i;
 const KNOWN = {
@@ -51,9 +51,7 @@ function holdersAsked(question, { india = true } = {}) {
   if (role === "heads of state and government") return many ? { role, title: KNOWN[`${role}|`] } : null;
   const where = us ? "us" : /minister/.test(role) || india || /\bindian?\b/i.test(q) ? "in" : "";
   const known = many ? null : KNOWN[`${role}|${where}`];
-  if (known) return { role, title: known };
-  if (role.endsWith("ministers") || role === "governors") return null;
-  return { role, title: `List of current ${where === "in" && role === "chief justices" ? "Indian " : ""}${role}` };
+  return known ? { role, title: known } : null;
 }
 
 const ENTITIES = { amp: "&", lt: "<", gt: ">", quot: "\"", nbsp: " ", ndash: "–", mdash: "—", apos: "'" };
@@ -61,7 +59,7 @@ const words = (html) => html
   .replace(/<(style|script)\b[\s\S]*?<\/\1>/gi, " ")
   .replace(/<sup\b[^>]*class="[^"]*reference[^"]*"[^>]*>[\s\S]*?<\/sup>/gi, "")
   .replace(/<span\b[^>]*display:\s*none[^>]*>[^<]*<\/span>/gi, "")
-  .replace(/<br\s*\/?>/gi, " ").replace(/<[^<>]*>/g, " ")
+  .replace(/<br\s*\/?>/gi, " ").replace(/<\/?[a-z](?:[^<>"']|"[^"]*"|'[^']*')*>/gi, " ")
   .replace(/&#(x?)([0-9a-f]{1,6});/gi, (_m, hex, n) => { const c = parseInt(n, hex ? 16 : 10); return c > 31 && c < 0x10ffff ? String.fromCodePoint(c) : " "; })
   .replace(/&([a-z]{2,6});/gi, (m, name) => ENTITIES[name.toLowerCase()] ?? " ")
   .replace(/\s+([,.;)\]])/g, "$1").replace(/\s+/g, " ").trim();
@@ -70,7 +68,18 @@ const words = (html) => html
 function rowsOf(html) {
   const src = String(html || "").slice(0, 3_000_000);
   const tables = [];
-  for (const part of src.split(/<table\b/i).slice(1)) {
+  let heading = "";
+  let part2 = ""; // "Deputy chief minister", with "Current list" under it
+  const headingIn = (text) => {
+    for (const h of text.match(/<h[2-4]\b[^>]*>[\s\S]{1,400}?<\/h[2-4]>/gi) || []) {
+      if (/^<h2/i.test(h)) part2 = heading = words(h);
+      else heading = `${part2}: ${words(h)}`;
+    }
+  };
+  const [intro, ...parts] = src.split(/<table\b/i);
+  headingIn(intro);
+  for (const [n, part] of parts.entries()) {
+    if (n) headingIn(parts[n - 1].slice(parts[n - 1].toLowerCase().lastIndexOf("</table>") + 1));
     const tag = part.slice(0, part.indexOf(">"));
     if (!/wikitable|sortable/i.test(tag)) continue;
     const rows = [];
@@ -80,7 +89,7 @@ function rowsOf(html) {
       const carry = () => { while (down[cells.length]?.left > 0) { const d = down[cells.length]; d.left--; cells.push(d.text); } };
       for (const cell of tr.split(/<t[dh]\b/i).slice(1)) {
         carry();
-        const open = cell.indexOf(">");
+        const open = /^(?:[^>"']|"[^"]*"|'[^']*')*/.exec(cell)[0].length;
         const attrs = cell.slice(0, open);
         const text = words(cell.slice(open + 1)).slice(0, 90);
         const over = Math.min(Number(/colspan="?(\d+)/i.exec(attrs)?.[1]) || 1, 12);
@@ -90,9 +99,22 @@ function rowsOf(html) {
       carry();
       if (cells.some((c) => /\p{L}{2}/u.test(c))) rows.push(cells);
     }
-    if (rows.length > MIN_ROWS) tables.push(rows);
+    if (rows.length > MIN_ROWS) tables.push(Object.assign(rows, { heading }));
   }
   return tables;
+}
+
+/** The tables that say who holds the post (not the one of their salaries), and of those the first columns that say something. */
+function holdersTables(html, role = "") {
+  const all = rowsOf(html);
+  const deputies = all.filter((t) => /\bdeputy\b/i.test(t.heading));
+  const wanted = /^deputy/.test(role) ? deputies : all.filter((t) => !deputies.includes(t));
+  return wanted.filter(([head]) => /\b(?:office ?holder|incumbent|name|head of (?:state|government)|governor|took office|chief minister)\b/i.test(head.join(" ")) && !/salary|assets|pending/i.test(head.join(" ")))
+    .map((rows) => {
+      const says = (c) => rows.slice(1).filter((r) => /\p{L}{2}|\d/u.test(r[c] || "") && !/^(?:\(?list\)?|flag|portrait)$/i.test(r[c].trim())).length > rows.length / 3;
+      const columns = rows[0].map((_, c) => c).filter((c) => !/^(?:born|date of birth|appointed by|portrait)/i.test(rows[0][c]) && says(c)).slice(0, COLUMNS);
+      return rows.map((r) => columns.map((c) => (r[c] || "").replace(/\s*\(\s*list\s*\)/i, "")));
+    });
 }
 
 const kept = new Map();
@@ -100,18 +122,19 @@ const kept = new Map();
 async function currentHolders(question, opts) {
   const want = holdersAsked(question, opts);
   if (!want) return null;
-  const before = kept.get(want.title);
+  const key = `${want.role}|${want.title}`;
+  const before = kept.get(key);
   if (before && Date.now() - before.at < KEPT_MS) return before.page;
   try {
-    const params = new URLSearchParams({ action: "parse", format: "json", formatversion: "2", redirects: "1", prop: "text", disableeditsection: "1", disabletoc: "1", page: want.title });
-    const got = (await getJson(`https://en.wikipedia.org/w/api.php?${params}`))?.parse;
+    const html = await getPage(`https://en.wikipedia.org/wiki/${encodeURIComponent(want.title.replace(/ /g, "_"))}`);
+    const title = words(/<title>([^<]{1,200})<\/title>/i.exec(html)?.[1] || "").replace(/\s*[-–—]\s*Wikipedia$/, "");
     // A redirect to a page on the post itself has the ones before in it.
-    const tables = got && /\b(?:current|incumbent|sitting|present)\b/i.test(got.title) ? rowsOf(got.text) : [];
-    if (!tables.length) throw new Error(got ? `no table on "${got.title}"` : "no such page");
+    const tables = /\b(?:current|incumbent|sitting|present)\b/i.test(title) ? holdersTables(html, want.role) : [];
+    if (!tables.length) throw new Error(`no table on "${title}"`);
     const text = tables.map((rows) => rows.map((r) => r.join(" | ").replace(/(?:\s*\|\s*){2,}/g, " | ")).join("\n")).join("\n\n").slice(0, PAGE_MAX);
-    const page = { title: got.title, url: `https://en.wikipedia.org/wiki/${encodeURIComponent(got.title.replace(/ /g, "_"))}`, text, rows: tables.flat().length };
+    const page = { title, url: `https://en.wikipedia.org/wiki/${encodeURIComponent(title.replace(/ /g, "_"))}`, text, rows: tables.flat().length };
     if (kept.size > 50) kept.clear();
-    kept.set(want.title, { at: Date.now(), page });
+    kept.set(key, { at: Date.now(), page });
     logger.info("currentHolders", { page: page.title, rows: page.rows });
     return page;
   } catch (err) {
@@ -123,4 +146,4 @@ async function currentHolders(question, opts) {
 /** How a model is told to use it. */
 const holdersNote = (page) => `**Who holds each post today**, the whole table of Wikipedia's page "${page.title}", kept up to date as holders change. Take EVERY name from this table, also where you remember somebody else: your memory and older pages have the ones before. Leave no place out, and add no name that isn't here (a place under president's rule or with the post vacant is written so).\n\n${page.text}`;
 
-module.exports = { currentHolders, holdersAsked, holdersNote, rowsOf, setGetJson: (fn) => { getJson = fn; }, clearKept: () => kept.clear() };
+module.exports = { currentHolders, holdersAsked, holdersNote, rowsOf, holdersTables, setGetPage: (fn) => { getPage = fn; }, clearKept: () => kept.clear() };

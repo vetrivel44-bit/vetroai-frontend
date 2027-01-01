@@ -287,8 +287,11 @@ async function tableFacts({ about, zone = "", clockText = "" } = {}, { ask, sear
     if (found?.places?.some((p) => p.found)) {
       const columns = day ? WEATHER_LATER : WEATHER_NOW;
       const values = (p) => (day ? [p.sky, p.low, p.high, p.rain] : [p.sky, p.temp, p.feels, p.humidity, p.wind, p.low, p.high, p.rain]);
+      const rows = [[list.heading[0] || "Place", ...columns], ...found.places.map((p) => [p.name, ...(p.found ? values(p) : ["not found"])].map((v) => String(v ?? "")))];
+      // (What the service doesn't say for any of them is no column.)
+      const says = rows[0].map((_, c) => rows.slice(1).some((r) => r[c]));
       result = {
-        rows: [[list.heading[0] || "Place", ...columns], ...found.places.map((p) => [p.name, ...(p.found ? values(p) : ["not found"])].map((v) => String(v ?? "")))],
+        rows: rows.map((r) => r.filter((_, c) => says[c])),
         source: `${found.source || "Open-Meteo"}, ${found.at || "now"}`, missing: Math.max(0, list.total - list.rows.length),
       };
     }

@@ -85,7 +85,7 @@ test("with the first weather service out of calls, the second one fills the tabl
   const erode = r.places[0];
   assert.deepEqual([erode.name, erode.found, erode.sky, erode.temp, erode.wind, erode.low, erode.high], ["Erode", true, "Partly cloudy", 20, 7, 20, 32]);
   assert.ok(erode.feels > 15 && erode.feels < 25);
-  await w.weatherTable({ places: PLACES });
+  assert.equal((await w.weatherTable({ places: PLACES })).source, "MET Norway");
   assert.equal(asked, 2, "kept for half an hour, not asked again");
 });
 
