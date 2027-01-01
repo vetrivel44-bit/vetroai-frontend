@@ -18,6 +18,21 @@ let getJson = async (url) => {
   return res.json();
 };
 
+// The weather is one request for the whole table, and now and then it hangs: it
+// is sent again at once when refused, and beside the first after some seconds
+// without an answer. The first answer counts.
+let askAgainMs = 3000;
+async function surely(url, tries = 3) {
+  const one = getJson(url);
+  if (tries <= 1) return one;
+  let timer;
+  const wait = new Promise((resolve) => { timer = setTimeout(resolve, askAgainMs); });
+  const refused = one.then(() => new Promise(() => {}), (err) => { logger.warn("weatherTable.failed", { error: err.message }); });
+  try {
+    return await Promise.any([one, Promise.race([wait, refused]).then(() => surely(url, tries - 1))]);
+  } finally { clearTimeout(timer); }
+}
+
 const clean = (text, max = 60) => String(text || "").replace(/[^\p{L}\p{M}\p{N}\s.,'()-]/gu, " ").replace(/\s+/g, " ").trim().slice(0, max);
 const bare = (text) => String(text || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^\p{L}\p{M}\p{N}]+/gu, "");
 
@@ -80,8 +95,7 @@ async function weatherTable({ places, day } = {}) {
       current: "temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,wind_speed_10m",
       daily: "weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max",
     });
-    let data = null;
-    for (let tries = 0; tries < 2 && !data; tries++) data = await getJson(`https://api.open-meteo.com/v1/forecast?${params}`).catch((err) => { logger.warn("weatherTable.failed", { error: err.message }); return null; });
+    const data = await surely(`https://api.open-meteo.com/v1/forecast?${params}`).catch(() => null);
     if (!data) continue;
     [].concat(data).forEach((wx, n) => {
       const c = wx?.current || {};
@@ -100,4 +114,4 @@ async function weatherTable({ places, day } = {}) {
   return { at, places: out };
 }
 
-module.exports = { weatherTable, setGetJson: (fn) => { getJson = fn; }, clearCache: () => spots.clear() };
+module.exports = { weatherTable, setGetJson: (fn, again = 3000) => { getJson = fn; askAgainMs = again; }, clearCache: () => spots.clear() };

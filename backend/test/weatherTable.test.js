@@ -49,3 +49,15 @@ test("a weather service that doesn't answer gives no made-up weather", async () 
   w.setGetJson(async (url) => { if (url.includes("/forecast")) throw new Error("HTTP 500"); return { results: TOWNS.erode }; });
   assert.deepEqual((await w.weatherTable({ places: [{ name: "Erode" }] })).places, [{ name: "Erode", found: false }]);
 });
+
+test("a request that hangs is sent again beside it, a refused one at once", async () => {
+  for (const first of [() => new Promise(() => {}), () => Promise.reject(new Error("HTTP 503"))]) {
+    let asked = 0;
+    w.setGetJson(async (url) => {
+      if (!url.includes("/forecast")) return { results: TOWNS.erode };
+      return ++asked === 1 ? first() : { current: { time: "2027-01-01T09:00", temperature_2m: 28, weather_code: 0 }, daily: {} };
+    }, 30);
+    assert.equal((await w.weatherTable({ places: [{ name: "Erode" }] })).places[0].temp, 28);
+    assert.equal(asked, 2);
+  }
+});
