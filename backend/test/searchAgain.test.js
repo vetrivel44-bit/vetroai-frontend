@@ -137,3 +137,11 @@ test("Tavily isn't asked again right after it refused", async (t) => {
   await fresh.searchTavily("gold rate");
   assert.ok(calls > after, "a new key is tried at once");
 });
+
+test("a search in Tamil doesn't bring in home pages about nothing", async () => {
+  const { results } = await searchAgain("genji case", async () => [
+    { url: "https://www.channelnewsasia.com/", title: "CNA: breaking news" },
+    { url: "https://www.dinamalar.com/a", title: "செஞ்சியில் மாயமான சிறுமி ஹேமலதா வழக்கு" },
+  ], { others: Promise.resolve(["செஞ்சி ஹேமலதா வழக்கு"]), timeoutMs: 500 });
+  assert.deepEqual(results.map((r) => r.url), ["https://www.dinamalar.com/a"]);
+});

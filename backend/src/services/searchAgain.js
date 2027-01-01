@@ -78,6 +78,13 @@ function foundLittle(results, query) {
   return match !== null && match < 0.6;
 }
 
+/** A search in Tamil or Hindi also brings home pages of anything: a page has to have half of its words. */
+function sameScript(query, text) {
+  if (!/[^\p{Script=Latin}\P{L}]/u.test(query)) return true;
+  const words = query.split(/\s+/).filter((w) => /[^\p{Script=Latin}\P{L}]/u.test(w) && w.length >= 3);
+  return !words.length || words.filter((w) => text.includes(w.slice(0, 5))).length * 2 >= words.length;
+}
+
 /** A headline as a search: without its newspaper, and not too long. */
 const headline = (r) => String(r?.title || "").replace(/\s+[-|–]\s+[^-|–]*$/, "").replace(/[^\p{L}\p{M}\p{N}\s'-]+/gu, " ").replace(/\s+/g, " ").trim().split(" ").slice(0, 9).join(" ");
 
@@ -98,7 +105,10 @@ async function searchAgain(query, run, { others, timeoutMs = 6000 } = {}) {
   const joined = new Set(joinedNames(query).flatMap((q) => q.split(" ")).filter((w) => !given.has(w)));
   const names = (q) => q.toLowerCase().split(/\s+/).filter((w) => joined.has(w));
   const lists = await Promise.all(queries.map(async (q) => (await inTime(run(q), []))
-    .filter((r) => names(q).every((w) => `${r.title || ""} ${r.content || r.snippet || r.description || ""}`.toLowerCase().includes(w)))));
+    .filter((r) => {
+      const text = `${r.title || ""} ${r.content || r.snippet || r.description || ""}`.toLowerCase();
+      return names(q).every((w) => text.includes(w)) && sameScript(q, text);
+    })));
   const as = queries.filter((_q, i) => lists[i].length);
   // One report found by three of the searches is still one.
   const once = (list) => { const seen = new Set(); return list.filter((r) => r?.url && !seen.has(r.url) && seen.add(r.url)); };
