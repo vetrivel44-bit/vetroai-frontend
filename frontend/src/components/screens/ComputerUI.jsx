@@ -49,7 +49,7 @@ import { reviewCheck, reviewInstructions, seatInstructions } from "../../lib/bes
 import { chessNote, chessRefusal, chessInstructions, engineFor, fullFen, isChessJob, playChess } from "../../lib/chessPlayer";
 import { AHEAD_INSTRUCTIONS, WRITE_AHEAD, earlyAction, isPayPage, runAhead } from "../../lib/liveSteps";
 import { MAX_FRESH_LOOKS, MAX_FRESH_LOOKS_IN_ALL, pageChanged, pageSign, watchWhileThinking } from "../../lib/liveEye";
-import { QUICK_RULES, handsOver, needsCare } from "../../lib/quickStep";
+import { CAREFUL_RULES, QUICK_RULES, handsOver, hasSeats, isChoosing, needsCare } from "../../lib/quickStep";
 import AgentPointer from "./AgentPointer";
 import { steadySleep } from "../../lib/steadyTimer";
 import { BOOKING_CHECK, EXACT_INSTRUCTIONS, isBookingJob, wrongSeat } from "../../lib/exactBooking";
@@ -1410,7 +1410,15 @@ export default function ComputerUI({ onClose, onUpgrade, memories = [] }) {
         // where it ends, so that it is read once and not every step.
         const quick = !needsCare({ own, goal, page, log, confirming, atPayment, unreadable, asked: careAsked });
         careAsked = false;
-        const steady = (quick ? [QUICK_RULES, `Goal: ${goal}`, earlier, personNote({ memories, place, area, now: begunAt })] : [
+        // An everyday job in its own browser: the short rules, and what this
+        // page calls for. Official papers and temples keep the long ones.
+        const brief = own && !quick && !isOfficialJob(goal) && !isStrictJob(goal) && !templeUrls.length && !sheetJob && !listJob && !isChessJob(goal);
+        const steady = (brief ? [
+          CAREFUL_RULES, `Goal: ${goal}`, earlier, personNote({ memories, place, area, now: begunAt }),
+          isChoosing(page) && !atPayment ? reviewInstructions(goal) : "",
+          hasSeats(page) && !atPayment ? seatInstructions(goal) : "",
+          ...situationNotes(goal),
+        ] : quick ? [QUICK_RULES, `Goal: ${goal}`, earlier, personNote({ memories, place, area, now: begunAt })] : [
           `Goal: ${goal}`,
           earlier,
           personNote({ memories, place, area, now: begunAt }),
@@ -1451,13 +1459,13 @@ export default function ComputerUI({ onClose, onUpgrade, memories = [] }) {
           // The last action is held to what the model said it would do.
           ...(confirming ? [CONFIRM_PROMPT, ...(talk ? [CHAT_DONE_CHECK] : []), ...(isBookingJob(goal) ? [BOOKING_CHECK] : [])] : [checkLastAction(history[history.length - 1]), atPayment ? BOOKING_CHECK : ""].filter(Boolean)),
           ...(page ? [`THE PAGE: ${page.title || "(no title)"} — ${page.url || "(nothing open yet)"}\nON THE PAGE:\n${itemList(page.items) || "(nothing to click yet; use the picture, or wait)"}`] : []),
-          own ? (quick && !(page?.tabs?.length > 1) ? "" : tabsNote(page?.tabs)) : SCREEN_TABS,
+          own ? ((quick || brief) && !(page?.tabs?.length > 1) ? "" : tabsNote(page?.tabs)) : SCREEN_TABS,
           page?.downloads?.length ? `FILES: ${page.downloads.map(d => `${d.name} (${d.state})`).join("; ")}. Nothing has to be saved by hand.` : "",
           notes.text(),
           listJob ? book.text() : "",
           loops.warning(),
           unreadable ? ACTION_ONLY_PROMPT : "",
-          own && !quick ? WRITE_AHEAD : "",
+          own && !quick && !brief ? WRITE_AHEAD : "",
           "Reply with exactly one JSON object for the next step, per your instructions."
         ].filter(Boolean).join("\n\n");
 

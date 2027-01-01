@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { QUICK_RULES, handsOver, isChoosing, needsCare } from "../src/lib/quickStep.js";
+import { CAREFUL_RULES, QUICK_RULES, handsOver, hasSeats, isChoosing, needsCare } from "../src/lib/quickStep.js";
 import { actionChain } from "../src/lib/ownBrowser.js";
 import { parseAgentAction } from "../src/lib/screenAgent.js";
 
@@ -33,6 +33,12 @@ test("the short rules can be followed by the app, and stay short", () => {
   const [example] = QUICK_RULES.match(/\{"action": "type", "id": 1[^\n]*?"expect": "[^"]*"\}/);
   assert.deepEqual(actionChain(parseAgentAction(example), { ahead: true }).map((a) => a.pick || a.on), ["Chennai", "Salem", "Search"]);
   assert.ok(QUICK_RULES.length < 3300, `${QUICK_RULES.length}`);
+  // What must be said is still said in the short ones.
+  assert.ok(CAREFUL_RULES.length < 7000, `${CAREFUL_RULES.length}`);
+  for (const word of [/Never pay/, /OTP/, /never orders/, /Everything they named is fixed/, /Sponsored/, /success true only when/, /only the payment is left/, /untick/, /Never make up/, /waiting list/i, /not twice/, /prove you are human/]) assert.match(CAREFUL_RULES, word);
+  assert.doesNotMatch(CAREFUL_RULES, /"action": "think"/);
+  assert.equal(hasSeats(page("Seat L1")), true);
+  assert.equal(hasSeats(FORM), false);
   assert.equal(handsOver(parseAgentAction('{"action": "think"}')), true);
   assert.equal(handsOver({ action: "click" }), false);
 });

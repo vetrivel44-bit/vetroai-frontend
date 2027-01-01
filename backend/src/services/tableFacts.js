@@ -9,7 +9,7 @@
 // service for every place, never from a model.
 
 const logger = require("../utils/logger");
-const { holdersNote, holdersAsked, lastProblem } = require("./currentHolders");
+const { holdersNote, holdersAsked, lastProblem, plainTable } = require("./currentHolders");
 const { weatherTable } = require("./weatherTable");
 const { kept, keep, clearKept } = require("./keptLists");
 
@@ -264,6 +264,15 @@ async function tableFacts({ about, zone = "", clockText = "" } = {}, { ask, sear
     ? within(say(PAGE_RULES, `${wanted}${clock}${SHORT_NAMES}`, 0, 6_000, 2_000).then((title) => (/^\W*none\b/i.test(title) ? null : findPage(title.split("\n")[0].replace(/^["'\s]+|["'\s.]+$/g, "")))), 9_000).catch(() => null)
     : null;
   const memory = (subject) => completeTable(askTable, `The spreadsheet to fill in: ${subject}`, { whole: WHOLE.test(wanted), judge, page });
+  // Just the names: they are on the page already, and no model is asked.
+  if (posts) {
+    const here = await posts;
+    const list = here && plainTable(wanted, here);
+    if (list) {
+      logger.info("tableFacts.holders", { rows: list.rows.length, ms: Date.now() - started });
+      return { rows: list.rows, source: `en.wikipedia.org, ${here.title}`, missing: 0, subject: wanted, ms: { list: Date.now() - started, all: Date.now() - started } };
+    }
+  }
   // Settled facts are written while the request is still being read; that is
   // thrown away when it turns out to need a search.
   const early = !inWeather && !CHANGES.test(wanted) ? memory(wanted).catch(() => null) : null;

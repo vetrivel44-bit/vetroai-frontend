@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { currentHolders, holdersAsked, holdersTables, rowsOf, setGetPage, setExtract, clearKept } = require("../src/services/currentHolders");
+const { currentHolders, holdersAsked, holdersTables, plainTable, rowsOf, setGetPage, setExtract, clearKept } = require("../src/services/currentHolders");
 const { tableFacts, clearKept: clearLists } = require("../src/services/tableFacts");
 
 const HTML = `<p>As of today</p><table class="navbox"><tr><td>menu</td></tr></table>
@@ -84,4 +84,14 @@ test("when Wikipedia refuses the server, the page is read another way", async ()
   const page = await currentHolders("cm of all indian states");
   assert.match(page.text, /^State \| Officeholder \| Party\nAssam \| A\. Person \| BJP\n/);
   assert.doesNotMatch(page.text, /No One/);
+});
+
+test("only the names are asked for: the sheet is filled from the page, without a model", async () => {
+  setGetPage(async () => pageOf(TITLE));
+  const page = await currentHolders("cm of all indian states");
+  const { rows } = plainTable("cm of all indian states", page);
+  assert.deepEqual(rows.slice(0, 2), [["State", "Chief Minister"], ["Assam", "A. Bose"]]);
+  for (const q of ["cm of all indian states with their party", "all cms of indian states and since when", "cms of the south indian states"]) assert.equal(plainTable(q, page), null, q);
+  const got = await tableFacts({ about: "cm of all indian states" }, { ask: async () => { throw new Error("a model was asked"); }, holders: async () => page });
+  assert.equal(got.rows.length, 6);
 });

@@ -105,7 +105,7 @@ function rowsOf(html) {
         const text = words(cell.slice(open + 1)).slice(0, 90);
         const over = Math.min(Number(/colspan="?(\d+)/i.exec(attrs)?.[1]) || 1, 12);
         const left = Math.min(Number(/rowspan="?(\d+)/i.exec(attrs)?.[1]) || 1, 300) - 1;
-        for (let i = 0; i < over; i++) { if (left) down[cells.length] = { left, text }; cells.push(i ? "" : text); }
+        for (let i = 0; i < over; i++) { if (left) down[cells.length] = { left, text }; cells.push(text); } // ("Vacant", across)
       }
       carry();
       if (cells.some((c) => /\p{L}{2}/u.test(c))) rows.push(cells);
@@ -173,7 +173,7 @@ async function currentHolders(question, opts) {
     const tables = holdersTables(html, want.role).filter((t) => NOW.test(title) || NOW.test(t.heading));
     if (!tables.length) throw new Error(`no table on "${title}"`);
     const text = tables.map((rows) => rows.map((r) => r.join(" | ").replace(/(?:\s*\|\s*){2,}/g, " | ")).join("\n")).join("\n\n").slice(0, PAGE_MAX);
-    const page = { title, url: `https://en.wikipedia.org/wiki/${encodeURIComponent(title.replace(/ /g, "_"))}`, text, rows: tables.flat().length };
+    const page = { title, url: `https://en.wikipedia.org/wiki/${encodeURIComponent(title.replace(/ /g, "_"))}`, text, rows: tables.flat().length, role: want.role, tables };
     if (kept.size > 50) kept.clear();
     kept.set(key, { at: Date.now(), page });
     logger.info("currentHolders", { page: page.title, rows: page.rows });
@@ -185,7 +185,27 @@ async function currentHolders(question, opts) {
   }
 }
 
+// They asked for more than who it is: a model makes that table.
+const MORE_ASKED = /\b(?:with|along|plus|part(?:y|ies)|since|when|dates?|age|photos?|salar(?:y|ies)|capitals?|population|columns?|education|only|except|south|north|east|west|female|and (?!prime ministers?\b|ut|union|governments?\b|all\b|the (?:uts?|union)\b)\w+)\b/i;
+/** The plain list, "State | Chief Minister", without asking a model: { rows } or null. */
+function plainTable(question, page) {
+  if (!page?.tables?.length || MORE_ASKED.test(question)) return null;
+  const ut = /\b(?:uts?|union territor(?:y|ies))\b/i.test(question);
+  const label = { "chief ministers": "Chief Minister", "deputy chief ministers": "Deputy Chief Minister", governors: "Governor" }[page.role];
+  const out = [];
+  let heading = null;
+  for (const [head, ...rows] of page.tables) {
+    // "The governors of the states": the union territories are a table of their own.
+    if (/^union territor|^territor/i.test(head[0]) && !ut) continue;
+    const who = head.map((h, c) => c).filter((c) => c && /\b(?:office ?holder|incumbent|name|governor|chief minister|head of (?:state|government))\b/i.test(head[c])).slice(0, label ? 1 : 2);
+    if (!who.length || (heading && who.length !== heading.length - 1)) continue;
+    heading ||= [/^country|^state$/i.test(head[0]) && !label ? "Country" : head[0].replace(/^Name$/i, "State"), ...who.map((c) => label || head[c])];
+    for (const r of rows) if (r[0] && who.some((c) => r[c] && r[c] !== r[0])) out.push([r[0], ...who.map((c) => r[c])]);
+  }
+  return out.length >= MIN_ROWS ? { rows: [heading, ...out] } : null;
+}
+
 /** How a model is told to use it. */
 const holdersNote = (page) => `**Who holds each post today**, the whole table of Wikipedia's page "${page.title}", kept up to date as holders change. Take EVERY name from this table, also where you remember somebody else: your memory and older pages have the ones before. Leave no place out, and add no name that isn't here (a place under president's rule or with the post vacant is written so).\n\n${page.text}`;
 
-module.exports = { lastProblem: () => problem, setExtract: (fn) => { extract = fn; }, rowsOfMarkdown, currentHolders, holdersAsked, holdersNote, rowsOf, holdersTables, setGetPage: (fn) => { getPage = fn; }, clearKept: () => kept.clear() };
+module.exports = { lastProblem: () => problem, setExtract: (fn) => { extract = fn; }, rowsOfMarkdown, currentHolders, holdersAsked, holdersNote, plainTable, rowsOf, holdersTables, setGetPage: (fn) => { getPage = fn; }, clearKept: () => kept.clear() };

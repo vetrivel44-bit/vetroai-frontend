@@ -359,11 +359,11 @@ test("a refused mark is sent without it, and not tried again", withFetch([{ stat
   airouter.allowMarks();
 }));
 
-test("a plain step of a Computer task goes to the quick, cheap model, the careful ones to the usual", withFetch([OK, OK, { status: 500, body: "busy" }, OK], async (calls) => {
+test("a plain step of a Computer task goes to the cheap model, and to the next when it is busy", withFetch([OK, OK, { status: 500, body: "busy" }, OK], async (calls) => {
   await airouter.generateStream(STEP, { screenStep: "quick" });
   await airouter.generateStream(STEP, { screenStep: "own" });
-  assert.match(calls[0].body.model, /flash-lite/);
+  assert.match(calls[0].body.model, /haiku/);
   assert.match(calls[1].body.model, /haiku/);
   await airouter.generateStream(STEP, { screenStep: "quick" });
-  assert.match(calls.at(-1).body.model, /haiku/, "when the quick one can't, the usual one does it");
+  assert.match(calls.at(-1).body.model, /flash-lite/, "when that one can't, the next does it");
 }));

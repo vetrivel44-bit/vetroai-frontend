@@ -250,10 +250,12 @@ translate. PC: no Camera translate; + has files, Create image and Doodle
   whole way (`liveSteps.js`: `on` names things on the next page, `pick` takes a
   suggestion) and is acted on while it is written. Every check in code still
   runs on the button really there.
-- **Few credits** (owner's request, `quickStep.js`): a plain step in its own browser goes
-  to `AIROUTER_STEP_MODEL` with a page of rules; choosing, checking, paying
-  pages, trouble, official papers and temples stay with the careful model. Don't add
-  long instructions to `QUICK_RULES`; a rule that must hold belongs in code.
+- **Few credits** (owner's request, `quickStep.js`): every word of a step's prompt is
+  paid for and waited for (ten pages: 4.4 s, one page: 1.8 s). In its own browser a
+  plain step gets `QUICK_RULES`, one that needs judgement `CAREFUL_RULES` with the
+  review or seat rules only on such a page; official papers and temples keep the
+  long ones. Keep these short: a rule that must hold belongs in code. Haiku does
+  both: Gemini 3.5 Flash Lite is no faster and costs three times as much.
 - **Chosen well** (owner's request, `bestChoice.js`): a bus, hotel or product is
   taken only after its rating and what people wrote were looked at (`reviewed`
   in the reply; `reviewCheck` holds the button back until then, and warns once
