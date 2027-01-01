@@ -91,13 +91,14 @@ test("figures that change are searched, a private list is never made up", async 
   assert.equal(got.source, "ndtv.com");
   // "Top 4" and the pages had two: two it is, and what is missing is told.
   let searches = 0;
-  const top = await tableFacts({ about: "top 4 richest people" }, {
-    ask: async (m) => (/^You read/.test(m[0].content) ? '{"subject": "top 4 richest people", "search": "richest people"}' : "TOTAL: 4\n| Name | Worth |\n|---|---|\n| Asha | 9 |\n| Banu | 8 |"),
-    search: async () => { searches++; return { context: "a page", results: [] }; },
-  });
+  const ask = (odd) => async (m) => (/^You read/.test(m[0].content) ? '{"subject": "top 5 richest people", "search": "richest people"}' : /^A table was/.test(m[0].content) ? odd
+    : "TOTAL: 5\n| Name | Worth |\n|---|---|\n| Asha | 90 |\n| Banu | 80 |\n| Chitra | 7 |");
+  const search = async () => { searches++; return { context: "a page", results: [] }; };
+  const top = await tableFacts({ about: "top 5 richest people" }, { ask: ask("[3]"), search });
   assert.equal(searches, 1);
-  assert.equal(top.rows.length, 3);
-  assert.equal(top.missing, 2);
+  assert.deepEqual(top.rows.map((r) => r[0]), ["Name", "Asha", "Banu"], "a row from an older page is taken out");
+  assert.equal(top.missing, 3);
+  assert.equal((await tableFacts({ about: "top 5 richest people" }, { ask: ask("[1, 2, 3]"), search })).rows.length, 4, "a check that refuses everything isn't believed");
   assert.equal(await tableFacts({ about: "names of all my classmates" }, { ask: async () => '{"subject": "classmates", "search": "", "private": true}' }), null);
   assert.equal(await tableFacts({ about: "" }, {}), null);
 });
