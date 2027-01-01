@@ -1,7 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { config } = require("../src/config/env");
-const { joinedNames, otherSearches, foundLittle, searchAgain, NOTHING_FOUND, setAskModel } = require("../src/services/searchAgain");
+const { searchWords, joinedNames, otherSearches, foundLittle, searchAgain, NOTHING_FOUND, setAskModel } = require("../src/services/searchAgain");
 const { withThisMonth, withoutThisMonth } = require("../src/services/searchFreshness");
 const { judgeSource } = require("../src/services/sourceTrust");
 const { searchKeyless, searchWeb } = require("../src/controllers/searchController");
@@ -144,4 +144,11 @@ test("a search in Tamil doesn't bring in home pages about nothing", async () => 
     { url: "https://www.dinamalar.com/a", title: "செஞ்சியில் மாயமான சிறுமி ஹேமலதா வழக்கு" },
   ], { others: Promise.resolve(["செஞ்சி ஹேமலதா வழக்கு"]), timeoutMs: 500 });
   assert.deepEqual(results.map((r) => r.url), ["https://www.dinamalar.com/a"]);
+});
+
+test("spoken Tamil and Hindi words aren't searched as names", () => {
+  assert.equal(searchWords("genji hema latha case enna aachu?"), "genji hema latha case");
+  assert.equal(searchWords("gingee case pathi sollu"), "gingee case");
+  assert.equal(searchWords("delhi blast mein kya hua"), "delhi blast mein");
+  for (const q of ["la liga table", "da vinci paintings", "Hemalatha case", "enna aachu", "bro movie"]) assert.equal(searchWords(q), q);
 });

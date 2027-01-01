@@ -19,6 +19,16 @@ const ASK_TIMEOUT_MS = 3500;
 // Words that say what kind of thing is meant, not its name.
 const KIND = /^(?:best|top|good|cheap|new|old|under|over|near|free|how|make|buy|case|murder|death|missing|news|issue|scam|accident|incident|protest|arrest|verdict|police|court|girl|boy|child|woman|man|student|movie|film|song|actor|actress|serial|show|temple|hospital|school|college|company|india|indian|today|update|updates|details|latest|review|price|story|photo|video|january|february|march|april|may|june|july|august|september|october|november|december|20\d\d)$/;
 
+// "what happened", "tell about" and the like in Tamil and Hindi typed in
+// English letters: no newspaper has them, and they were searched as names.
+const SPOKEN = /^(?:enna|ennachu|ennaachu|aachu|aachi|achu|aagudhu|nadandhuchu|nadanthathu|nadandhadhu|nadakudhu|pathi|pathii|paththi|patri|sollu|solu|solunga|sollunga|solla|sollen|sollungal|iruku|irukku|irukka|irukku?dhu|ippo|ipo|ippa|ippodhu|yaaru|yaru|yaar|eppo|epo|eppa|enga|epdi|epadi|eppadi|theriyuma|therima|theriyumaa|konjam|vera|innum|kya|hua|hui|hai|hain|batao|bataiye|bataye|kaun|kab|kaise|kahan|kyun|kyu|bhai|yaar|matlab|abhi|bare|baare|bro|dude|pls|plz|please)$/i;
+/** The words worth searching, when enough of them are left. */
+function searchWords(query) {
+  const q = String(query || "").trim();
+  const kept = q.split(/\s+/).filter((w) => !SPOKEN.test(w.replace(/[^\p{L}]/gu, "")));
+  return kept.length >= 2 && kept.length < q.split(/\s+/).length ? kept.join(" ").replace(/[\s,?!.]+$/, "") : q;
+}
+
 /** Names typed in two halves, put together: "Genji hema latha case" gives "genji hemalatha case", "hemalatha case". */
 function joinedNames(query) {
   if (/[^\p{Script=Latin}\P{L}]/u.test(String(query))) return [];
@@ -130,4 +140,4 @@ const triedNote = (as) => (as?.length
 // coverage … I can't confirm" reads like a refusal and helps nobody.
 const NOTHING_FOUND = "No page about this was found, also with other spellings. Don't state a number, date, price or name as a fact for it, and write no [1]-style citation numbers. In the answer: say in one short, friendly sentence that you didn't find it under this name. If you know anything settled about it, or about a well-known person, place or case with a very similar name, tell that first, and say it is that one. Then ask one question that would find it: the place, the full name, or roughly when it happened. Never use the words \"trusted source\", \"verified\", \"search results\", \"official or established outlet\" or \"can't confirm\", and don't list reasons why it wasn't found.";
 
-module.exports = { joinedNames, otherSearches, foundLittle, searchAgain, triedNote, NOTHING_FOUND, setAskModel: (fn) => { const before = askModel; askModel = fn; return before; } };
+module.exports = { searchWords, joinedNames, otherSearches, foundLittle, searchAgain, triedNote, NOTHING_FOUND, setAskModel: (fn) => { const before = askModel; askModel = fn; return before; } };

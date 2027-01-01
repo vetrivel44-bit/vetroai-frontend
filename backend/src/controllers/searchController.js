@@ -11,7 +11,7 @@ const { searchProcedure } = require("../services/searchProcedure");
 const { annotateTrust, trustNote, onlyTrusted, TRUSTED_DOMAINS, subjectFor, domainsFor, spreadSources, agreementNote, sourceHost } = require("../services/sourceTrust");
 const { officialPages, wikipedia } = require("../services/ownSite");
 const { relevantPassages } = require("../services/searchPassages");
-const { otherSearches, foundLittle, searchAgain, triedNote, NOTHING_FOUND } = require("../services/searchAgain");
+const { searchWords, otherSearches, foundLittle, searchAgain, triedNote, NOTHING_FOUND } = require("../services/searchAgain");
 const { relevantResults, dropUnrelated, rankResults, resultDate, wordMatch } = require("../services/searchRelevance");
 const {
   detectFreshness, asksForNow, openTopic, isAboutThePast, withThisMonth, withoutThisMonth, GOOGLE_NEWS_WHEN, DDG_TIME, BING_FRESHNESS,
@@ -299,6 +299,7 @@ async function keylessOnce(question, pace) {
  * (searchAgain.js). `as` is the other searches that found something.
  */
 async function searchKeyless(question, { until = Infinity } = {}) {
+  question = searchWords(question);
   const asked = withoutThisMonth(question) || question;
   // The other spellings are asked for while a slow first search still runs.
   let others = null;
@@ -477,7 +478,7 @@ async function searchWeb(query, { clock, effort, queries = [], question = "", nu
   const searched = [...(news ? [news] : []), ...plain].filter(({ res }) => res?.results?.length);
   // Found, but little: the names may be spelt another way in the reports.
   let as = [];
-  const askedPlain = withoutThisMonth(searches[0]) || searches[0];
+  const askedPlain = searchWords(withoutThisMonth(searches[0]) || searches[0]);
   if (searched.length && !own.length && searches.length === 1 && foundLittle(searched.flatMap(({ res }) => res.results), askedPlain) && deadline - Date.now() > 4000) {
     const light = { ...profile, depth: "basic", maxResults: 5 };
     const again = await searchAgain(askedPlain, async (q) => (await searchTavily(q, light))?.results || [], { timeoutMs: Math.min(6000, deadline - Date.now() - 1500) });
