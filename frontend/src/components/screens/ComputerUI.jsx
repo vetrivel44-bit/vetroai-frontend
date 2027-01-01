@@ -42,7 +42,7 @@ import { SCREEN_TABS, tabsNote,
   BROWSER_INSTRUCTIONS, decideInstructions, NEAREST_INSTRUCTIONS, actionChain, batchInstructions, browserHands, carriedOnGoal, chatContext, earlierNote,
   asksHere, isOwnBrowserJob, itemList, personNote, roundPlace, startPage, wantsPlace, withItem,
 } from "../../lib/ownBrowser";
-import { DOC_INSTRUCTIONS, NEW_GOOGLE_SHEET, SHEET_INSTRUCTIONS as SHEET_ON_SCREEN, isDocJob, isSheetJob, mayReplace, needsFacts, newSheetApp, sheetBook, sheetDone, sheetSubject, tableNote, writeLines, writeTable } from "../../lib/sheetWork";
+import { DOC_INSTRUCTIONS, NEW_GOOGLE_SHEET, SHEET_INSTRUCTIONS as SHEET_ON_SCREEN, isDocJob, isSheetJob, mayReplace, needsFacts, newSheetApp, sheetBook, sheetDone, sheetReady, sheetSubject, tableNote, writeFresh, writeLines, writeTable } from "../../lib/sheetWork";
 import { aboutWithWeather, lookUpTable } from "../../lib/sheetFacts";
 import { NOTE_INSTRUCTIONS, loopWatch, noteBook } from "../../lib/loopWatch";
 import { reviewCheck, reviewInstructions, seatInstructions } from "../../lib/bestChoice";
@@ -1101,6 +1101,7 @@ export default function ComputerUI({ onClose, onUpgrade, memories = [] }) {
     facts?.catch(() => {});
     const newSheet = listJob && !opts.carryOn && (sheetJob || facts) ? newSheetApp(goal) : null;
     let tablesMissed = 0;
+    let sheetOpened = null; // { google } once the new sheet was opened
     const searchUrl = own || listJob || mailUrl || talk || isTempleJob(goal) ? "" : directBrowseUrl(goal);
     // An application begins on the official website, not on whatever a search shows.
     // A temple's official website is known, or found, before anything is opened.
@@ -1159,6 +1160,7 @@ export default function ComputerUI({ onClose, onUpgrade, memories = [] }) {
       const open = (one) => performDesktopAction(desktop, { action: "open", ...one }).then(() => {
         log.push(`Opened ${one.app || one.url} for a new empty ${sheetJob ? "sheet" : "document"}`);
         said.push(`Opened ${what}`);
+        if (sheetJob) sheetOpened = { google: Boolean(one.url) };
       });
       try {
         await open(newSheet);
@@ -1281,12 +1283,31 @@ export default function ComputerUI({ onClose, onUpgrade, memories = [] }) {
       // (Waiting for an update or a download doesn't use the steps up; loopWatch limits it.)
       if (facts) {
         setWorking("Looking up the facts for the table");
+        // The sheet is made ready meanwhile, so the rows go in the moment they are there.
+        const ready = sheetOpened && !mayReplace(goal) ? sheetReady(desktop, { ...sheetOpened, stopped: () => controller.signal.aborted }).catch(() => false) : null;
         const table = await facts;
         facts = null;
         if (controller.signal.aborted) throw new DOMException("Stopped", "AbortError");
         if (table) {
           book.give(table);
           said.push(`Looked up ${table.rows.length - 1} rows${table.source ? ` (${table.source.split(",")[0]})` : ""}`);
+          if (await ready) {
+            const { rows } = book.rowsFor({ rows: "ready" });
+            setWorking(`Writing ${rows.length} rows`);
+            const wrote = await writeFresh(desktop, { rows, ...sheetOpened }, {
+              stopped: () => controller.signal.aborted,
+              onRows: (n) => setWorking(`Wrote ${n} of ${rows.length} rows`),
+            }).catch((error) => {
+              if (isControlStopped(error) || controller.signal.aborted) throw new DOMException("Stopped", "AbortError");
+              return { ok: false, written: 0, error: actionErrorText(error) };
+            });
+            book.wrote(rows.slice(0, wrote.written), true);
+            if (wrote.written) said.push(`Wrote ${wrote.written} rows${wrote.ok ? " and checked them" : ""}`);
+            // (Not a new sheet after all: the agent looks at the screen, as before.)
+            if (wrote.fresh !== false) log.push(describeAgentAction({ action: "write_table", rows }) + tableNote(wrote, rows));
+            const finished = wrote.ok && book.whole ? sheetDone(goal, book.whole) : "";
+            if (finished) outcome = { kind: "done", summary: finished };
+          }
         } else log.push("The facts for the table couldn't be looked up in one go: try get_table with other words, or look on a trusted website");
       }
 

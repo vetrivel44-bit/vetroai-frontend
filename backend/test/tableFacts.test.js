@@ -1,9 +1,10 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 
-const { tableFacts, completeTable, readTable, withoutRepeats, isWeather, weatherDay } = require("../src/services/tableFacts");
+const { clearKept, firstToAnswer, tableFacts, completeTable, readTable, withoutRepeats, isWeather, weatherDay } = require("../src/services/tableFacts");
 
 const md = (total, names) => `TOTAL: ${total}\n| District | Town | State |\n|---|---|---|\n${names.map((n) => `| ${n} | ${n} | Tamil Nadu, India |`).join("\n")}`;
+test.beforeEach(clearKept);
 const input = (messages) => messages[messages.length - 1].content;
 
 test("a list with some left out and others twice is completed, by another model", async () => {
@@ -107,13 +108,35 @@ test("figures that change are searched, a private list is never made up", async 
   });
   assert.equal(whole.rows.length, 6);
   assert.equal(whole.missing, 0);
+  clearKept();
   // Nothing found for figures that change: no table, rather than one from memory.
   assert.equal(await tableFacts({ about: "top 5 richest people" }, { ask: ask("[]"), search: async () => null }), null);
+  clearKept();
   const unplanned = [];
   await tableFacts({ about: "top 5 richest people" }, { ask: async (m) => (/^You read/.test(m[0].content) ? "sorry" : ask("[]")(m)), search: async (q) => { unplanned.push(q); return { context: "a page", results: [] }; } });
   assert.deepEqual(unplanned, ["top 5 richest people"]);
   assert.equal(await tableFacts({ about: "names of all my classmates" }, { ask: async () => '{"subject": "classmates", "search": "", "private": true}' }), null);
   assert.equal(await tableFacts({ about: "" }, {}), null);
+});
+
+test("a model that is quiet has another asked beside it, and the first answer counts", async () => {
+  const asked = [];
+  const text = await firstToAnswer((_m, n) => { asked.push(n); return n === 0 ? new Promise(() => {}) : Promise.resolve("second"); }, [], 0, 20);
+  assert.equal(text, "second");
+  assert.deepEqual(asked, [0, 2]);
+  await assert.rejects(firstToAnswer(async () => { throw new Error("refused"); }, [], 0, 20), /refused/);
+});
+
+test("a list made once is not asked for again, but its weather is", async () => {
+  let asks = 0;
+  let looks = 0;
+  const tools = { ask: async () => { asks++; return md(3, ["Salem", "Erode", "Karur"]); }, weather: async ({ places }) => { looks++; return { at: "now", places: places.map((p) => ({ name: p.name, found: true, sky: "Fog" })) }; } };
+  await tableFacts({ about: "weather of all the three towns", zone: "Asia/Kolkata" }, tools);
+  const before = asks;
+  const got = await tableFacts({ about: "all the three towns weather tomorrow", zone: "Asia/Kolkata" }, tools);
+  assert.equal(asks, before);
+  assert.equal(looks, 2);
+  assert.equal(got.rows.length, 4);
 });
 
 test("a model that hangs doesn't hold up the sheet: what was found goes back", async () => {

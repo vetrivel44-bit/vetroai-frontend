@@ -12,10 +12,15 @@ const logger = require("../utils/logger");
 const { weatherTable } = require("./weatherTable");
 
 const CALL_MS = 40_000;
-const PLAN_MS = 15_000;
+const PLAN_MS = 12_000;
 // All of it together: after this what was found goes back, so a slow minute at
-// the AI never leaves the spreadsheet waiting (the app waits 85 s).
-const BUDGET_MS = 70_000;
+// the AI never leaves the spreadsheet waiting (the app waits 60 s).
+const BUDGET_MS = 45_000;
+// A model now and then hangs for a minute: quiet this long, another is asked
+// beside it and the first answer counts.
+const QUIET_PLAN_MS = 2_500;
+const QUIET_LIST_MS = 6_000;
+const WEATHER_MS = 20_000;
 const SEARCH_MS = 20_000;
 const READ_MS = 8_000;
 const PAGE_PART = 9_000;
@@ -35,6 +40,9 @@ const TABLE_RULES = `You fill in a spreadsheet. Reply with only: first a line "T
 const FROM_PAGES = `The rows of this table change with time. Take them only from RESULTS: for a ranking, from the newest page that gives it, in its order, with its figures; don't mix in an older ranking and don't fill up the list from memory. Give fewer rows than asked for when RESULTS has no more (then TOTAL is still the number asked for). A column RESULTS says nothing about is left out.`;
 
 const bare = (text) => String(text || "").toLowerCase().normalize("NFKC").replace(/[^\p{L}\p{M}\p{N}]+/gu, "");
+const SHORT_NAMES = "\n(Short names and currencies mean what people where the clock is set mean by them: with the clock in Asia/Kolkata TN is Tamil Nadu and AP is Andhra Pradesh. Without a clock or a country, the best known.)";
+// Likely to need a search, so not written from memory ahead of the reading.
+const CHANGES = /\b(?:prices?|rates?|cost|today|now|live|latest|current|recent|new|news|scores?|rank(?:ing|ed)?s?|top \d+|rich\w*|highest|gross\w*|collections?|results?|table|standings|ministers?|governors?|presidents?|ceos?|mayors?|salary|salaries|stocks?|shares?|cut-?offs?|fees?|20[2-9]\d|my|our)\b/i;
 const WEATHER = /\b(?:weather|temperatures?|humidity|forecast|rain(?:y|ing)?|climate)\b/i;
 const NOT_NOW = /\b(?:average|normal|annual|yearly|monthly|last (?:week|month|year)|yesterday|history|record|climate|rainfall|in (?:january|february|march|april|may|june|july|august|september|october|november|december)|19\d\d|20\d\d)\b/i;
 /** Weather as it is now or in the coming days: the weather service has that. */
@@ -74,7 +82,7 @@ function withoutRepeats(rows) {
 // "All the districts": the count a model gives is often just what it wrote (36
 // of 38), so two write the list at the same time and each fills the other's gaps.
 const WHOLE = /\b(?:all|every|each|complete|full|entire|whole)\b/i;
-const SECOND_MS = 15_000; // how long the second list is waited for after the first
+const SECOND_MS = 4_000; // how long the second list is waited for after the first
 
 const headOff = (rows, heading) => (rows.length && bare(rows[0][0]) === bare(heading[0]) ? rows.slice(1) : rows);
 /** `more` added to `rows`, less what is in already: by its name, or by its town ("Tuticorin", Thoothukudi). */
@@ -98,6 +106,7 @@ async function completeTable(ask, input, { whole = false, tries = MAX_ASKS } = {
   };
   let n = 0;
   let best = null;
+  let sure = !whole; // (one model's count alone is often short, and not kept for the next time)
   if (whole) {
     const first = listOf(input, n++).catch(() => null);
     const second = listOf(input, n++).catch(() => null);
@@ -106,6 +115,7 @@ async function completeTable(ask, input, { whole = false, tries = MAX_ASKS } = {
     const [most, less] = (other?.rows.length || 0) > (one?.rows.length || 0) ? [other, one] : [one, other];
     best = most && { ...most, sorted: fromAToZ(most.rows) };
     if (best && less) {
+      sure = true;
       const total = Math.max(best.total, isList(best.rows) ? less.total : 0);
       // More than either says there are: one of them has names that don't belong.
       const both = joined(best.rows, less.rows);
@@ -126,13 +136,50 @@ async function completeTable(ask, input, { whole = false, tries = MAX_ASKS } = {
     rows = more;
   }
   if (sorted) rows = [...rows].sort((a, b) => a[0].localeCompare(b[0], "en"));
-  return { heading, rows: rows.map((r) => heading.map((_, i) => r[i] ?? "")), total: Math.max(total, rows.length) };
+  return { heading, rows: rows.map((r) => heading.map((_, i) => r[i] ?? "")), total: Math.max(total, rows.length), sure };
 }
 
 /** "The top 20 …", "the 30 largest …": how many rows they asked for, or 0. */
 function numberAsked(text) {
   const m = /\b(?:top|first|last|best)\s+(\d{1,3})\b|\b(\d{1,3})\s+(?:[\w-]+\s+){0,2}?(?:largest|biggest|richest|highest|best|most|longest|tallest|oldest|smallest|fastest|cheapest|popular|famous)\b/i.exec(text);
   return m ? Math.min(Number(m[1] || m[2]), MAX_ROWS) : 0;
+}
+
+// A list of places or settled facts is the same tomorrow: kept, so the next
+// sheet of it only needs the weather. Figures from the web a few minutes.
+const kept = new Map(); // key -> { value, until }
+const KEPT_MAX = 300;
+const LIST_KEPT_MS = 7 * 24 * 3600_000;
+const SEARCHED_KEPT_MS = 10 * 60_000;
+const keepKey = (kind, wanted, zone) => `${kind}|${zone}|${wanted.toLowerCase().replace(kind === "places" ? /\b(?:weather|temperatures?|humidity|forecast|today'?s?|tomorrow'?s?|day after|now|current|live|latest|right|the|of|in|for|and|all|with|their|a)\b/g : /$^/, " ").replace(/[^\p{L}\p{M}\p{N}]+/gu, " ").trim()}`;
+const fromKept = (key) => { const hit = kept.get(key); return hit && hit.until > Date.now() ? hit.value : null; };
+function keep(key, value, ms) {
+  if (kept.size >= KEPT_MAX) kept.delete(kept.keys().next().value);
+  kept.set(key, { value, until: Date.now() + ms });
+}
+
+/** `ask(messages, n)`, with another model beside one that is quiet for `quietMs`, two more at most. */
+function firstToAnswer(ask, messages, n, quietMs) {
+  return new Promise((resolve, reject) => {
+    let running = 0;
+    let begun = 0;
+    let timer;
+    const begin = () => {
+      const which = n + begun * 2; // (n + 1 is already writing when a whole list is asked for)
+      begun++; running++;
+      clearTimeout(timer);
+      if (begun < 3) { timer = setTimeout(begin, quietMs); }
+      Promise.resolve().then(() => ask(messages, which)).then((text) => {
+        if (!String(text || "").trim()) throw new Error("an empty reply");
+        clearTimeout(timer); resolve(text);
+      }).catch((err) => {
+        running--;
+        // (Refused is for the caller to ask again; one still running may yet answer.)
+        if (!running) { clearTimeout(timer); reject(err); }
+      });
+    };
+    begin();
+  });
 }
 
 const WEATHER_NOW = ["Weather", "Temperature (°C)", "Feels like (°C)", "Humidity (%)", "Wind (km/h)", "Low today (°C)", "High today (°C)", "Chance of rain (%)"];
@@ -178,26 +225,38 @@ async function tableFacts({ about, zone = "", clockText = "" } = {}, { ask, sear
   const wanted = String(about || "").replace(/\s+/g, " ").trim().slice(0, 600);
   if (wanted.length < 3) return null;
   const left = () => started + budgetMs - Date.now();
-  const say = async (rules, input, n, ms = CALL_MS) => {
+  const say = async (rules, input, n, ms = CALL_MS, quietMs = QUIET_LIST_MS) => {
     if (left() <= 0) throw new Error("no time left");
-    return within(ask([{ role: "system", content: [rules, clockText].filter(Boolean).join("\n\n") }, { role: "user", content: input }], n), Math.min(ms, left()));
+    return within(firstToAnswer(ask, [{ role: "system", content: [rules, clockText].filter(Boolean).join("\n\n") }, { role: "user", content: input }], n, quietMs), Math.min(ms, left()));
   };
   const clock = /^[\w+/-]{2,40}$/.test(zone) ? `\nThe person's clock is set to ${zone}.` : "";
 
+  const inWeather = isWeather(wanted);
+  const key = keepKey(inWeather ? "places" : "table", wanted, zone);
+  const before = fromKept(key);
+  if (before && !inWeather) return before;
+  const askTable = (input, n) => say(TABLE_RULES, `${input}${clock}${SHORT_NAMES}`, n);
+  const memory = (subject) => completeTable(askTable, `The spreadsheet to fill in: ${subject}`, { whole: WHOLE.test(wanted) });
+  // Settled facts are written while the request is still being read; that is
+  // thrown away when it turns out to need a search.
+  const early = !inWeather && !CHANGES.test(wanted) ? memory(wanted).catch(() => null) : null;
+
   let plan = null;
-  for (let n = 0; n < 2 && !plan; n++) {
-    const text = await say(READ_RULES, `Request: ${wanted}${clock}`, n, PLAN_MS).catch(() => "");
+  for (let n = 0; n < 2 && !plan && !inWeather; n++) {
+    const text = await say(READ_RULES, `Request: ${wanted}${clock}`, n, PLAN_MS, QUIET_PLAN_MS).catch(() => "");
     try { plan = JSON.parse(/\{[\s\S]*\}/.exec(text)?.[0] || "null"); } catch { /* asked again */ }
   }
   if (plan?.private === true) return null;
   const subject = String(plan?.subject || wanted).slice(0, 600);
-  const askTable = (input, n) => say(TABLE_RULES, `${input}${clock}`, n);
 
   let result = null;
-  if (isWeather(wanted)) {
-    const list = await completeTable(askTable, `The list of places for this spreadsheet: ${subject}. Columns, exactly three: the name as the spreadsheet should show it, then its main town or headquarters (that is where the weather is looked up), then the state and country, like "Tamil Nadu, India". The weather itself is added later: leave it out.`, { whole: WHOLE.test(wanted) });
+  let listMs = 0;
+  if (inWeather) {
+    const list = before || await completeTable(askTable, `The list of places for this spreadsheet: ${subject}. Columns, exactly three: the name as the spreadsheet should show it, then its main town or headquarters (that is where the weather is looked up), then the state and country, like "Tamil Nadu, India". The weather itself is added later: leave it out.`, { whole: WHOLE.test(wanted) });
+    listMs = Date.now() - started;
+    if (list?.sure && !before && list.rows.length >= list.total) keep(key, list, LIST_KEPT_MS);
     const day = weatherDay(wanted);
-    const found = list && await weatherOf(list.rows.map(([name, town, region]) => ({ name, town: town || name, region: region || "" })), day, { weather, say });
+    const found = list && await within(weatherOf(list.rows.map(([name, town, region]) => ({ name, town: town || name, region: region || "" })), day, { weather, say }), WEATHER_MS).catch(() => null);
     if (found?.places?.some((p) => p.found)) {
       const columns = day ? WEATHER_LATER : WEATHER_NOW;
       const values = (p) => (day ? [p.sky, p.low, p.high, p.rain] : [p.sky, p.temp, p.feels, p.humidity, p.wind, p.low, p.high, p.rain]);
@@ -222,7 +281,8 @@ async function tableFacts({ about, zone = "", clockText = "" } = {}, { ask, sear
       // (A check that throws out nearly everything has misread it.)
       return odd.length && odd.length <= table.rows.length * 0.7 ? { ...table, rows: table.rows.filter((_, n) => !odd.includes(n + 1)) } : table;
     };
-    let table = query && !context ? null : await write(context);
+    let table = query && !context ? null : !query && early ? await early || await write("") : await write(context);
+    listMs = Date.now() - started;
     // A search shows only pieces of a page: the pages that have the first of the
     // ranking are opened, and the list is read from there.
     if (table && context && read && asked > table.rows.length && left() > READ_MS) {
@@ -239,11 +299,12 @@ async function tableFacts({ about, zone = "", clockText = "" } = {}, { ask, sear
       const from = (pages?.results || []).map((r) => { try { return new URL(r.url).hostname.replace(/^www\./, ""); } catch { return ""; } }).filter(Boolean);
       // How many there should be is known when they said it, or when the list is a settled one.
       const should = asked || (context ? 0 : table.total);
-      result = { rows: [table.heading, ...table.rows], source: [...new Set(from)].slice(0, 3).join(", "), missing: Math.max(0, should - table.rows.length) };
+      result = { rows: [table.heading, ...table.rows], source: [...new Set(from)].slice(0, 3).join(", "), missing: Math.max(0, should - table.rows.length), subject };
+      if (!result.missing && (context || table.sure)) keep(key, result, context ? SEARCHED_KEPT_MS : LIST_KEPT_MS);
     }
   }
-  logger.info("tableFacts", { rows: result?.rows.length || 0, missing: result?.missing ?? null, ms: Date.now() - started });
-  return result ? { ...result, subject } : null;
+  logger.info("tableFacts", { rows: result?.rows.length || 0, missing: result?.missing ?? null, kept: Boolean(before), listMs, ms: Date.now() - started });
+  return result ? { ...result, subject, ms: { list: listMs, all: Date.now() - started } } : null;
 }
 
-module.exports = { tableFacts, completeTable, readTable, withoutRepeats, isWeather, weatherDay };
+module.exports = { clearKept: () => kept.clear(), firstToAnswer, tableFacts, completeTable, readTable, withoutRepeats, isWeather, weatherDay };

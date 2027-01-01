@@ -200,6 +200,95 @@ export async function writeTable(desktop, { x, y, rows, replace = false }, { sle
   }
 }
 
+// A new, empty sheet needs no arrow key per row (a tenth of a second each, and
+// twice over for 39 rows) and no look at the screen: the corner keys do it.
+const GOOGLE_EMPTY = 1990; // (Google Sheets copies its 1,000 empty rows, and the copy is cut)
+/** Is an empty sheet in front, with A1 selected? "empty", "filled", or "none" when it's no sheet (yet). */
+async function emptySheet(desktop, { google = false } = {}) {
+  await desktop.pressKey("ESCAPE", []); // also Excel's first window: a blank workbook
+  await desktop.pressKey("HOME", ["CTRL"]);
+  await desktop.pressKey("END", ["CTRL", "SHIFT"]);
+  await desktop.writeClipboard(NOTHING_COPIED);
+  const text = (await desktop.copy())?.text ?? NOTHING_COPIED;
+  if (text === NOTHING_COPIED) return "none";
+  if (bareText(text) || (!google && text.length >= GOOGLE_EMPTY)) return "filled";
+  await desktop.pressKey("HOME", ["CTRL"]);
+  return "empty";
+}
+
+/** Waits for the sheet that was just opened, while its facts are looked up. */
+export async function sheetReady(desktop, { google = false, forMs = 12000, sleep = wait, stopped = () => false } = {}) {
+  const until = Date.now() + forMs;
+  const keep = await desktop.readClipboard?.().then((r) => r?.text || "", () => "");
+  let filled = 0;
+  try {
+    while (!stopped() && Date.now() < until) {
+      const is = await emptySheet(desktop, { google });
+      if (is === "empty") return true;
+      // (Their own workbook came up, not a new one.)
+      if (is === "filled" && !google && ++filled > 1) return false;
+      await sleep(600);
+    }
+    return false;
+  } finally {
+    await desktop.writeClipboard?.(keep).catch?.(() => {});
+  }
+}
+
+/** The whole table into a new, empty sheet from A1. `fresh: false` when that isn't what is in front: nothing was touched. */
+export async function writeFresh(desktop, { rows, google = false }, { sleep = wait, stopped = () => false, onRows } = {}) {
+  const table = tidyRows(rows);
+  const keep = await desktop.readClipboard?.().then((r) => r?.text || "", () => "");
+  const gaps = table.some((r) => !r[0]);
+  const read = async (tries = 3) => {
+    await desktop.writeClipboard(NOTHING_COPIED);
+    for (; tries > 0; tries--) {
+      const text = (await desktop.copy())?.text ?? "";
+      if (text !== NOTHING_COPIED) return text;
+      await sleep(250);
+    }
+    return null;
+  };
+  let written = 0;
+  // The first empty cell below what is in, in column A.
+  const below = async () => {
+    await desktop.pressKey("ESCAPE", []);
+    await desktop.pressKey("HOME", ["CTRL"]);
+    if (written > 1 && !gaps) { await desktop.pressKey("DOWN", ["CTRL"]); await desktop.pressKey("DOWN", []); } else for (let i = 0; i < written; i++) await desktop.pressKey("DOWN", []);
+  };
+  try {
+    if (!table.length || await emptySheet(desktop, { google }) !== "empty") return { ok: false, fresh: false, written: 0 };
+    for (const part of chunksOf(table)) {
+      if (stopped()) throw new Error(STOPPED);
+      await desktop.paste(toTsv(part));
+      await sleep(200);
+      let back = await read();
+      // LibreOffice's "Text Import" question: its OK is right.
+      if (back === null) { await desktop.pressKey("ENTER", []); await sleep(600); back = await read(); }
+      if (back === null || !sameTable(back, part)) {
+        // (Not left selected, after that question: selected from its first row.)
+        await sleep(300);
+        await desktop.pressKey("ESCAPE", []);
+        await desktop.pressKey("HOME", ["CTRL"]);
+        if (written && gaps) for (let i = 0; i < written; i++) await desktop.pressKey("DOWN", []);
+        else if (written) {
+          await desktop.pressKey("DOWN", ["CTRL"]); // the last row that is in now
+          for (let i = 1; i < part.length; i++) await desktop.pressKey("UP", []);
+        }
+        await desktop.pressKey("END", ["CTRL", "SHIFT"]);
+        back = await read();
+      }
+      if (back === null || !sameTable(back, part)) return { ok: false, fresh: true, written, error: "the rows couldn't be read back from the sheet as they were pasted" };
+      written += part.length;
+      onRows?.(written);
+      await below();
+    }
+    return { ok: true, fresh: true, written };
+  } finally {
+    await desktop.writeClipboard?.(keep).catch?.(() => {});
+  }
+}
+
 /** The same rows in Notepad or Word, one line each, after everything already there. */
 export async function writeLines(desktop, { x, y, rows }, { sleep = wait, stopped = () => false, onRows, first = true } = {}) {
   const table = tidyRows(rows);

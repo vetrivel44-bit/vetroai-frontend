@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { chunksOf, isDocJob, isSheetJob, needsFacts, newSheetApp, sameTable, sheetBook, sheetDone, sheetSubject, tableNote, tidyRows, toTsv, writeLines, writeTable } from "../src/lib/sheetWork.js";
+import { chunksOf, isDocJob, isSheetJob, needsFacts, newSheetApp, sameTable, sheetBook, sheetDone, sheetReady, sheetSubject, tableNote, tidyRows, toTsv, writeFresh, writeLines, writeTable } from "../src/lib/sheetWork.js";
 import { aboutWithWeather, lookUpTable } from "../src/lib/sheetFacts.js";
 import { prepareTypeAction, scriptedDesktopPlan } from "../src/lib/screenAgent.js";
 import { isOwnBrowserJob } from "../src/lib/ownBrowser.js";
@@ -10,20 +10,30 @@ import { wantsScreenControl } from "../src/lib/screenIntent.js";
 const DISTRICTS = "open spreadsheet and note all the districts of tn weather";
 
 // A spreadsheet with only some rows in view: it scrolls as the selection moves.
-function pretendSheet({ cells = {}, rowsInView = 15, edge = "active", covered = false } = {}) {
+function pretendSheet({ cells = {}, rowsInView = 15, edge = "active", covered = false, unselected = false } = {}) {
   const at = { row: 1, col: 1 }; // the active cell
   const end = { row: 1, col: 1 }; // the other corner of the selection
   let top = 1;
+  let pressed = 0;
   let clipboard = "the person's own words";
   const key = (r, c) => `${r},${c}`;
   const view = (r) => { if (r < top) top = r; if (r >= top + rowsInView) top = r - rowsInView + 1; };
   return {
     cells, at,
+    get pressed() { return pressed; },
     get clipboard() { return clipboard; },
     column: (c) => Object.keys(cells).map((k) => k.split(",").map(Number)).filter(([, cc]) => cc === c).sort((a, b) => a[0] - b[0]).map(([r]) => cells[key(r, c)]),
     // 20 high rows under a 40 high heading, 100 wide columns.
     click: async (_b, _d, x, y) => { at.row = end.row = top + Math.floor((y - 40) / 20); at.col = end.col = 1 + Math.floor(x / 100); },
     pressKey: async (name, mods = []) => {
+      pressed++;
+      const filled = Object.keys(cells).filter((k) => cells[k]).map((k) => k.split(",").map(Number));
+      if (mods.includes("CTRL")) {
+        if (name === "HOME") { at.row = at.col = end.row = end.col = 1; view(1); }
+        if (name === "END") { end.row = Math.max(1, ...filled.map((f) => f[0])); end.col = Math.max(1, ...filled.map((f) => f[1])); view(end.row); }
+        if (name === "DOWN") { let r = at.row; while (cells[key(r + 1, at.col)]) r++; at.row = end.row = r === at.row ? 1048576 : r; end.col = at.col; view(at.row); }
+        return;
+      }
       const step = { UP: [-1, 0], DOWN: [1, 0], LEFT: [0, -1], RIGHT: [0, 1] }[name];
       if (!step) return;
       if (mods.includes("SHIFT")) { end.row = Math.max(1, end.row + step[0]); end.col = Math.max(1, end.col + step[1]); view(end.row); return; }
@@ -48,7 +58,7 @@ function pretendSheet({ cells = {}, rowsInView = 15, edge = "active", covered = 
       if (covered) return;
       const rows = text.split("\n").map((l) => l.split("\t"));
       rows.forEach((row, i) => row.forEach((v, j) => { cells[key(at.row + i, at.col + j)] = v; }));
-      end.row = at.row + rows.length - 1; end.col = at.col + rows[0].length - 1;
+      if (!unselected) { end.row = at.row + rows.length - 1; end.col = at.col + rows[0].length - 1; }
     },
   };
 }
@@ -78,6 +88,41 @@ test("a long table is pasted in pieces, each below the one before", async () => 
     assert.equal(result.written, 160);
     assert.deepEqual(sheet.column(2), rows.map((r) => r[1]));
   }
+});
+
+test("a new sheet is filled from A1 with a handful of keys, not one per row", async () => {
+  for (const n of [1, 2, 39, 160]) {
+    const sheet = pretendSheet();
+    const rows = Array.from({ length: n }, (_, i) => [`A rather long place name ${i + 1}`, `Value number ${i + 1}`]);
+    assert.equal(await sheetReady(sheet, quick), true);
+    const ready = sheet.pressed;
+    const got = await writeFresh(sheet, { rows }, quick);
+    assert.deepEqual([got.ok, got.written], [true, n]);
+    assert.deepEqual(sheet.column(2), rows.map((r) => r[1]));
+    assert.equal(sheet.at.row, n + 1);
+    assert.ok(sheet.pressed - ready <= 4 + 4 * chunksOf(rows).length, `${sheet.pressed - ready} keys`);
+    assert.equal(sheet.clipboard, "the person's own words");
+  }
+  // LibreOffice doesn't leave the rows selected after its question.
+  for (const n of [1, 39, 60]) {
+    const rows = Array.from({ length: n }, (_, i) => [`A rather long place name ${i + 1}`, `Value number ${i + 1}`]);
+    const loose = pretendSheet({ unselected: true });
+    assert.equal((await writeFresh(loose, { rows }, quick)).written, n);
+    assert.deepEqual(loose.column(2), rows.map((r) => r[1]));
+  }
+  // Gaps in the first column: the next piece still goes below.
+  const gaps = Array.from({ length: 90 }, (_, i) => [i % 7 ? `Name of a place ${i}` : "", `Value number ${i + 1}`]);
+  const sheet = pretendSheet();
+  assert.equal((await writeFresh(sheet, { rows: gaps }, quick)).written, 90);
+  assert.deepEqual(sheet.column(2), gaps.map((r) => r[1]));
+});
+
+test("their own workbook in front, or no sheet at all, is not touched by the quick way", async () => {
+  const theirs = pretendSheet({ cells: { "30,4": "Rent 9000" } });
+  assert.equal(await sheetReady(theirs, quick), false);
+  assert.deepEqual(await writeFresh(theirs, { rows: table(5) }, quick), { ok: false, fresh: false, written: 0 });
+  assert.deepEqual(theirs.cells, { "30,4": "Rent 9000" });
+  assert.equal((await writeFresh(pretendSheet({ covered: true }), { rows: table(5) }, quick)).fresh, false);
 });
 
 test("cells that hold something are left alone, even ones out of view", async () => {

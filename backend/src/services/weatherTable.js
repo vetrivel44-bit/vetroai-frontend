@@ -5,9 +5,9 @@
 const logger = require("../utils/logger");
 const { WEATHER_CODES } = require("./pluginLiveService");
 
-const TIMEOUT_MS = 9000;
+const TIMEOUT_MS = 7000;
 const MAX_PLACES = 120;
-const AT_ONCE = 8;
+const AT_ONCE = 12;
 const PER_CALL = 50; // places in one weather request
 const CACHE_MAX = 3000;
 const spots = new Map(); // "town|region" -> { lat, lng, name, region }
@@ -21,7 +21,7 @@ let getJson = async (url) => {
 // The weather is one request for the whole table, and now and then it hangs: it
 // is sent again at once when refused, and beside the first after some seconds
 // without an answer. The first answer counts.
-let askAgainMs = 3000;
+let askAgainMs = 2000;
 async function surely(url, tries = 3) {
   const one = getJson(url);
   if (tries <= 1) return one;
@@ -45,7 +45,7 @@ async function spotOf(town, region, also = []) {
   const names = [...new Set([town, town.replace(/\([^)]*\)/g, " ").split(",")[0].trim(), ...also])].filter((n) => n.length >= 2);
   let best = null;
   for (const name of names) {
-    const data = await getJson(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(name)}&count=10&language=en&format=json`).catch(() => null);
+    const data = await surely(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(name)}&count=10&language=en&format=json`, 2).catch(() => null);
     const list = (data?.results || []).map((r) => ({ ...r, lat: r.latitude, lng: r.longitude }));
     // In the state first, then in the country; another country's town of that name never.
     best = (places.length ? list.find((r) => bare(r.admin1) === places[0]) || list.find(inRegion) : list[0]) || null;
@@ -114,4 +114,4 @@ async function weatherTable({ places, day } = {}) {
   return { at, places: out };
 }
 
-module.exports = { weatherTable, setGetJson: (fn, again = 3000) => { getJson = fn; askAgainMs = again; }, clearCache: () => spots.clear() };
+module.exports = { weatherTable, setGetJson: (fn, again = 2000) => { getJson = fn; askAgainMs = again; }, clearCache: () => spots.clear() };

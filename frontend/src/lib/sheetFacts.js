@@ -8,7 +8,7 @@ import { tidyRows } from "./sheetWork.js";
 export const aboutWithWeather = (about, subject) => (/\bweather\b/i.test(subject) && !/\b(?:weather|temperature|forecast)\b/i.test(about) ? `${about}, weather` : about);
 
 // A server that doesn't answer mustn't hold up the task: the agent looks for itself then.
-const LOOK_UP_MS = 85_000;
+const LOOK_UP_MS = 60_000;
 
 export async function lookUpTable(api, about, { signal, zone = Intl.DateTimeFormat().resolvedOptions().timeZone || "", fetchImpl = globalThis.fetch } = {}) {
   try {
