@@ -481,6 +481,8 @@ async function chat(req, res) {
         maxTokens,
         sarvamModel: sarvamModelFor(req.body?.modelLabel || provider) || undefined,
         airouterModel: airouterModelFor(req.body?.modelLabel || provider) || undefined,
+        // A screen step: how much of its message is the same on every step.
+        ...(screenStep && Number(req.body?.steady) > 0 ? { steadyChars: Math.floor(Number(req.body.steady)) } : {}),
         drawing: systemPrompt.includes("[DRAWING REQUEST"),
       }
     };

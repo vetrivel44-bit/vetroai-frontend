@@ -83,8 +83,8 @@ export function startPage(goal = "") {
 
 /** How to work in VetroAI's own browser, instead of OPEN_INSTRUCTIONS. */
 export const BROWSER_INSTRUCTIONS = `You are in VetroAI's own browser window, with your own mouse and keyboard. There are no apps, address bar or Start menu here, only the page.
-Under "ON THE PAGE" is every button, link and field on it, each with a number. Use the number, not a position: {"action": "click", "id": 12}, {"action": "type", "id": 7, "text": "Chennai"} (it clicks into the field and types, and "clear": true replaces what is there, "enter": true presses ENTER after), {"action": "select", "id": 9, "option": "Male"} for a drop-down list. Items marked "below" or "above" are further down or up the page: use them by number all the same, with no scrolling first. If the picture looks blank but the list has the items you need, go by the list. Give x and y only for something you can see in the picture that has no number (a seat on a seat map, a point on a map). {"action": "open", "url": "https://…"} goes to an address; ALT+LEFT goes back. A date field takes "YYYY-MM-DD".
-A field that suggests as you type (a city, a place) needs one of its suggestions clicked, so look before going on. Anything can come up in between (a cookie notice, an offer, a pop-up, "download our app", a location or notification question, an error): deal with it yourself and go on with the goal: close it, skip it, continue as a guest, or open the page again. If the choice is sold out or the site doesn't work, take the next best choice or another site for the same thing. Check what is already filled in before doing it again. Only if the page asks to prove you are human, or can't go on without signing in, stop with done, success false and "needs".`;
+Under "ON THE PAGE" is every button, link and field on it, each with a number. Use the number, not a position: {"action": "click", "id": 12}, {"action": "type", "id": 7, "text": "Chennai"} (it clicks into the field and types, and "clear": true replaces what is there, "enter": true presses ENTER after, "pick": "Chennai" takes that suggestion), {"action": "select", "id": 9, "option": "Male"} for a drop-down list. Items marked "below" or "above" are further down or up the page: use them by number all the same, with no scrolling first. If the picture looks blank but the list has the items you need, go by the list. Give x and y only for something you can see in the picture that has no number (a seat on a seat map, a point on a map). {"action": "open", "url": "https://…"} goes to an address; ALT+LEFT goes back. A date field takes "YYYY-MM-DD".
+Anything can come up in between (a cookie notice, an offer, a pop-up, "download our app", a location or notification question, an error): deal with it yourself and go on with the goal: close it, skip it, continue as a guest, or open the page again. If the choice is sold out or the site doesn't work, take the next best choice or another site for the same thing. Check what is already filled in before doing it again. Only if the page asks to prove you are human, or can't go on without signing in, stop with done, success false and "needs".`;
 
 /** Tabs, when the desktop app has them (1.5.2 on). `tabs`: from browser.look(). */
 export function tabsNote(tabs) {
@@ -98,7 +98,8 @@ export const SCREEN_TABS = `You may leave what you are doing for something it ne
 /** More than one action in a reply: a form filled in one round trip, not one per field. */
 export const batchInstructions = (own) => `Be fast: put every action you are already sure of in ONE reply. After the first action, list the ones that follow in "then": ${own
   ? '{"action": "type", "id": 3, "text": "Asha", "then": [{"action": "type", "id": 4, "text": "28"}, {"action": "click", "id": 6}, {"action": "click", "id": 9}], "expect": "…"}'
-  : '{"action": "type", "x": 420, "y": 310, "text": "Asha", "then": [{"action": "type", "x": 420, "y": 380, "text": "28"}, {"action": "key", "key": "ENTER"}], "expect": "…"} ("type" with x and y clicks into that field first)'}. Use it for a whole form, for typing and then pressing ENTER, for choosing options and then Continue. Only for things already on this screen that the earlier actions won't move or replace; stop the list where you need to look first. At most 8, and never "open" or "done" in it.`;
+  : '{"action": "type", "x": 420, "y": 310, "text": "Asha", "then": [{"action": "type", "x": 420, "y": 380, "text": "28"}, {"action": "key", "key": "ENTER"}], "expect": "…"} ("type" with x and y clicks into that field first)'}. Use it for a whole form, for typing and then pressing ENTER, for choosing options and then Continue.${own ? "" : " Only for things already on this screen that the earlier actions won't move or replace; stop the list where you need to look first. At most 8."} Never "done" in it${own ? "" : ', nor "open"'}.
+Write the keys in this order: the action and its fields, "reviewed", "note", "then", and "expect" last, in at most 10 words. No "reasoning", and nothing before or after the JSON: you are acted on while you write.`;
 
 /** Deciding instead of asking. */
 const DECIDE = `DECIDE FOR THEM. The person gave you this task so they would not be asked questions. Never stop to ask about something you can settle:
@@ -136,16 +137,28 @@ export function itemList(items = []) {
 
 const CHAINABLE = new Set(["click", "type", "select", "key", "paste", "wait", "scroll"]);
 export const MAX_CHAIN = 9;
+export const MAX_CHAIN_AHEAD = 15; // in its own browser, where each step is looked for first
+const NAMED = new Set(["click", "type", "paste", "select"]);
 
-/** The actions of one reply, in order: the action itself, then its "then" list as far as it can be trusted. */
-export function actionChain(action) {
+/**
+ * The actions of one reply, in order: the action itself, then its "then" list
+ * as far as it can be trusted. `ahead`: its own browser, where a step may name
+ * something on the page that comes next (lib/liveSteps.js), also after "open".
+ */
+export function actionChain(action, { ahead = false } = {}) {
   if (!action) return [];
   const { then, ...first } = action;
   const out = [first];
-  if (["done", "open", "nearest", "write_table", "get_table", "tab", "close_tab"].includes(first.action)) return out;
-  for (const next of Array.isArray(then) ? then : []) {
-    if (!next || !CHAINABLE.has(next.action) || out.length >= MAX_CHAIN) break;
+  const opens = ahead && first.action === "open";
+  if (!opens && ["done", "open", "nearest", "write_table", "get_table", "tab", "close_tab"].includes(first.action)) return out;
+  // (A list inside a step of the list is the rest of it, written one inside the other.)
+  const flat = (list) => (Array.isArray(list) ? list : []).flatMap((one) => (one && Array.isArray(one.then) ? [one, ...flat(one.then)] : [one]));
+  for (const next of ahead ? flat(then) : Array.isArray(then) ? then : []) {
+    if (!next || !CHAINABLE.has(next.action) || out.length >= (ahead ? MAX_CHAIN_AHEAD : MAX_CHAIN)) break;
     const { then: _nested, ...step } = next;
+    // The page it opens isn't known yet: only by words.
+    if (opens && out.length === 1 && !(NAMED.has(step.action) && step.on)) break;
+    if (opens) { delete step.id; delete step.x; delete step.y; }
     out.push(step);
   }
   return out;

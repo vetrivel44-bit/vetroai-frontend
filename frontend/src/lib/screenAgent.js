@@ -65,7 +65,7 @@ Stop only for what the person alone can do: signing in, scanning a QR code, a pa
  * missed or text typed into the wrong place is caught and put right, instead
  * of the run carrying on as if it had worked.
  */
-export const EXPECT_INSTRUCTIONS = `Add "expect" to every action except "done": one short sentence saying what the next screenshot will show if the action worked (for example "the address bar shows youtube.com", "the Save dialog is open", "the message box contains Hello").`;
+export const EXPECT_INSTRUCTIONS = `Add "expect" to every action except "done": one short sentence (10 words at most) saying what the next screenshot will show if all of it worked (for example "the address bar shows youtube.com", "the Save dialog is open", "the message box contains Hello").`;
 
 /** How typing works, for the step prompt. */
 export const TYPE_INSTRUCTIONS = `Typing: "type" adds text where the cursor is, after any text already there. Add "clear": true to replace what the field holds instead; use it whenever a field might already have text in it, and always when typing something again. In a browser, CTRL+L selects the whole address bar, so typing after it replaces the address. In Calculator and other number fields, type * to multiply and / to divide, never × or ÷ or the letter x.`;
@@ -428,11 +428,14 @@ export function finalMessage({ outcome, summary = "", steps = [], needs = "" }) 
 export function describeAgentAction(action) {
   const at = (x, y) => `(${Math.round(x)}, ${Math.round(y)})`;
   switch (action.action) {
-    case "click": if (action.id != null) return `${action.double ? "Double-click" : "Click"} [${action.id}] "${action.item || ""}"`;
+    case "click": if (action.id == null && action.x == null && action.on) return `Click "${action.on}"`;
+      if (action.id != null) return `${action.double ? "Double-click" : "Click"} [${action.id}] "${action.item || ""}"`;
       return `${action.double ? "Double-click" : "Click"} ${action.button || "left"} at ${at(action.x, action.y)}`;
     case "move": return `Move to ${at(action.x, action.y)}`;
-    case "type": return `${action.clear ? "Replace the text with" : "Type"} "${String(action.text || "").slice(0, 40)}"${action.id != null ? ` in [${action.id}] "${action.item || ""}"` : ""}${action.enter ? " and press ENTER" : ""}`;
-    case "select": return `Choose "${String(action.option || "").slice(0, 60)}" in [${action.id}] "${action.item || ""}"`;
+    case "type": if (action.id == null && action.x == null && action.on) return `Type "${String(action.text || "").slice(0, 40)}" in "${action.on}"`;
+      return `${action.clear ? "Replace the text with" : "Type"} "${String(action.text || "").slice(0, 40)}"${action.id != null ? ` in [${action.id}] "${action.item || ""}"` : ""}${action.enter ? " and press ENTER" : ""}`;
+    case "select": if (action.id == null) return `Choose "${String(action.option || "").slice(0, 60)}" in "${action.on || ""}"`;
+      return `Choose "${String(action.option || "").slice(0, 60)}" in [${action.id}] "${action.item || ""}"`;
     case "nearest": return `Measure which is nearest: ${(Array.isArray(action.places) ? action.places : []).join(", ").slice(0, 200)}`;
     case "key": return `Press ${[...(action.modifiers || []), action.key].join("+")}`;
     case "scroll": return `Scroll ${Number(action.amount) > 0 ? "down" : "up"}${typeof action.x === "number" && typeof action.y === "number" ? ` at ${at(action.x, action.y)}` : ""}`;

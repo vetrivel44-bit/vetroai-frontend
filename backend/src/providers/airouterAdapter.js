@@ -65,6 +65,7 @@ function modelFor(label) {
   if (GROK_420_RE.test(text)) return config.airouterGrokModel || GROK_MODEL;
   if (SONNET_56_RE.test(text)) return config.airouterSonnetModel || SONNET_MODEL;
   if (HAIKU_55_RE.test(text)) return config.airouterHaikuModel || HAIKU_MODEL;
+  if (/gemini[\s._-]*3\.5[\s._-]*flash[\s._-]*lite/i.test(text)) return "google/gemini-3.5-flash-lite";
   if (DOC_RE.test(text)) return config.airouterDocModel || DOC_MODEL;
   if (/qwen|^vetro\s?ai$/i.test(text)) return config.airouterQwenModel || QWEN_MODEL;
   if (/deepseek|ai[\s_-]?router/i.test(text)) return defaultModel();
@@ -270,6 +271,19 @@ function holdsItsPictures(modelId) {
 }
 // The OpenAI-style message AI Router reads: text plus image_url parts. The
 // custom `images` key never goes upstream.
+// `steady`: how many characters of a user message are the same on every
+// request of a task (a screen step's rules). Claude reads what is marked that
+// way once and keeps it for some minutes, so the next step starts sooner.
+const KEEP = { cache_control: { type: "ephemeral" } };
+const MIN_STEADY = 2000;
+let marksRefused = false; // AI Router didn't take the marks: never sent again
+const mayMark = (model, steady) => !marksRefused && steady >= MIN_STEADY && /claude/i.test(String(model));
+function toMarkedMessage(m, steady) {
+  const plainOne = toOpenAIMessage(m);
+  if (m.role !== "user" || typeof m.content !== "string" || m.content.length <= steady) return plainOne;
+  const pictures = Array.isArray(plainOne.content) ? plainOne.content.filter((part) => part.type !== "text") : [];
+  return { role: m.role, content: [{ type: "text", text: m.content.slice(0, steady), ...KEEP }, { type: "text", text: m.content.slice(steady) }, ...pictures] };
+}
 function toOpenAIMessage(m) {
   const images = imagesOf(m);
   if (!images.length) {
@@ -288,17 +302,30 @@ async function generateStream(messages, options = {}) {
   // pictures always goes to the vision model: the others are text-only.
   // `keepModel`, or a model that can see (holdsItsPictures), reads the
   // pictures itself.
-  const { temperature, maxTokens, airouterModel, signal, keepModel, onVisionModel } = options;
+  const { temperature, maxTokens, airouterModel, signal, keepModel, onVisionModel, steadyChars = 0 } = options;
   try {
     const startedAt = Date.now();
     const vision = carriesImages(messages);
     const hold = Boolean(airouterModel) && (keepModel || holdsItsPictures(airouterModel));
     const models = vision && !hold ? visionModels() : [airouterModel || defaultModel()];
-    const ask = (model, patient) => send({
-      messages: messages.map(toOpenAIMessage),
-      temperature: temperature ?? config.airouterTemperature ?? 0.7,
-      max_tokens: maxTokens ?? config.airouterMaxTokens ?? 8192,
-    }, { stream: true, timeoutMs: startTimeoutMs(), model, signal, patient });
+    const ask = async (model, patient) => {
+      const marked = mayMark(model, steadyChars);
+      const request = (list) => send({
+        messages: list,
+        temperature: temperature ?? config.airouterTemperature ?? 0.7,
+        max_tokens: maxTokens ?? config.airouterMaxTokens ?? 8192,
+      }, { stream: true, timeoutMs: startTimeoutMs(), model, signal, patient });
+      if (!marked) return request(messages.map(toOpenAIMessage));
+      try {
+        return await request(messages.map((m) => toMarkedMessage(m, steadyChars)));
+      } catch (err) {
+        if (![400, 422].includes(Number(err?.statusCode || err?.status))) throw err;
+        const res = await request(messages.map(toOpenAIMessage));
+        marksRefused = true; // (it was the marks: without them it went through)
+        logger.warn("airouterAdapter.marksRefused", { model, error: String(err.message).slice(0, 200) });
+        return res;
+      }
+    };
     for (let i = 0; ; i++) {
       const model = models[i];
       const last = i === models.length - 1;
@@ -373,6 +400,7 @@ function reasoningAlwaysOn(modelId) {
 module.exports = {
   visionModel,
   wakeVisionModels: () => visionResting.clear(),
+  allowMarks: () => { marksRefused = false; },
   holdsItsPictures,
   toOpenAIMessage,
   generateStream,

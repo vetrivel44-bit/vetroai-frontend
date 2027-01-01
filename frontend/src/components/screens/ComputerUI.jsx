@@ -47,6 +47,7 @@ import { aboutWithWeather, lookUpTable } from "../../lib/sheetFacts";
 import { NOTE_INSTRUCTIONS, loopWatch, noteBook } from "../../lib/loopWatch";
 import { reviewCheck, reviewInstructions, seatInstructions } from "../../lib/bestChoice";
 import { chessNote, chessRefusal, chessInstructions, engineFor, fullFen, isChessJob, playChess } from "../../lib/chessPlayer";
+import { AHEAD_INSTRUCTIONS, WRITE_AHEAD, earlyAction, isPayPage, runAhead } from "../../lib/liveSteps";
 import AgentPointer from "./AgentPointer";
 import { steadySleep } from "../../lib/steadyTimer";
 import { BOOKING_CHECK, EXACT_INSTRUCTIONS, isBookingJob, wrongSeat } from "../../lib/exactBooking";
@@ -606,7 +607,7 @@ export default function ComputerUI({ onClose, onUpgrade, memories = [] }) {
   // cut-off answer streams onto the end of it. `stepsFor`, when given, works
   // out the task's progress steps from the text so far.
   // `quiet`: nothing is shown as it streams (a screen-control step's raw JSON).
-  const readStream = async (response, taskId, assistantId, prefix = "", stepsFor = null, { quiet = false } = {}) => {
+  const readStream = async (response, taskId, assistantId, prefix = "", stepsFor = null, { quiet = false, onText = null } = {}) => {
     const reader = response.body?.getReader();
     if (!reader) throw new Error("The server did not return a stream.");
     const decoder = new TextDecoder();
@@ -628,6 +629,7 @@ export default function ComputerUI({ onClose, onUpgrade, memories = [] }) {
           const data = event.data ?? event.content;
           if (type === "content" && data) {
             content += data;
+            onText?.(content);
             // The whole action is here: carry it out now, not when the
             // connection closes.
             if (quiet && /\}\s*(?:```\s*)?$/.test(content) && parseAgentAction(content)) {
@@ -1201,6 +1203,7 @@ export default function ComputerUI({ onClose, onUpgrade, memories = [] }) {
     let mouseExcuses = 0;
     let waits = 0;
     let stuckAt = 0; // how many actions there were when it was told so
+    const begunAt = new Date(); // (the same words every step: the model needn't read them anew)
     const notes = noteBook(); // what it saw on screens that are gone
     const loops = loopWatch(goal); // scrolling on and on, or going round in circles
 
@@ -1389,13 +1392,18 @@ export default function ComputerUI({ onClose, onUpgrade, memories = [] }) {
 
         const recentLog = log.length > AGENT_LOG_WINDOW ? log.slice(log.length - AGENT_LOG_WINDOW) : log;
         const skippedCount = log.length - recentLog.length;
-        const stepPrompt = [
+        // The page where they pay: checked against the goal now, not a step later.
+        const atPayment = own && !confirming && step >= 1 && isBookingJob(goal) && isPayPage(page);
+        // What stays the same all along comes first, and the model is told
+        // where it ends, so that it is read once and not every step.
+        const steady = [
           `Goal: ${goal}`,
           earlier,
-          personNote({ memories, place, area }),
+          personNote({ memories, place, area, now: begunAt }),
           GRID_INSTRUCTIONS,
           ...(own ? [BROWSER_INSTRUCTIONS] : [...(desktop.openApp ? [OPEN_INSTRUCTIONS] : []), TYPE_INSTRUCTIONS, TASK_INSTRUCTIONS, BLOCKER_INSTRUCTIONS]),
           batchInstructions(own),
+          ...(own ? [AHEAD_INSTRUCTIONS] : []),
           EXPECT_INSTRUCTIONS,
           NOTE_INSTRUCTIONS,
           FINISH_INSTRUCTIONS,
@@ -1415,6 +1423,9 @@ export default function ComputerUI({ onClose, onUpgrade, memories = [] }) {
           ...situationNotes(goal),
           sheetJob ? SHEET_ON_SCREEN : listJob ? DOC_INSTRUCTIONS : "",
           isChessJob(goal) ? chessInstructions(goal) : "",
+        ].filter(Boolean).join("\n\n");
+        const stepPrompt = [
+          steady,
           recentLog.length
             ? `${skippedCount ? `(${skippedCount} earlier step${skippedCount > 1 ? "s" : ""} omitted)\n` : ""}Most recent actions:\n${recentLog.map((line, i) => `${skippedCount + i + 1}. ${line}`).join("\n")}`
             : "No actions taken yet — this is the first step.",
@@ -1424,7 +1435,7 @@ export default function ComputerUI({ onClose, onUpgrade, memories = [] }) {
           talk ? chatRules(goal, talk, { opened: keysRan, begun: chat.lines.length > 0 }) : "",
           appTaskNote(goal, { keysRan, chat: Boolean(talk) }),
           // The last action is held to what the model said it would do.
-          ...(confirming ? [CONFIRM_PROMPT, ...(talk ? [CHAT_DONE_CHECK] : []), ...(isBookingJob(goal) ? [BOOKING_CHECK] : [])] : [checkLastAction(history[history.length - 1])].filter(Boolean)),
+          ...(confirming ? [CONFIRM_PROMPT, ...(talk ? [CHAT_DONE_CHECK] : []), ...(isBookingJob(goal) ? [BOOKING_CHECK] : [])] : [checkLastAction(history[history.length - 1]), atPayment ? BOOKING_CHECK : ""].filter(Boolean)),
           ...(page ? [`THE PAGE: ${page.title || "(no title)"} — ${page.url || "(nothing open yet)"}\nON THE PAGE:\n${itemList(page.items) || "(nothing to click yet; use the picture, or wait)"}`] : []),
           own ? tabsNote(page?.tabs) : SCREEN_TABS,
           page?.downloads?.length ? `FILES: ${page.downloads.map(d => `${d.name} (${d.state})`).join("; ")}. Nothing has to be saved by hand.` : "",
@@ -1432,6 +1443,7 @@ export default function ComputerUI({ onClose, onUpgrade, memories = [] }) {
           listJob ? book.text() : "",
           loops.warning(),
           unreadable ? ACTION_ONLY_PROMPT : "",
+          own ? WRITE_AHEAD : "",
           "Reply with exactly one JSON object for the next step, per your instructions."
         ].filter(Boolean).join("\n\n");
 
@@ -1446,7 +1458,7 @@ export default function ComputerUI({ onClose, onUpgrade, memories = [] }) {
         // this as "auto" and let the backend choose.
         body.append("provider", "auto");
         body.append("mode", "computer_use");
-        body.append("input", stepPrompt);
+        body.append("steady", String(steady.length));
         body.append("messages", JSON.stringify([{ role: "user", content: stepPrompt }]));
         body.append("safeMode", "true");
         body.append("files", shotBlob, "screen.jpg");
@@ -1455,6 +1467,8 @@ export default function ComputerUI({ onClose, onUpgrade, memories = [] }) {
         // used to end the whole run; the step is tried again first.
         let response = null;
         let raw = "";
+        let rest = null; // the end of a reply already being acted on
+        let movedOn = null;
         try {
         for (let attempt = 0; ; attempt++) {
           let retryable = false;
@@ -1475,7 +1489,22 @@ export default function ComputerUI({ onClose, onUpgrade, memories = [] }) {
           await new Promise(resolve => setTimeout(resolve, STEP_RETRY_DELAYS_MS[attempt]));
           if (controller.signal.aborted) throw new DOMException("Stopped", "AbortError");
         }
-        raw = await readStream(response, taskId, assistantId, "", null, { quiet: true });
+        // Acted on while it is still being written: what comes last only says
+        // what the next picture will show.
+        let onEarly = null;
+        const early = new Promise(resolve => { onEarly = resolve; });
+        const whole = readStream(response, taskId, assistantId, "", null, {
+          quiet: true,
+          onText: (text) => {
+            // (Is their screen still the one it looked at? Asked while it writes.)
+            if (!own) movedOn ??= replans < 1 ? screenMovedOn(desktop, thumb, screenThumb) : null;
+            const ready = own ? earlyAction(text, parseAgentAction) : null;
+            // A choice by reviews says so in the reply: read it all when it isn't there yet.
+            if (ready && !(ready.action === "click" && !ready.reviewed && reviewInstructions(goal))) onEarly(JSON.stringify(ready));
+          },
+        });
+        raw = await Promise.race([whole, early]);
+        rest = whole.catch(() => "");
         busy = 0;
         } catch (error) {
           // Busy for a minute, or the internet gone for a moment: the task waits
@@ -1498,7 +1527,7 @@ export default function ComputerUI({ onClose, onUpgrade, memories = [] }) {
         notes.add(parsed.note);
         // A retyped field is replaced, not added to; a sum's × is typed as *.
         const chain = [];
-        for (const one of actionChain(parsed)) {
+        for (const one of actionChain(parsed, { ahead: own })) {
           chain.push(named(withItem(prepareTypeAction(normalizeKeyAction(one), [...history.flatMap(h => h.chain || [h.action]), ...chain], { keep: listJob }), page?.items)));
         }
         // (A line break would send a chat message in halves.)
@@ -1524,7 +1553,7 @@ export default function ComputerUI({ onClose, onUpgrade, memories = [] }) {
           // (Its own browser waits for each action to finish, so the picture
           // the model just judged is already a fresh one.)
           // A booking is always held against what was asked for once more.
-          const settled = !failed && !confirming && !talk && !isBookingJob(goal) && (own ? step >= 1 : lastStep?.changed === true && step >= 2);
+          const settled = !failed && !confirming && !talk && (!isBookingJob(goal) || atPayment) && (own ? step >= 1 : lastStep?.changed === true && step >= 2);
           const needs = failed ? String(action.needs || "").replace(/\s+/g, " ").trim().slice(0, 300) : "";
           const description = needs ? `Needs from you: ${needs}` : failed ? `Stopped: ${action.summary || "it couldn't go on"}`
             : confirming || settled ? "Checked the screen: the goal is reached"
@@ -1618,7 +1647,7 @@ export default function ComputerUI({ onClose, onUpgrade, memories = [] }) {
             outcome = { kind: "failed", summary: "Everything I know is filled in.", needs: missing };
             continue;
           }
-          const rest = chain.filter((a, i) => !invented[i] && (i < firstGap || ["type", "select"].includes(a.action)));
+          const rest = chain.filter((a, i) => !invented[i] && (i < firstGap || (["type", "select"].includes(a.action) && (!own || a.id !== undefined))));
           if (!rest.length) continue;
           chain.length = 0;
           chain.push(...rest);
@@ -1664,7 +1693,7 @@ export default function ComputerUI({ onClose, onUpgrade, memories = [] }) {
         // person opened or closed something): look again at once and go on
         // from there. Their mouse moving is no reason to, and it never waits
         // for them. Once in a row, so a playing video can't hold it up.
-        if (action.action !== "wait" && replans < 1 && await screenMovedOn(desktop, thumb, screenThumb)) {
+        if (action.action !== "wait" && replans < 1 && await (movedOn ?? screenMovedOn(desktop, thumb, screenThumb))) {
           replans++;
           log.push(`${describeAgentAction(action)} — not done yet: the screen changed just before it. Go by this new picture and carry on`);
           setWorking("Looking at the screen…");
@@ -1807,7 +1836,57 @@ export default function ComputerUI({ onClose, onUpgrade, memories = [] }) {
         setWorking(stepLabel(action, description));
         let result = null;
         let failedAt = -1;
-        for (let n = 0; n < chain.length && failedAt < 0; n++) {
+        // In its own browser the page is watched between the steps, so one
+        // reply can go through several pages (lib/liveSteps.js). Every step is
+        // still held to the same rules, by what is really on the button.
+        if (own) {
+          const planned = chain.length;
+          let run = null;
+          try {
+            run = await runAhead(chain, {
+              page, stopped: () => controller.signal.aborted,
+              look: () => browser.look(),
+              landed: async (url) => (await gate.landed(url)).ok,
+              judge: (a, items, { changed }) => leftForThem(a, goal) || (changed ? careful.judge(a) || reviewsSeen(a) : "") || wrongSeat(a, goal)
+                || madeUp(a, { items, said: personSaid, mayGuessGender: !isOfficialJob(goal) }),
+              act: async (a) => {
+                const act = toScreen(a);
+                if (act.action === "open" && act.youtube && !act.url) {
+                  act.url = await youTubeWatchUrl(String(act.youtube), controller.signal);
+                  delete act.app;
+                }
+                return performDesktopAction(desktop, act);
+              },
+              onStep: ({ action: now, page: at, n }) => {
+                if (n === 0 && at === page) return;
+                const spot = toScreen(typeof now.itemX === "number" ? { x: now.itemX, y: now.itemY } : now);
+                setAgentView(prev => (prev ? { ...prev, screenshot: at.image || prev.screenshot, action: describeAgentAction(now), target: typeof spot.x === "number" ? { x: spot.x, y: spot.y, naturalWidth: shotWidth, naturalHeight: shotHeight } : null } : prev));
+              },
+            });
+          } catch (error) {
+            if (isControlStopped(error) || controller.signal.aborted) throw new DOMException("Stopped", "AbortError");
+            run = { done: error.at ?? 0, error, picked: [], note: "" };
+          }
+          if (controller.signal.aborted) throw new DOMException("Stopped", "AbortError");
+          result = run.result;
+          if (run.picked.length) log[log.length - 1] += ` (took the suggestion${run.picked.length > 1 ? "s" : ""} ${run.picked.map(p => `"${p}"`).join(", ")})`;
+          if (run.error) {
+            log[log.length - 1] += ` — failed${planned > 1 ? ` at "${describeAgentAction(chain[run.done])}"` : ""}: ${actionErrorText(run.error)}${run.done < planned - 1 ? "; the actions after it were not done" : ""}`;
+          } else if (run.note) log[log.length - 1] += ` — ${run.note}${run.done < planned - 1 ? ". The steps after it were not done either" : ""}`;
+          if (run.done < planned) {
+            const did = chain.slice(0, run.done).map(humanStep).map((s, i) => (i ? s.charAt(0).toLowerCase() + s.slice(1) : s)).join(", then ");
+            said[said.length - 1] = did || `${said[said.length - 1]} (didn't work)`;
+          }
+          if (run.done) actionErrors = 0;
+          else if (++actionErrors >= MAX_ACTION_ERRORS) throw new Error(`${MAX_ACTION_ERRORS} actions in a row failed (last: ${run.error ? actionErrorText(run.error) : run.note})`);
+          // What it noted and expected, when it was still writing that.
+          const written = parseAgentAction(await Promise.race([rest, new Promise(resolve => setTimeout(resolve, 1500, ""))]) || "");
+          notes.add(written?.note);
+          if (written?.expect) action.expect = run.done < planned ? "" : written.expect;
+          if (!run.done) continue;
+          chain.length = run.done;
+        }
+        for (let n = 0; !own && n < chain.length && failedAt < 0; n++) {
           if (controller.signal.aborted) throw new DOMException("Stopped", "AbortError");
           const act = toScreen(chain[n]);
           // "Play a video about X": the top result is found here and opened
@@ -1817,12 +1896,6 @@ export default function ComputerUI({ onClose, onUpgrade, memories = [] }) {
             delete act.app;
           }
           try {
-            // Typing by position, after a click that may have changed the page:
-            // the words mustn't land on another website.
-            if (own && n > 0 && ["type", "paste"].includes(act.action) && act.id === undefined) {
-              const here = await browser.look();
-              if (hostOf(here.url) !== hostOf(page.url)) throw new Error("the page changed before this was typed");
-            }
             const done = await performDesktopAction(desktop, act);
             result = done ?? result;
             actionErrors = 0;

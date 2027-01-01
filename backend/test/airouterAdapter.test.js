@@ -337,3 +337,24 @@ test("a refused key is not tried on another vision model", withFetch([{ status: 
   await assert.rejects(airouter.generateStream(PICTURE), /401/);
   assert.equal(calls.length, 1);
 }));
+
+const STEP = [{ role: "system", content: "rules" }, { role: "user", content: `${"r".repeat(3000)} log`, images: [{ mimeType: "image/png", data: "AAAA" }] }];
+test("a screen step's unchanging part is marked for Claude, and the words stay the same", withFetch([OK, OK], async (calls) => {
+  airouter.allowMarks();
+  await airouter.generateStream(STEP, { steadyChars: 3000 });
+  const parts = calls[0].body.messages[1].content;
+  assert.deepEqual(parts.map((p) => p.type), ["text", "text", "image_url"]);
+  assert.deepEqual(parts[0].cache_control, { type: "ephemeral" });
+  assert.equal(parts[0].text + parts[1].text, STEP[1].content);
+  await airouter.generateStream(STEP, {});
+  assert.doesNotMatch(JSON.stringify(calls[1].body), /cache_control/);
+}));
+
+test("a refused mark is sent without it, and not tried again", withFetch([{ status: 400, body: "unknown field cache_control" }, OK, OK], async (calls) => {
+  airouter.allowMarks();
+  await airouter.generateStream(STEP, { steadyChars: 3000 });
+  await airouter.generateStream(STEP, { steadyChars: 3000 });
+  assert.match(JSON.stringify(calls[0].body), /cache_control/);
+  assert.doesNotMatch(JSON.stringify([calls[1].body, calls[2].body]), /cache_control/);
+  airouter.allowMarks();
+}));
