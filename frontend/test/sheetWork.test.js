@@ -166,6 +166,7 @@ test("the run is told what is in the sheet, and can't finish without the table",
 test("it ends when every row was read back, unless more was asked for", () => {
   const whole = { table: { rows: [["District", "Weather"], ["Salem", "Sunny"], ["Ooty", "not found"]], source: "Open-Meteo, 09:00", missing: 0 }, written: 3 };
   assert.match(sheetDone(DISTRICTS, whole), /^All 2 rows are in the spreadsheet.*Open-Meteo.*couldn't find it for Ooty/);
+  assert.match(sheetDone(DISTRICTS, { ...whole, table: { ...whole.table, missing: 3 } }), /^The 2 rows are in.*2 of 5: I couldn't find the other 3/);
   for (const q of [`${DISTRICTS} and save it`, `${DISTRICTS} then make a chart`, "open my excel sheet and update all the prices"]) assert.equal(sheetDone(q, whole), "", q);
 });
 

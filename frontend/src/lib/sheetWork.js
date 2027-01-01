@@ -294,10 +294,10 @@ export function sheetDone(goal, { table, written }) {
   const columns = table.rows[0] || [];
   const unfound = table.rows.filter((r) => r[1] === "not found").map((r) => r[0]);
   return [
-    `All ${written - 1} rows are in the spreadsheet, and I read them back to check. Columns: ${columns.join(", ")}.`,
+    `${table.missing ? "The" : "All"} ${written - 1} rows are in the spreadsheet, and I read them back to check. Columns: ${columns.join(", ")}.`,
     table.source ? `Looked up from ${table.source}.` : "",
     unfound.length ? `I couldn't find it for ${unfound.join(", ")}.` : "",
-    table.missing ? `${table.missing} more should be in the list, but I couldn't find which.` : "",
+    table.missing ? `That is ${written - 1} of ${written - 1 + table.missing}: I couldn't find the other ${table.missing}, and didn't make them up.` : "",
     "It isn't saved yet: say “save it as …” and I will.",
   ].filter(Boolean).join(" ");
 }
