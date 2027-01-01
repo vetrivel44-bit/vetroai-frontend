@@ -982,7 +982,7 @@ How to use them:
     // that then aimed the clicks. `thinking: "low"` (geminiAdapter) keeps the
     // thinking short; the rest of the budget is room for the reply.
     if (mode === "computer_use") {
-      options = { ...options, maxTokens: 1024, thinking: "low" };
+      options = { ...options, maxTokens: 2048, thinking: "low" }; // (a dozen rows for a spreadsheet in one action)
     }
 
     // A request carrying an image can only go to a provider whose adapter reads

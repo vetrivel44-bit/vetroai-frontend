@@ -35,6 +35,7 @@ const { decideMode } = require("../services/deciderService");
 const { isTeamJob } = require("../services/agentTeam");
 const { decideScreen } = require("../services/screenIntentService");
 const { checkSite } = require("../services/siteCheck");
+const { tableFacts } = require("../services/tableFacts");
 const airouterTts = require("../services/airouterTtsService");
 const sarvamRealtimeTts = require("../services/sarvamRealtimeTtsService");
 const { claimHead } = require("../services/voiceHead");
@@ -42,7 +43,7 @@ const medicalService = require("../services/medicalService");
 const followUpService = require("../services/followUpService");
 const flashcardService = require("../services/flashcardService");
 const quizCardService = require("../services/quizCardService");
-const { clientClock } = require("../services/clockService");
+const { clientClock, clockLine } = require("../services/clockService");
 const { verifyAccessToken } = require("../utils/token");
 const { extractPdfText, isPdf } = require("../services/pdfText");
 const { extractPdfImages, textIsUseful } = require("../services/pdfScan");
@@ -766,4 +767,23 @@ async function siteFind(req, res) {
   return successResponse(res, "Site find", { name, results });
 }
 
-module.exports = { siteFind, siteCheck, sanitizePrompt, SYSTEM_PROMPT_LIMIT, chat, attachImages, quizCard, generateTitle, followUps, flashcards, getHealth, medicalAnswer, textToSpeech, getAttachmentContext, normalizeMessages, COMPUTER_STEP_LIMIT, searchIntent, screenIntent };
+// POST /api/table-facts { about, zone } — every row of a list ("the weather of
+// all the districts of Tamil Nadu"), for a spreadsheet (services/tableFacts.js).
+async function tableOf(req, res) {
+  const { about, zone } = req.body || {};
+  const timeZone = typeof zone === "string" ? zone.slice(0, 40) : "";
+  const clock = clientClock({ timeZone });
+  const control = new AbortController();
+  res.on?.("close", () => control.abort(new Error("the app went away")));
+  // Another model for each try: what one leaves out of a list, the next knows.
+  const models = [...new Set([config.airouterDocModel || airouterAdapter.DOC_MODEL, config.airouterVisionModel, ...(config.airouterAutoModels || [])])]
+    .filter((id) => id && !/gpt-oss|glm-4\.7/i.test(id));
+  const { searchWeb } = require("./searchController");
+  const table = await tableFacts({ about, zone: timeZone, clockText: clockLine(clock) }, {
+    ask: (messages, n = 0) => AIOrchestrator.askQuietly("airouter", messages, { airouterModel: models[n % models.length], temperature: 0.1, maxTokens: 8192, signal: control.signal }),
+    search: (query) => searchWeb(query, { clock, effort: "quick", question: query }),
+  });
+  return successResponse(res, "Table facts", table);
+}
+
+module.exports = { tableOf, siteFind, siteCheck, sanitizePrompt, SYSTEM_PROMPT_LIMIT, chat, attachImages, quizCard, generateTitle, followUps, flashcards, getHealth, medicalAnswer, textToSpeech, getAttachmentContext, normalizeMessages, COMPUTER_STEP_LIMIT, searchIntent, screenIntent };

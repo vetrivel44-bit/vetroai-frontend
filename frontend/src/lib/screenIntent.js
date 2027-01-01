@@ -17,6 +17,7 @@ import { chatJob } from "./chatForThem.js";
 import { isChessRequest } from "./chessPlayer.js";
 import { isOfficialJob } from "./trustedSites.js";
 import { isLiveSiteRequest } from "./liveSites.js";
+import { isSheetJob } from "./sheetWork.js";
 
 // The app name has to directly follow the verb. A loose "verb within 50
 // characters of a noun" window matched plenty of things this workspace does
@@ -75,7 +76,7 @@ const ABOUT_GIVEN_FILE = /\b(?:attached|attachment|uploaded|i (?:sent|shared|gav
 export function wantsScreenControl(prompt = "") {
   const text = String(prompt);
   if (ABOUT_GIVEN_FILE.test(text)) return false;
-  return DESKTOP_CONTROL_REQUEST.test(text) || LIVE_BROWSE_REQUEST.test(text) || isLiveSiteRequest(text) || ACT_ON_COMPUTER_REQUEST.test(text) || isOfficialJob(text) || Boolean(chatJob(text)) || isChessRequest(text);
+  return DESKTOP_CONTROL_REQUEST.test(text) || LIVE_BROWSE_REQUEST.test(text) || isLiveSiteRequest(text) || ACT_ON_COMPUTER_REQUEST.test(text) || isOfficialJob(text) || Boolean(chatJob(text)) || isChessRequest(text) || isSheetJob(text);
 }
 
 const JUDGE_TIMEOUT_MS = 3500;

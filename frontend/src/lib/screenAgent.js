@@ -1,3 +1,5 @@
+import { isDocJob, isSheetJob, needsFacts } from "./sheetWork.js";
+
 // The parts of Computer's screen-control loop (ComputerUI runComputerAgent)
 // that decide where a click goes, whether it did anything, and whether the
 // task is really finished.
@@ -156,7 +158,9 @@ export function directBrowseUrl(goal) {
  */
 export function scriptedDesktopPlan(goal) {
   const text = String(goal || "").replace(/\s+/g, " ").trim();
-  if (!text || text.length > 600) return null;
+  if (!text || text.length > 600 || isSheetJob(text)) return null;
+  // "… and write all the districts": those are looked up, not typed as words.
+  if (isDocJob(text) && needsFacts(text)) return null;
   if (/\b(search|google|click|scroll|website|https?:|youtube|amazon)\b/i.test(text)) return null;
   // A message goes to a person, and the app may first want an update: that
   // needs looking at. "open whatsapp and send hi to Kumar" was taken for an
@@ -204,11 +208,19 @@ const SUM = /^[\d\s.,()+\-*/×÷xX=%^]+$/;
  * put "weather in chennai" in Chrome's address bar three times over.
  * `recent`: the last actions carried out, oldest first.
  */
-export function prepareTypeAction(action, recent = []) {
+export function prepareTypeAction(action, recent = [], { keep = false } = {}) {
   if (action?.action !== "type") return action;
   let text = String(action.text ?? "");
   if (SUM.test(text) && /\d/.test(text)) {
     text = text.replace(/×/g, "*").replace(/÷/g, "/").replace(/(\d)\s*[xX]\s*(?=\d)/g, "$1*");
+  }
+  // (Only for a spreadsheet or a document.) The same value comes again and again ("31°C"), typing
+  // replaces a cell by itself, and CTRL+A selects the whole table: ENTER then
+  // went back to its top, and the rows there were written over. In a document it
+  // would replace the whole text.
+  if (keep && !/\b(?:file ?name|save|dialog|search|address|name box|rename|replace)\b/i.test(`${action.field || ""} ${action.on || ""} ${action.item || ""} ${action.expect || ""}`)) {
+    const { clear: _clear, ...cell } = action;
+    return { ...cell, text };
   }
   const retyping = (recent || []).slice(-4).some((a) => a?.action === "type" && String(a.text ?? "").trim() === text.trim());
   const clear = action.clear === true || action.clear === "true" || retyping;
@@ -426,6 +438,8 @@ export function describeAgentAction(action) {
     case "scroll": return `Scroll ${Number(action.amount) > 0 ? "down" : "up"}${typeof action.x === "number" && typeof action.y === "number" ? ` at ${at(action.x, action.y)}` : ""}`;
     case "drag": return `Drag from ${at(action.fromX, action.fromY)} to ${at(action.toX, action.toY)}`;
     case "copy": return "Copy to clipboard";
+    case "write_table": return `Write a table of ${Array.isArray(action.rows) ? action.rows.length : "all the"} rows${typeof action.x === "number" ? ` from ${at(action.x, action.y)}` : ""}`;
+    case "get_table": return `Look up ${String(action.about || "").slice(0, 100)}`;
     case "paste": return action.text ? `Paste "${String(action.text).slice(0, 40)}"` : "Paste from clipboard";
     case "open": return action.youtube ? `Play the top YouTube video for "${String(action.youtube).slice(0, 60)}"` : `Open ${String(action.url || action.app || "").slice(0, 80)}${action.tab ? " in a new tab" : ""}`;
     case "tab": return `Go to tab ${action.to ?? ""}`;

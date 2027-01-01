@@ -470,6 +470,7 @@ const clearCache = () => cache.clear();
 
 module.exports = {
   LIVE_KIND_BY_PLUGIN, PLUGIN_NAME, fetchLive, liveBlock, liveContextFor, connectorStatus, clearCache, autoLiveKinds,
+  WEATHER_CODES,
   // for tests
   sportFor, teamWords, placeFor, marketsFor, conversionFor, dateIn,
 };

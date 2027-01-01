@@ -1,0 +1,102 @@
+// The weather of many places at once (Open-Meteo, no key), for a spreadsheet:
+// "the weather of all the districts of Tamil Nadu" is 38 rows, and looked up
+// one page at a time it took the whole task, or was made up.
+
+const logger = require("../utils/logger");
+const { WEATHER_CODES } = require("./pluginLiveService");
+
+const TIMEOUT_MS = 9000;
+const MAX_PLACES = 120;
+const AT_ONCE = 8;
+const PER_CALL = 50; // places in one weather request
+const CACHE_MAX = 3000;
+const spots = new Map(); // "town|region" -> { lat, lng, name, region }
+
+let getJson = async (url) => {
+  const res = await fetch(url, { headers: { Accept: "application/json", "User-Agent": "VetroAI/1.0" }, signal: AbortSignal.timeout(TIMEOUT_MS) });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return res.json();
+};
+
+const clean = (text, max = 60) => String(text || "").replace(/[^\p{L}\p{M}\p{N}\s.,'()-]/gu, " ").replace(/\s+/g, " ").trim().slice(0, max);
+const bare = (text) => String(text || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^\p{L}\p{M}\p{N}]+/gu, "");
+
+/** A town's place on the map, in the state or country it was named with. */
+async function spotOf(town, region) {
+  const key = `${bare(town)}|${bare(region)}`;
+  if (spots.has(key)) return spots.get(key);
+  const places = region.split(",").map(bare).filter(Boolean);
+  const inRegion = (r) => places.length > 0 && places.some((p) => [r.admin1, r.admin2, r.country, r.state].some((a) => a && bare(a) === p));
+  const names = [...new Set([town, town.replace(/\([^)]*\)/g, " ").split(",")[0].trim()])].filter((n) => n.length >= 2);
+  let best = null;
+  for (const name of names) {
+    const data = await getJson(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(name)}&count=10&language=en&format=json`).catch(() => null);
+    const list = (data?.results || []).map((r) => ({ ...r, lat: r.latitude, lng: r.longitude }));
+    // In the state first, then in the country; another country's town of that name never.
+    best = (places.length ? list.find((r) => bare(r.admin1) === places[0]) || list.find(inRegion) : list[0]) || null;
+    if (best) break;
+  }
+  if (!best) {
+    const data = await getJson(`https://photon.komoot.io/api/?limit=5&lang=en&q=${encodeURIComponent([town, region].filter(Boolean).join(", "))}`).catch(() => null);
+    const list = (data?.features || []).map((f) => ({ lat: f.geometry?.coordinates?.[1], lng: f.geometry?.coordinates?.[0], ...f.properties }));
+    best = list.find((r) => Number.isFinite(r.lat) && (!places.length || inRegion(r))) || null;
+  }
+  if (!best) return null;
+  const spot = { lat: best.lat, lng: best.lng };
+  if (spots.size >= CACHE_MAX) spots.delete(spots.keys().next().value);
+  spots.set(key, spot);
+  return spot;
+}
+
+async function eachOf(list, atOnce, work) {
+  const out = new Array(list.length);
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(atOnce, list.length) }, async () => {
+    while (next < list.length) { const i = next++; out[i] = await work(list[i], i).catch(() => null); }
+  }));
+  return out;
+}
+
+const round = (n) => (Number.isFinite(n) ? Math.round(n) : null);
+
+/**
+ * `places`: [{ name, town, region }]; `day`: 0 today and now, 1 tomorrow, 2 the
+ * day after. Resolves to { at, places: [{ name, found, sky, temp, … }] }, in the same order.
+ */
+async function weatherTable({ places, day } = {}) {
+  const asked = (Array.isArray(places) ? places : []).slice(0, MAX_PLACES)
+    .map((p) => ({ name: clean(p?.name), town: clean(p?.town) || clean(p?.name), region: clean(p?.region, 80) })).filter((p) => p.name);
+  const which = [1, 2].includes(Number(day)) ? Number(day) : 0;
+  const where = await eachOf(asked, AT_ONCE, async (p) => (await spotOf(p.town, p.region)) || (bare(p.town) !== bare(p.name) ? spotOf(p.name, p.region) : null));
+  const known = where.map((spot, i) => ({ spot, i })).filter((w) => w.spot);
+  const out = asked.map((p) => ({ name: p.name, found: false }));
+  let at = "";
+  for (let from = 0; from < known.length; from += PER_CALL) {
+    const part = known.slice(from, from + PER_CALL);
+    const params = new URLSearchParams({
+      latitude: part.map((w) => Number(w.spot.lat).toFixed(4)).join(","), longitude: part.map((w) => Number(w.spot.lng).toFixed(4)).join(","),
+      timezone: "auto", forecast_days: "3",
+      current: "temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,wind_speed_10m",
+      daily: "weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max",
+    });
+    let data = null;
+    for (let tries = 0; tries < 2 && !data; tries++) data = await getJson(`https://api.open-meteo.com/v1/forecast?${params}`).catch((err) => { logger.warn("weatherTable.failed", { error: err.message }); return null; });
+    if (!data) continue;
+    [].concat(data).forEach((wx, n) => {
+      const c = wx?.current || {};
+      const d = wx?.daily || {};
+      const code = which ? d.weather_code?.[which] : c.weather_code;
+      if (!part[n] || (which ? d.temperature_2m_max?.[which] : c.temperature_2m) === undefined) return;
+      at ||= which ? d.time?.[which] || "" : String(c.time || "").replace("T", " ");
+      const sky = WEATHER_CODES[code] || "";
+      Object.assign(out[part[n].i], {
+        found: true, sky: sky.charAt(0).toUpperCase() + sky.slice(1),
+        ...(which ? {} : { temp: round(c.temperature_2m), feels: round(c.apparent_temperature), humidity: round(c.relative_humidity_2m), wind: round(c.wind_speed_10m) }),
+        low: round(d.temperature_2m_min?.[which]), high: round(d.temperature_2m_max?.[which]), rain: round(d.precipitation_probability_max?.[which]),
+      });
+    });
+  }
+  return { at, places: out };
+}
+
+module.exports = { weatherTable, setGetJson: (fn) => { getJson = fn; }, clearCache: () => spots.clear() };

@@ -8,6 +8,7 @@
 
 import { isChessJob, knowsItsVetro, PLAYS_ANYONE, wantsPerson } from "./chessPlayer.js";
 import { chatJob } from "./chatForThem.js";
+import { isSheetJob } from "./sheetWork.js";
 import { isLiveSiteRequest } from "./liveSites.js";
 import { LIVE_BROWSE_REQUEST, wantsScreenControl } from "./screenIntent.js";
 import { isFollowUp, lastGoal } from "./computerRouting.js";
@@ -29,7 +30,7 @@ export function isOwnBrowserJob(goal = "") {
   const official = isOfficialJob(text);
   // "Download my Aadhaar" is not about the Downloads folder.
   // A chat is held in their own app, whatever it is about ("chat with Kumar about the bus tickets").
-  if (chatJob(text)) return false;
+  if (chatJob(text) || isSheetJob(text)) return false;
   if (THEIR_OWN.test(official ? text.replace(/\bdownload\b/gi, " ") : text)) return false;
   if (official) return true;
   if (isChessJob(text)) return !/\b(?:app|this board|on (?:the|my) screen|already open)\b/i.test(text);
@@ -141,7 +142,7 @@ export function actionChain(action) {
   if (!action) return [];
   const { then, ...first } = action;
   const out = [first];
-  if (["done", "open", "nearest", "tab", "close_tab"].includes(first.action)) return out;
+  if (["done", "open", "nearest", "write_table", "get_table", "tab", "close_tab"].includes(first.action)) return out;
   for (const next of Array.isArray(then) ? then : []) {
     if (!next || !CHAINABLE.has(next.action) || out.length >= MAX_CHAIN) break;
     const { then: _nested, ...step } = next;

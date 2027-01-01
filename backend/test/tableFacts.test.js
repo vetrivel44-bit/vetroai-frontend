@@ -1,0 +1,82 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+
+const { tableFacts, completeTable, readTable, withoutRepeats, isWeather, weatherDay } = require("../src/services/tableFacts");
+
+const md = (total, names) => `TOTAL: ${total}\n| District | Town | State |\n|---|---|---|\n${names.map((n) => `| ${n} | ${n} | Tamil Nadu, India |`).join("\n")}`;
+const input = (messages) => messages[messages.length - 1].content;
+
+test("a list with some left out and others twice is completed, by another model", async () => {
+  const asked = [];
+  const replies = [md(6, ["Ariyalur", "Salem", "Tirupattur", "Salem", "Tiruppattur", "Ariyalur"]), md(6, ["Erode", "Salem", "Karur"]), md(6, ["Theni"])];
+  const got = await completeTable(async (text, n) => { asked.push([text, n]); return replies.shift(); }, "the districts");
+  assert.deepEqual(got.rows.map((r) => r[0]), ["Ariyalur", "Salem", "Tirupattur", "Erode", "Karur", "Theni"]);
+  assert.deepEqual(asked.map(([, n]) => n), [0, 1, 2]);
+  assert.match(asked[1][0], /Already in the spreadsheet \(3 of 6\): Ariyalur, Salem, Tirupattur/);
+});
+
+test("for a whole list two models write it, and fill each other's gaps", async () => {
+  const names = ["Ariyalur", "Salem", "Erode", "Karur", "Theni", "Thoothukudi", "Madurai"];
+  const other = "TOTAL: 9\nDistrict | Town | State\n---|---|---\nThe Salem | Salem | Tamil Nadu, India\nMayiladuthurai | Mayiladuthurai | Tamil Nadu, India\nTuticorin | Thoothukudi | Tamil Nadu, India";
+  const asked = [];
+  const ask = async (text, n) => { asked.push(text); return [md(7, names), other, md(9, ["Karur", "Vellore"])][n]; };
+  const got = await completeTable(ask, "all the districts", { whole: true });
+  assert.deepEqual(got.rows.map((r) => r[0]), [...names, "Mayiladuthurai", "Vellore"]);
+  assert.equal(got.total, 9);
+  assert.match(asked[2], /Already in the spreadsheet \(8 of 9\)/);
+  // Both the same: nothing more is asked. One that adds wrong names is not believed.
+  // Written from A to Z: what was added goes in its place.
+  const az = await completeTable(async (_t, k) => md(6, k ? ["Ariyalur", "Erode", "Karur", "Salem", "Chennai"] : ["Ariyalur", "Erode", "Karur", "Salem", "Theni"]), "all", { whole: true });
+  assert.deepEqual(az.rows.map((r) => r[0]), ["Ariyalur", "Chennai", "Erode", "Karur", "Salem", "Theni"]);
+  let n = 0;
+  assert.equal((await completeTable(async () => { n++; return md(7, names); }, "all", { whole: true })).rows.length, 7);
+  assert.equal(n, 2);
+  assert.equal((await completeTable(async (_t, k) => (k ? md(7, [...names.slice(0, 5), "Mysuru"]) : md(7, names)), "all", { whole: true })).rows.length, 7);
+  assert.equal((await completeTable(async (_t, k) => { if (!k) throw new Error("busy"); return md(7, names); }, "all", { whole: true })).rows.length, 7);
+});
+
+test("a model that fails is followed by the next, and nothing missing ends it", async () => {
+  let n = 0;
+  const got = await completeTable(async () => { n++; if (n === 1) throw new Error("busy"); return n === 2 ? md(4, ["Salem", "Erode", "Karur"]) : "TOTAL: 3\n| District | Town | State |\n|---|---|---|"; }, "x");
+  assert.equal(got.rows.length, 3);
+  assert.equal(got.total, 3);
+  assert.equal(n, 3);
+  assert.equal(await completeTable(async () => "I can't do that", "x"), null);
+});
+
+test("names that only look alike are kept apart, and equal numbers are not repeats", () => {
+  assert.deepEqual(withoutRepeats([["India", "1"], ["Indiana", "2"], ["Kanchipuram", "a"], ["Kancheepuram", "a"], ["Chad", "1"]]).map((r) => r[0]), ["India", "Indiana", "Kanchipuram", "Chad"]);
+  assert.equal(withoutRepeats([["1", "1"], ["2", "4"], ["11", "121"], ["1", "1"], ["1111", "x"], ["111", "y"]]).length, 5);
+  assert.deepEqual(readTable("**TOTAL: 2**\n\n| A | B |\n|:--|--:|\n| **x** | [1](http://y) |\n| y | 2 [3] |\n\nThat is all"), { total: 2, rows: [["A", "B"], ["x", "1"], ["y", "2"]] });
+});
+
+test("TN is read where the person is, and weather comes from the weather service only", async () => {
+  assert.ok(isWeather("all the districts of tn weather"));
+  assert.ok(!isWeather("average rainfall of every district"));
+  assert.equal(weatherDay("weather tomorrow of all districts"), 1);
+  const seen = [];
+  let places;
+  const got = await tableFacts({ about: "all the districts of tn weather", zone: "Asia/Kolkata" }, {
+    ask: async (messages) => { seen.push(input(messages)); return seen.length === 1 ? '```json\n{"subject": "weather of all districts of Tamil Nadu, India", "search": "", "private": false}\n```' : md(3, ["Salem", "Ooty", "Nowhere"]); },
+    search: async () => assert.fail("no web search for the weather"),
+    weather: async (body) => { places = body; return { at: "2027-01-01 09:00", places: [{ name: "Salem", found: true, sky: "Clear sky", temp: 24, feels: 25, humidity: 70, wind: 6, low: 19, high: 30, rain: 0 }, { name: "Ooty", found: true, sky: "Fog", temp: 11, feels: 10, humidity: 90, wind: 4, low: 7, high: 18, rain: null }, { name: "Nowhere", found: false }] }; },
+  });
+  assert.match(seen[0], /clock is set to Asia\/Kolkata/);
+  assert.match(seen[1], /Tamil Nadu, India/);
+  assert.deepEqual(places.places[0], { name: "Salem", town: "Salem", region: "Tamil Nadu, India" });
+  assert.deepEqual(got.rows[1], ["Salem", "Clear sky", "24", "25", "70", "6", "19", "30", "0"]);
+  assert.equal(got.rows[2][8], "");
+  assert.deepEqual(got.rows[3], ["Nowhere", "not found"]);
+  assert.match(got.source, /Open-Meteo/);
+});
+
+test("figures that change are searched, a private list is never made up", async () => {
+  const replies = ['{"subject": "petrol price in each metro city of India today", "search": "petrol price today metro cities India"}', "TOTAL: 2\n| City | Price |\n|---|---|\n| Delhi | 94.77 |\n| Chennai | 100.80 |"];
+  const asked = [];
+  const got = await tableFacts({ about: "petrol price in all metro cities" }, { ask: async (m) => { asked.push(input(m)); return replies.shift(); }, search: async (q) => ({ context: `prices for ${q}`, results: [{ url: "https://www.ndtv.com/a" }] }) });
+  assert.match(asked[1], /RESULTS of a web search.*\nprices for petrol price today/);
+  assert.deepEqual(got.rows, [["City", "Price"], ["Delhi", "94.77"], ["Chennai", "100.80"]]);
+  assert.equal(got.source, "ndtv.com");
+  assert.equal(await tableFacts({ about: "names of all my classmates" }, { ask: async () => '{"subject": "classmates", "search": "", "private": true}' }), null);
+  assert.equal(await tableFacts({ about: "" }, {}), null);
+});

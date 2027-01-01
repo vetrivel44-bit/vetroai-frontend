@@ -233,6 +233,15 @@ translate. PC: no Camera translate; + has files, Create image and Doodle
   under 3.5). Seats they didn't name are the most comfortable for that journey:
   bus lower and middle, train lower and away from the doors, flight free window
   near the wings, cinema middle and two thirds back; together when several go.
+- **A spreadsheet is filled in one go** (`sheetWork.js`), never cell by cell:
+  after ~14 rows it used to go back up and write over them (a value typed twice
+  was taken for a retry, which pressed CTRL+A). `needsFacts` has the server look
+  up the whole table while the app opens (`POST /api/table-facts`,
+  `tableFacts.js`: two models write the list and fill each other's gaps;
+  weather from Open-Meteo for every place, never a model; "TN" read by the
+  person's time zone). `write_table` checks that the cells are empty, pastes,
+  reads back, goes on below; filled cells are never written over unless they
+  asked for a change. Same for a list in Word or Notepad, added at the end.
 - **Holding a conversation** (`chatForThem.js`): "chat with X till it ends" is
   not one message. It waits for replies without calling the model
   (`waitForNews`, 15 minutes), answers each once, is friendly or respectful by
@@ -281,8 +290,8 @@ translate. PC: no Camera translate; + has files, Create image and Doodle
   on (`carriedOnGoal`).
 Tested in `frontend/test/ownBrowser.test.js`, `agentBrowser.test.js`,
 `dispatchThread.test.js`, `loopWatch.test.js`, `trustedSites.test.js`,
-`personFacts.test.js`, `exactBooking.test.js`, `chatForThem.test.js`, `carefulSteps.test.js`, `bestChoice.test.js`, `chessPlayer.test.js`,
-`backend/test/nearestPlaces.test.js`, `siteCheck.test.js`, `siteFind.test.js`.
+`personFacts.test.js`, `exactBooking.test.js`, `chatForThem.test.js`, `carefulSteps.test.js`, `bestChoice.test.js`, `chessPlayer.test.js`, `sheetWork.test.js`,
+`backend/test/nearestPlaces.test.js`, `siteCheck.test.js`, `siteFind.test.js`, `tableFacts.test.js`, `weatherTable.test.js`.
 
 ## Festival looks on the home screen (owner's request)
 

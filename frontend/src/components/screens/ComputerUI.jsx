@@ -42,6 +42,8 @@ import { SCREEN_TABS, tabsNote,
   BROWSER_INSTRUCTIONS, decideInstructions, NEAREST_INSTRUCTIONS, actionChain, batchInstructions, browserHands, carriedOnGoal, chatContext, earlierNote,
   asksHere, isOwnBrowserJob, itemList, personNote, roundPlace, startPage, wantsPlace, withItem,
 } from "../../lib/ownBrowser";
+import { DOC_INSTRUCTIONS, NEW_GOOGLE_SHEET, SHEET_INSTRUCTIONS as SHEET_ON_SCREEN, isDocJob, isSheetJob, mayReplace, needsFacts, newSheetApp, sheetBook, sheetDone, sheetSubject, tableNote, writeLines, writeTable } from "../../lib/sheetWork";
+import { aboutWithWeather, lookUpTable } from "../../lib/sheetFacts";
 import { NOTE_INSTRUCTIONS, loopWatch, noteBook } from "../../lib/loopWatch";
 import { reviewCheck, reviewInstructions, seatInstructions } from "../../lib/bestChoice";
 import { chessNote, chessRefusal, chessInstructions, engineFor, fullFen, isChessJob, playChess } from "../../lib/chessPlayer";
@@ -1090,11 +1092,20 @@ export default function ComputerUI({ onClose, onUpgrade, memories = [] }) {
     const talk = own ? null : chatJob(goal); // a conversation to hold for them
     const waJob = own ? null : talk ? (talk.app === "whatsapp" ? { contact: talk.contact, message: "" } : null) : whatsAppJob(goal);
     const mailUrl = own || talk ? "" : mailComposeUrl(goal);
-    const searchUrl = own || mailUrl || talk || isTempleJob(goal) ? "" : directBrowseUrl(goal);
+    // A spreadsheet or a document to fill in: the facts for it are looked up
+    // all at once while it opens, and written in one go (lib/sheetWork.js).
+    const sheetJob = !own && !talk && !mailUrl && isSheetJob(goal);
+    const listJob = sheetJob || (!own && !talk && !mailUrl && isDocJob(goal));
+    const book = sheetBook(goal);
+    let facts = listJob && !opts.carryOn && needsFacts(goal) ? lookUpTable(API, sheetSubject(goal), { signal: controller.signal }) : null;
+    facts?.catch(() => {});
+    const newSheet = listJob && !opts.carryOn && (sheetJob || facts) ? newSheetApp(goal) : null;
+    let tablesMissed = 0;
+    const searchUrl = own || listJob || mailUrl || talk || isTempleJob(goal) ? "" : directBrowseUrl(goal);
     // An application begins on the official website, not on whatever a search shows.
     // A temple's official website is known, or found, before anything is opened.
     const templeUrls = talk || waJob || givenLinks(goal).length ? [] : await officialTempleSites(goal, controller.signal);
-    const officialUrl = own || mailUrl || searchUrl || waJob || talk ? "" : templeUrls[0] || officialStart(goal);
+    const officialUrl = own || listJob || mailUrl || searchUrl || waJob || talk ? "" : templeUrls[0] || officialStart(goal);
     const openUrl = mailUrl || searchUrl || officialUrl;
     // Only trusted websites, or one whose link the person gave in this chat.
     const gate = siteGate({
@@ -1142,6 +1153,20 @@ export default function ComputerUI({ onClose, onUpgrade, memories = [] }) {
         log.push(mailUrl ? `Opened Gmail compose: ${mailUrl}` : officialUrl ? `Opened ${officialUrl}` : `Opened the search directly: ${searchUrl}`);
         said.push(mailUrl ? "Opened the email, ready to send" : officialUrl ? `Opened ${officialUrl}` : "Opened the search results");
       } catch { /* the model can still open it */ }
+    } else if (newSheet && desktop.openApp) {
+      const what = sheetJob ? "a spreadsheet" : newSheet.app || "a document";
+      setWorking(`Opening ${what}`);
+      const open = (one) => performDesktopAction(desktop, { action: "open", ...one }).then(() => {
+        log.push(`Opened ${one.app || one.url} for a new empty ${sheetJob ? "sheet" : "document"}`);
+        said.push(`Opened ${what}`);
+      });
+      try {
+        await open(newSheet);
+      } catch (error) {
+        log.push(`Open ${newSheet.app || newSheet.url} — failed: ${actionErrorText(error)}`);
+        // No Excel on this computer, and they didn't ask for Excel: Google Sheets does the same.
+        if (sheetJob && newSheet.app && !/\b(?:excel|libre ?office)\b/i.test(goal)) await open({ url: NEW_GOOGLE_SHEET }).catch(() => {});
+      }
     } else if (!openUrl && waJob && desktop.openApp) {
       setWorking("Opening WhatsApp");
       try {
@@ -1183,7 +1208,7 @@ export default function ComputerUI({ onClose, onUpgrade, memories = [] }) {
       const seen = async () => screenThumb(await desktop.screenshot());
       let beforeTyping = null;
       let keysRan = false; // WhatsApp's quick keys, all of them
-      const script = !own && !openUrl && desktop.openApp && !talk ? scriptedDesktopPlan(goal) : null;
+      const script = !own && !openUrl && !newSheet && desktop.openApp && !talk ? scriptedDesktopPlan(goal) : null;
       const waSteps = !script && openedWhatsApp && waJob?.contact ? whatsAppSteps(waJob) : null;
       if (script) {
         try {
@@ -1254,6 +1279,17 @@ export default function ComputerUI({ onClose, onUpgrade, memories = [] }) {
       }
       // One step past the limit only to check a "done" given on the last step.
       // (Waiting for an update or a download doesn't use the steps up; loopWatch limits it.)
+      if (facts) {
+        setWorking("Looking up the facts for the table");
+        const table = await facts;
+        facts = null;
+        if (controller.signal.aborted) throw new DOMException("Stopped", "AbortError");
+        if (table) {
+          book.give(table);
+          said.push(`Looked up ${table.rows.length - 1} rows${table.source ? ` (${table.source.split(",")[0]})` : ""}`);
+        } else log.push("The facts for the table couldn't be looked up in one go: try get_table with other words, or look on a trusted website");
+      }
+
       for (let step = 0; (step - waits < MAX_AGENT_STEPS || confirming) && !outcome; step++) {
         if (controller.signal.aborted) throw new DOMException("Stopped", "AbortError");
 
@@ -1351,6 +1387,7 @@ export default function ComputerUI({ onClose, onUpgrade, memories = [] }) {
           ...(templeUrls.length ? [templeNote(templeUrls)] : []),
           ...(own || wantsPlace(goal) ? [NEAREST_INSTRUCTIONS] : []),
           ...situationNotes(goal),
+          sheetJob ? SHEET_ON_SCREEN : listJob ? DOC_INSTRUCTIONS : "",
           isChessJob(goal) ? chessInstructions(goal) : "",
           recentLog.length
             ? `${skippedCount ? `(${skippedCount} earlier step${skippedCount > 1 ? "s" : ""} omitted)\n` : ""}Most recent actions:\n${recentLog.map((line, i) => `${skippedCount + i + 1}. ${line}`).join("\n")}`
@@ -1366,6 +1403,7 @@ export default function ComputerUI({ onClose, onUpgrade, memories = [] }) {
           own ? tabsNote(page?.tabs) : SCREEN_TABS,
           page?.downloads?.length ? `FILES: ${page.downloads.map(d => `${d.name} (${d.state})`).join("; ")}. Nothing has to be saved by hand.` : "",
           notes.text(),
+          listJob ? book.text() : "",
           loops.warning(),
           unreadable ? ACTION_ONLY_PROMPT : "",
           "Reply with exactly one JSON object for the next step, per your instructions."
@@ -1435,7 +1473,7 @@ export default function ComputerUI({ onClose, onUpgrade, memories = [] }) {
         // A retyped field is replaced, not added to; a sum's × is typed as *.
         const chain = [];
         for (const one of actionChain(parsed)) {
-          chain.push(named(withItem(prepareTypeAction(normalizeKeyAction(one), [...history.flatMap(h => h.chain || [h.action]), ...chain]), page?.items)));
+          chain.push(named(withItem(prepareTypeAction(normalizeKeyAction(one), [...history.flatMap(h => h.chain || [h.action]), ...chain], { keep: listJob }), page?.items)));
         }
         // (A line break would send a chat message in halves.)
         if (chat) for (const a of chain) if (a.action === "type") a.text = String(a.text || "").replace(/\s*\n+\s*/g, " ");
@@ -1448,6 +1486,10 @@ export default function ComputerUI({ onClose, onUpgrade, memories = [] }) {
           continue;
         }
 
+        if (action.action === "done" && doneVerdict(action) !== "failure") {
+          const why = listJob ? book.unfinished() : "";
+          if (why) { log.push(why); continue; }
+        }
         if (action.action === "done") {
           const failed = doneVerdict(action) === "failure";
           // The screen it just looked at already shows its last step working:
@@ -1633,6 +1675,55 @@ export default function ComputerUI({ onClose, onUpgrade, memories = [] }) {
           // A person may think for minutes: only turns that got nowhere count.
           if (/^Played/.test(note)) chessTurns = 0;
           if (++chessTurns > 14 && !/YOU WON|Checkmate|draw/i.test(note)) outcome = { kind: "failed", summary: "I couldn't follow the board well enough to finish the game." };
+          continue;
+        }
+
+        // A whole table: looked up in one go, and written in one go below what
+        // is there, never over it. Row by row it lost its place and began again.
+        if (action.action === "get_table") {
+          const about = aboutWithWeather(String(action.about || "").trim() || sheetSubject(goal), sheetSubject(goal));
+          setWorking("Looking up the facts for the table");
+          said.push(humanStep({ ...action, about }));
+          log.push(describeAgentAction({ ...action, about }));
+          const table = await lookUpTable(API, about, { signal: controller.signal });
+          if (controller.signal.aborted) throw new DOMException("Stopped", "AbortError");
+          if (table) book.give(table);
+          log[log.length - 1] += table ? " — found: see THE TABLE IS READY" : ` — not found in one go. ${++tablesMissed > 1 ? "Look for it on a trusted website yourself, or say in the summary that it couldn't be found; never make up a figure" : "Ask again with other words or for a smaller part"}`;
+          continue;
+        }
+        if (action.action === "write_table") {
+          const { rows, ready, again } = book.rowsFor(action);
+          log.push(describeAgentAction({ ...action, rows }));
+          if (!rows.length) {
+            log[log.length - 1] += again ? " — not needed: these rows are all in already. Go on with the next ones" : " — not done: give the rows, or get them with get_table first";
+            continue;
+          }
+          setWorking(`Writing ${rows.length} rows`);
+          said.push(`Writing ${rows.length} rows`);
+          const spot = gridToPixels(action, shotWidth, shotHeight);
+          const write = listJob && !sheetJob ? writeLines : writeTable;
+          const wrote = await write(desktop, { x: spot.x, y: spot.y, rows, replace: mayReplace(goal) && (action.replace === true || action.replace === "true") }, {
+            stopped: () => controller.signal.aborted, first: !book.count,
+            onRows: (n) => setWorking(`Wrote ${n} of ${rows.length} rows`),
+          }).catch((error) => {
+            if (isControlStopped(error) || controller.signal.aborted) throw new DOMException("Stopped", "AbortError");
+            return { ok: false, written: 0, error: actionErrorText(error) };
+          });
+          book.wrote(rows.slice(0, wrote.written), ready);
+          log[log.length - 1] += tableNote(wrote, rows, again);
+          said[said.length - 1] = wrote.written ? `Wrote ${wrote.written} rows${wrote.ok && !wrote.unchecked ? " and checked them" : ""}` : "Couldn't write the rows there";
+          const finished = wrote.ok && !wrote.unchecked && book.whole ? sheetDone(goal, book.whole) : "";
+          if (finished) outcome = { kind: "done", summary: finished };
+          if (wrote.ok) tablesMissed = 0;
+          else if (++tablesMissed >= 6) outcome = { kind: "failed", summary: "The rows couldn't be written into the spreadsheet.", needs: "open an empty spreadsheet on this computer, then say “go on”" };
+          patchTask(taskId, t => ({ ...t, messages: t.messages.map(m => m.id === assistantId ? { ...m, content: renderLog(), screenRun: live() } : m) }));
+          await new Promise(resolve => setTimeout(resolve, 200));
+          continue;
+        }
+        const byHand = listJob ? book.byHand(chain) : "";
+        if (byHand) {
+          log.push(byHand);
+          if (++heldBack >= 12) outcome = { kind: "failed", summary: "I couldn't fill in the spreadsheet properly, so I stopped." };
           continue;
         }
 

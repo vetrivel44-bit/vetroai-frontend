@@ -73,6 +73,8 @@ export function humanStep(action = {}) {
     case "type": return `Typed “${TIDY(action.text).slice(0, 60)}”`;
     case "select": return `Chose “${TIDY(action.option).slice(0, 60)}”`;
     case "nearest": return "Measured which place is nearest to you";
+    case "write_table": return "Wrote the rows into the sheet";
+    case "get_table": return `Looked up ${TIDY(action.about).slice(0, 80)}`;
     case "paste": return action.text ? `Pasted “${TIDY(action.text).slice(0, 60)}”` : "Pasted";
     case "key": {
       const keys = [...(action.modifiers || []), action.key].filter(Boolean).map((k) => {

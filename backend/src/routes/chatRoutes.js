@@ -39,6 +39,7 @@ router.post("/search-intent", chatLimiter, asyncHandler(chatController.searchInt
 // Computer and Dispatch: does a task need the screen agent? (screenIntentService)
 router.post("/screen-intent", chatLimiter, asyncHandler(chatController.screenIntent));
 router.post("/site-check", chatLimiter, asyncHandler(chatController.siteCheck));
+router.post("/table-facts", chatLimiter, asyncHandler(chatController.tableOf));
 router.post("/site-find", chatLimiter, asyncHandler(chatController.siteFind));
 router.post("/search", chatLimiter, asyncHandler(searchController.performSearch));
 // DeepSearch for browser models: the research itself, streamed (researchController.js).
