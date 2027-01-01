@@ -9,7 +9,7 @@ const WIKI = `{{Short description|Districts}}
 | name = Districts of Tamil Nadu
 | number = 38 {{As of|2026}}
 }}
-The state of '''[[Tamil Nadu]]''' has 38 districts.<ref name="a">{{cite web|title=x|url=http://y}}</ref>
+The state of '''[[Tamil Nadu]]''' has 38 districts. Each of them is led by a district collector, and is made up of revenue divisions, taluks and villages.<ref name="a">{{cite web|title=x|url=http://y}}</ref>
 {| class="wikitable"
 |-
 ! Year !! Event
