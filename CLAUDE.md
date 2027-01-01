@@ -243,8 +243,10 @@ translate. PC: no Camera translate; + has files, Create image and Doodle
   reads back, goes on below; filled cells are never written over unless they
   asked for a change. Same for a list in Word or Notepad, added at the end.
   **Fast** (owner's request): a model quiet for 6 s has another asked beside it
-  (`firstToAnswer`), the list brings each town's position, lists are kept for a
-  week, 45 s is the limit. A new empty sheet is made ready meanwhile
+  (`firstToAnswer`), "all the …" copies the names from the list's Wikipedia
+  page (`listPage.js`; two models both forgot Mayiladuthurai), lists are kept a
+  month (`keptLists.js`: in the database, or until a restart without one), 45 s
+  is the limit. A new empty sheet is made ready meanwhile
   (`sheetReady`) and filled with corner keys (`writeFresh`), with no AI step and
   no arrow key per row (each takes 0.1 s). Aim: under 20 s, 8 s the second time.
 - **Holding a conversation** (`chatForThem.js`): "chat with X till it ends" is
