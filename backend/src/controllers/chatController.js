@@ -782,6 +782,7 @@ async function tableOf(req, res) {
   const table = await tableFacts({ about, zone: timeZone, clockText: clockLine(clock) }, {
     ask: (messages, n = 0) => AIOrchestrator.askQuietly("airouter", messages, { airouterModel: models[n % models.length], temperature: 0.1, maxTokens: 8192, signal: control.signal }),
     search: (query) => searchWeb(query, { clock, effort: "quick", question: query }),
+    read: (url) => require("../services/pageReader").readPage(url),
   });
   return successResponse(res, "Table facts", table);
 }

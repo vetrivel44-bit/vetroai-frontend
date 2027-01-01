@@ -99,6 +99,14 @@ test("figures that change are searched, a private list is never made up", async 
   assert.deepEqual(top.rows.map((r) => r[0]), ["Name", "Asha", "Banu"], "a row from an older page is taken out");
   assert.equal(top.missing, 3);
   assert.equal((await tableFacts({ about: "top 5 richest people" }, { ask: ask("[1, 2, 3]"), search })).rows.length, 4, "a check that refuses everything isn't believed");
+  // The page itself has the whole list: it is opened and read from where the ranking begins.
+  const whole = await tableFacts({ about: "top 5 richest people" }, {
+    ask: async (m) => (/RESULTS of a web search[\s\S]*Menu[\s\S]*Divya/.test(input(m)) ? "TOTAL: 5\n| Name | Worth |\n|---|---|\n| Asha | 90 |\n| Banu | 80 |\n| Chitra | 70 |\n| Divya | 60 |\n| Esha | 50 |" : ask("[]")(m)),
+    search: async () => ({ context: "a page", results: [{ url: "https://a.example/old" }, { url: "https://a.example/list" }] }),
+    read: async (url) => (url.endsWith("list") ? { status: "read", title: "The list", text: "Menu. 1. Asha 90 2. Banu 80 3. Chitra 70 4. Divya 60 5. Esha 50" } : { status: "read", text: "nothing of it" }),
+  });
+  assert.equal(whole.rows.length, 6);
+  assert.equal(whole.missing, 0);
   assert.equal(await tableFacts({ about: "names of all my classmates" }, { ask: async () => '{"subject": "classmates", "search": "", "private": true}' }), null);
   assert.equal(await tableFacts({ about: "" }, {}), null);
 });
