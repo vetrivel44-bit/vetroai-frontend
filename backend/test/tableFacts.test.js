@@ -70,6 +70,17 @@ test("TN is read where the person is, and weather comes from the weather service
   assert.match(got.source, /Open-Meteo/);
 });
 
+test("a place the map writes another way is looked up again, and a far-off position is not believed", async () => {
+  const at = { Salem: 11.65, Erode: 11.34 };
+  const calls = [];
+  const weather = async ({ places }) => { calls.push(places); return { at: "now", places: places.map((p) => (at[p.name] ? { name: p.name, found: true, sky: "Fog", lat: at[p.name], lng: 78 } : p.also?.includes("Villupuram") || p.lat ? { name: p.name, found: true, sky: "Clear sky" } : { name: p.name, found: false })) }; };
+  const ask = async (m) => (/^You read/.test(m[0].content) ? "{}" : /^A map/.test(m[0].content)
+    ? '[{"name": "Viluppuram", "spellings": ["Villupuram"]}, {"name": "Theni", "spellings": [], "lat": 10.5, "lng": 77.5}, {"name": "Lost", "lat": 51.5, "lng": 0.1}]' : md(5, ["Salem", "Erode", "Viluppuram", "Theni", "Lost"]));
+  const got = await tableFacts({ about: "weather of five districts" }, { ask, weather });
+  assert.deepEqual(got.rows.slice(1).map((r) => r[1]), ["Fog", "Fog", "Clear sky", "Clear sky", "not found"]);
+  assert.deepEqual(calls[1].map((p) => p.name), ["Viluppuram", "Theni", "Lost"]);
+});
+
 test("figures that change are searched, a private list is never made up", async () => {
   const replies = ['{"subject": "petrol price in each metro city of India today", "search": "petrol price today metro cities India"}', "TOTAL: 2\n| City | Price |\n|---|---|\n| Delhi | 94.77 |\n| Chennai | 100.80 |"];
   const asked = [];

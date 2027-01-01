@@ -35,9 +35,14 @@ test("every place gets its own weather, in order, from its own state", async () 
 
 test("tomorrow is tomorrow's forecast, one place works, and nothing asked is nothing", async () => {
   const r = await w.weatherTable({ day: 1, places: [{ name: "Erode", region: "Tamil Nadu" }] });
-  assert.deepEqual(r.places[0], { name: "Erode", found: true, sky: "Light rain", low: 21, high: 30, rain: 80 });
+  assert.deepEqual(r.places[0], { name: "Erode", found: true, lat: 11.34, lng: 77.72, sky: "Light rain", low: 21, high: 30, rain: 80 });
   assert.equal(r.at, "2027-01-02");
   assert.deepEqual((await w.weatherTable({})).places, []);
+});
+
+test("another spelling, or else a position, finds a place the map writes another way", async () => {
+  const r = await w.weatherTable({ places: [{ name: "Erodu", region: "Tamil Nadu", also: ["Erode"] }, { name: "Viluppuram", region: "Tamil Nadu", lat: 11.94, lng: 79.49 }, { name: "Nowhere", region: "Tamil Nadu", lat: 999, lng: 0 }] });
+  assert.deepEqual(r.places.map((p) => [p.found, p.lat]), [[true, 11.34], [true, 11.94], [false, undefined]]);
 });
 
 test("a weather service that doesn't answer gives no made-up weather", async () => {

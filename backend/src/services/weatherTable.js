@@ -22,12 +22,12 @@ const clean = (text, max = 60) => String(text || "").replace(/[^\p{L}\p{M}\p{N}\
 const bare = (text) => String(text || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^\p{L}\p{M}\p{N}]+/gu, "");
 
 /** A town's place on the map, in the state or country it was named with. */
-async function spotOf(town, region) {
+async function spotOf(town, region, also = []) {
   const key = `${bare(town)}|${bare(region)}`;
   if (spots.has(key)) return spots.get(key);
   const places = region.split(",").map(bare).filter(Boolean);
   const inRegion = (r) => places.length > 0 && places.some((p) => [r.admin1, r.admin2, r.country, r.state].some((a) => a && bare(a) === p));
-  const names = [...new Set([town, town.replace(/\([^)]*\)/g, " ").split(",")[0].trim()])].filter((n) => n.length >= 2);
+  const names = [...new Set([town, town.replace(/\([^)]*\)/g, " ").split(",")[0].trim(), ...also])].filter((n) => n.length >= 2);
   let best = null;
   for (const name of names) {
     const data = await getJson(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(name)}&count=10&language=en&format=json`).catch(() => null);
@@ -61,13 +61,14 @@ const round = (n) => (Number.isFinite(n) ? Math.round(n) : null);
 
 /**
  * `places`: [{ name, town, region }]; `day`: 0 today and now, 1 tomorrow, 2 the
- * day after. Resolves to { at, places: [{ name, found, sky, temp, … }] }, in the same order.
+ * day after; a place may bring `also`, other spellings, and lat and lng for when
+ * the map has none of them. Resolves to { at, places: [{ name, found, sky, temp, … }] }, in the same order.
  */
 async function weatherTable({ places, day } = {}) {
   const asked = (Array.isArray(places) ? places : []).slice(0, MAX_PLACES)
-    .map((p) => ({ name: clean(p?.name), town: clean(p?.town) || clean(p?.name), region: clean(p?.region, 80) })).filter((p) => p.name);
+    .map((p) => ({ name: clean(p?.name), town: clean(p?.town) || clean(p?.name), region: clean(p?.region, 80), also: (Array.isArray(p?.also) ? p.also : []).slice(0, 4).map((n) => clean(n)), at: Math.abs(p?.lat) <= 90 && Math.abs(p?.lng) <= 180 ? { lat: Number(p.lat), lng: Number(p.lng) } : null })).filter((p) => p.name);
   const which = [1, 2].includes(Number(day)) ? Number(day) : 0;
-  const where = await eachOf(asked, AT_ONCE, async (p) => (await spotOf(p.town, p.region)) || (bare(p.town) !== bare(p.name) ? spotOf(p.name, p.region) : null));
+  const where = await eachOf(asked, AT_ONCE, async (p) => (await spotOf(p.town, p.region, p.also)) || (bare(p.town) !== bare(p.name) ? await spotOf(p.name, p.region) : null) || p.at);
   const known = where.map((spot, i) => ({ spot, i })).filter((w) => w.spot);
   const out = asked.map((p) => ({ name: p.name, found: false }));
   let at = "";
@@ -90,7 +91,7 @@ async function weatherTable({ places, day } = {}) {
       at ||= which ? d.time?.[which] || "" : String(c.time || "").replace("T", " ");
       const sky = WEATHER_CODES[code] || "";
       Object.assign(out[part[n].i], {
-        found: true, sky: sky.charAt(0).toUpperCase() + sky.slice(1),
+        found: true, lat: part[n].spot.lat, lng: part[n].spot.lng, sky: sky.charAt(0).toUpperCase() + sky.slice(1),
         ...(which ? {} : { temp: round(c.temperature_2m), feels: round(c.apparent_temperature), humidity: round(c.relative_humidity_2m), wind: round(c.wind_speed_10m) }),
         low: round(d.temperature_2m_min?.[which]), high: round(d.temperature_2m_max?.[which]), rain: round(d.precipitation_probability_max?.[which]),
       });

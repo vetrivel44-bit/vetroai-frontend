@@ -18,11 +18,11 @@ const MAX_ROWS = 300;
 const CONTEXT_MAX = 24_000;
 
 const READ_RULES = `You read a request for a table to fill into a spreadsheet. Reply with one JSON object only: {"subject": "the request in full, clear words", "search": "a web search for the figures, or empty", "private": false}.
-- Name the state and country in "subject" only when the request is about places or prices inside one; never add a country to a world list or to numbers. Read short names, currencies and "all the districts" the way people where the clock is set mean them: with the clock in Asia/Kolkata TN is Tamil Nadu and AP is Andhra Pradesh. Keep every column and number they asked for.
+- Name the state and country in "subject" only when the request is about places or prices inside one; never add a country to a world list or to numbers. Read short names, currencies and "all the districts" the way people where the clock is set mean them: with the clock in Asia/Kolkata TN is Tamil Nadu and AP is Andhra Pradesh. Keep every column and number they asked for, and say whose each figure is: "states with capital and population" is the population of each state, not of its capital.
 - "search" is filled only when the rows need figures or names that change or that you are not sure of (prices, this year's rankings, who holds a post); empty for settled lists, for sums and sequences, and for weather.
 - "private" is true when only the person could know it (their own expenses, their class, their friends).`;
 
-const TABLE_RULES = `You fill in a spreadsheet. Reply with only: first a line "TOTAL: n", how many rows the complete list must have (without the heading row; for an open list the number asked for, or 10), then one Markdown table with a heading row and every row. No other words, no links, no citations, no column of row numbers unless asked for. Never leave rows out, never write a row twice, never write "etc" or "...". Put a figure's year, unit or date in the heading. Settled facts may come from memory; a figure that changes (a price, a rate, a score) comes only from RESULTS when they are given, and is left empty when it isn't there: never make one up.`;
+const TABLE_RULES = `You fill in a spreadsheet. Reply with only: first a line "TOTAL: n", how many rows the complete list must have (without the heading row; for an open list the number asked for, or 10), then one Markdown table with a heading row and every row. No other words, no links, no citations, no column of row numbers unless asked for. Never leave rows out, never write a row twice, never write "etc" or "...". A figure is about what the row is named after, in the first column, unless the heading says whose it is (in a table of states, Population is the state's, never its capital's). Put a figure's year, unit or date in the heading. Settled facts may come from memory; a figure that changes (a price, a rate, a score) comes only from RESULTS when they are given, and is left empty when it isn't there: never make one up.`;
 
 const bare = (text) => String(text || "").toLowerCase().normalize("NFKC").replace(/[^\p{L}\p{M}\p{N}]+/gu, "");
 const WEATHER = /\b(?:weather|temperatures?|humidity|forecast|rain(?:y|ing)?|climate)\b/i;
@@ -122,6 +122,29 @@ async function completeTable(ask, input, { whole = false } = {}) {
 const WEATHER_NOW = ["Weather", "Temperature (°C)", "Feels like (°C)", "Humidity (%)", "Wind (km/h)", "Low today (°C)", "High today (°C)", "Chance of rain (%)"];
 const WEATHER_LATER = ["Weather", "Low (°C)", "High (°C)", "Chance of rain (%)"];
 
+const SPELL_RULES = `A map didn't find these places under the spelling given. Reply with one JSON array only, one object per place, in the same order: [{"name": "as given", "spellings": ["other usual spellings of that town in English, up to 4"], "lat": 0.00, "lng": 0.00}]. lat and lng are where that town is, in degrees; leave them out when you aren't sure.`;
+const km = (a, b) => Math.hypot((a.lat - b.lat) * 111, (a.lng - b.lng) * 111 * Math.cos((a.lat * Math.PI) / 180));
+/** The weather of a list, the places a map writes another way ("Viluppuram", Villupuram) looked up once more. */
+async function weatherOf(places, day, { weather, say }) {
+  const found = await weather({ day, places });
+  const lost = places.filter((_, i) => found?.places?.[i] && !found.places[i].found);
+  const known = (found?.places || []).filter((p) => p.found);
+  if (!lost.length || lost.length > 40 || !known.length) return found;
+  let hints = [];
+  try { hints = JSON.parse(/\[[\s\S]*\]/.exec(await say(SPELL_RULES, lost.map((p) => [p.name, p.town, p.region].filter(Boolean).join(", ")).join("\n"), 1))?.[0] || "[]"); } catch { return found; }
+  const again = lost.map((p, i) => {
+    const hint = (Array.isArray(hints) && (hints.find((h) => bare(h?.name) === bare(p.name)) || (hints.length === lost.length && hints[i]))) || {};
+    const spot = { lat: Number(hint.lat), lng: Number(hint.lng) };
+    // A position from a model counts only among the others of the list.
+    const near = hint.lat && hint.lng && known.some((k) => Number.isFinite(k.lat) && km(k, spot) < 150);
+    return { ...p, also: (Array.isArray(hint.spellings) ? hint.spellings : []).slice(0, 4), ...(near ? spot : {}) };
+  });
+  if (!again.some((p) => p.also.length || p.lat)) return found;
+  const more = await weather({ day, places: again }).catch(() => null);
+  const byName = new Map((more?.places || []).filter((p) => p.found).map((p) => [p.name, p]));
+  return { ...found, places: found.places.map((p) => (p.found ? p : byName.get(p.name) || p)) };
+}
+
 const within = (work, ms) => {
   let timer;
   return Promise.race([work, new Promise((_, reject) => { timer = setTimeout(() => reject(new Error("took too long")), ms); })]).finally(() => clearTimeout(timer));
@@ -152,7 +175,7 @@ async function tableFacts({ about, zone = "", clockText = "" } = {}, { ask, sear
   if (isWeather(wanted)) {
     const list = await completeTable(askTable, `The list of places for this spreadsheet: ${subject}. Columns, exactly three: the name as the spreadsheet should show it, then its main town or headquarters (that is where the weather is looked up), then the state and country, like "Tamil Nadu, India". The weather itself is added later: leave it out.`, { whole: WHOLE.test(wanted) });
     const day = weatherDay(wanted);
-    const found = list && await weather({ day, places: list.rows.map(([name, town, region]) => ({ name, town: town || name, region: region || "" })) });
+    const found = list && await weatherOf(list.rows.map(([name, town, region]) => ({ name, town: town || name, region: region || "" })), day, { weather, say });
     if (found?.places?.some((p) => p.found)) {
       const columns = day ? WEATHER_LATER : WEATHER_NOW;
       const values = (p) => (day ? [p.sky, p.low, p.high, p.rain] : [p.sky, p.temp, p.feels, p.humidity, p.wind, p.low, p.high, p.rain]);
