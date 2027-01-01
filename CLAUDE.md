@@ -242,6 +242,11 @@ translate. PC: no Camera translate; + has files, Create image and Doodle
   person's time zone). `write_table` checks that the cells are empty, pastes,
   reads back, goes on below; filled cells are never written over unless they
   asked for a change. Same for a list in Word or Notepad, added at the end.
+  **Fast** (owner's request): a model quiet for 6 s has another asked beside it
+  (`firstToAnswer`), the list brings each town's position, lists are kept for a
+  week, 45 s is the limit. A new empty sheet is made ready meanwhile
+  (`sheetReady`) and filled with corner keys (`writeFresh`), with no AI step and
+  no arrow key per row (each takes 0.1 s). Aim: under 20 s, 8 s the second time.
 - **Holding a conversation** (`chatForThem.js`): "chat with X till it ends" is
   not one message. It waits for replies without calling the model
   (`waitForNews`, 15 minutes), answers each once, is friendly or respectful by

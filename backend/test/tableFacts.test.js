@@ -119,6 +119,17 @@ test("figures that change are searched, a private list is never made up", async 
   assert.equal(await tableFacts({ about: "" }, {}), null);
 });
 
+test("names in only one of two lists are judged when there are too many", async () => {
+  const names = ["Bidar", "Gadag", "Hassan", "Kolar"];
+  const ask = async (_t, n) => md(5, [...names, n ? "Vijayanagara" : "Chikkodi"]);
+  let doubted;
+  const got = await completeTable(ask, "all the districts", { whole: true, judge: async (_i, list, room) => { doubted = [list, room]; return ["Vijayanagara"]; } });
+  assert.deepEqual(doubted, [["Chikkodi", "Vijayanagara"], 1]);
+  assert.deepEqual(got.rows.map((r) => r[0]), [...names, "Vijayanagara"]);
+  const unjudged = await completeTable(ask, "all the districts", { whole: true, judge: async () => { throw new Error("slow"); } });
+  assert.equal(unjudged.rows.length, 5);
+});
+
 test("a model that is quiet has another asked beside it, and the first answer counts", async () => {
   const asked = [];
   const text = await firstToAnswer((_m, n) => { asked.push(n); return n === 0 ? new Promise(() => {}) : Promise.resolve("second"); }, [], 0, 20);

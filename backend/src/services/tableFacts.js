@@ -100,7 +100,7 @@ function fromAToZ(rows) {
 }
 
 /** A complete list. `ask(input, n)` resolves to a model's reply. null when there is none. */
-async function completeTable(ask, input, { whole = false, tries = MAX_ASKS } = {}) {
+async function completeTable(ask, input, { whole = false, tries = MAX_ASKS, judge = null } = {}) {
   const listOf = async (text, n) => {
     const got = readTable(await ask(text, n));
     return got.rows.length > 1 ? { heading: got.rows[0], rows: withoutRepeats(got.rows.slice(1)).slice(0, MAX_ROWS), total: Math.min(got.total, MAX_ROWS) } : null;
@@ -120,7 +120,16 @@ async function completeTable(ask, input, { whole = false, tries = MAX_ASKS } = {
       const total = Math.max(best.total, isList(best.rows) ? less.total : 0);
       // More than either says there are: one of them has names that don't belong.
       const both = joined(best.rows, less.rows);
-      best = { ...best, total, rows: both.length <= total ? both : best.rows };
+      let rows = both.length <= total ? both : best.rows;
+      // Which ones: Karnataka had "Chikkodi" and not Vijayanagara.
+      if (both.length > total && judge && isList(both)) {
+        const inBoth = (r) => joined(less.rows, [r]).length === less.rows.length && joined(best.rows, [r]).length === best.rows.length;
+        const doubted = both.filter((r) => !inBoth(r));
+        const right = await judge(input, doubted.map((r) => r[0]), total - (both.length - doubted.length)).catch(() => null);
+        const chosen = right?.length ? both.filter((r) => inBoth(r) || right.some((name) => bare(name) === bare(r[0]))) : [];
+        if (chosen.length >= best.rows.length && chosen.length <= total) rows = chosen;
+      }
+      best = { ...best, total, rows };
     }
   }
   while (!best && n < MAX_ASKS) best = await listOf(input, n++).catch(() => null);
@@ -187,6 +196,7 @@ const WEATHER_NOW = ["Weather", "Temperature (°C)", "Feels like (°C)", "Humidi
 const WEATHER_LATER = ["Weather", "Low (°C)", "High (°C)", "Chance of rain (%)"];
 
 const SPELL_RULES = `A map didn't find these places under the spelling given. Reply with one JSON array only, one object per place, in the same order: [{"name": "as given", "spellings": ["other usual spellings of that town in English, up to 4"], "lat": 0.00, "lng": 0.00}]. lat and lng are where that town is, in degrees; leave them out when you aren't sure.`;
+const JUDGE_RULES = `Two lists of the same thing differ in a few names. Some of them belong in the official list as it is today, others don't (an old or a proposed one, a town that isn't one, another name of one that is in it already). Reply with only a JSON array of the names that belong, spelled as given.`;
 const MIXED_RULES = `A table was written from web search RESULTS. Find the rows that don't belong: a figure taken from an older page or an earlier year than the other rows, a person who has died in a list of people today, a row RESULTS says nothing about, a figure that isn't in RESULTS, the same thing twice. Compare the dates of the pages. Reply with only a JSON array of the row numbers to take out, like [11, 12], or [].`;
 const degrees = (text) => /^-?\d{1,3}(?:\.\d+)?$/.test(String(text || "").trim());
 const km = (a, b) => Math.hypot((a.lat - b.lat) * 111, (a.lng - b.lng) * 111 * Math.cos((a.lat * Math.PI) / 180));
@@ -238,7 +248,8 @@ async function tableFacts({ about, zone = "", clockText = "" } = {}, { ask, sear
   const before = fromKept(key);
   if (before && !inWeather) return before;
   const askTable = (input, n) => say(TABLE_RULES, `${input}${clock}${SHORT_NAMES}`, n);
-  const memory = (subject) => completeTable(askTable, `The spreadsheet to fill in: ${subject}`, { whole: WHOLE.test(wanted) });
+  const judge = async (input, names, room) => JSON.parse(/\[[\s\S]*\]/.exec(await say(JUDGE_RULES, `${input}${clock}${SHORT_NAMES}\n\nNames in only one of the lists: ${names.join(", ")}.${room > 0 ? ` About ${room} of these should belong.` : ""}`, 1, 8_000, 3_000))?.[0] || "null");
+  const memory = (subject) => completeTable(askTable, `The spreadsheet to fill in: ${subject}`, { whole: WHOLE.test(wanted), judge });
   // Settled facts are written while the request is still being read; that is
   // thrown away when it turns out to need a search.
   const early = !inWeather && !CHANGES.test(wanted) ? memory(wanted).catch(() => null) : null;
@@ -254,7 +265,7 @@ async function tableFacts({ about, zone = "", clockText = "" } = {}, { ask, sear
   let result = null;
   let listMs = 0;
   if (inWeather) {
-    const list = before || await completeTable(askTable, `The list of places for this spreadsheet: ${subject}. Columns, exactly four: the name as the spreadsheet should show it | Town: its main town or headquarters, left empty when it has the same name | Lat | Lng: where that town is, in degrees with two decimals. The weather itself is added later: leave it out. Count them one by one from A to Z before you write TOTAL, the newest ones too.`, { whole: WHOLE.test(wanted) });
+    const list = before || await completeTable(askTable, `The list of places for this spreadsheet: ${subject}. Columns, exactly four: the name as the spreadsheet should show it | Town: its main town or headquarters, left empty when it has the same name | Lat | Lng: where that town is, in degrees with two decimals. The weather itself is added later: leave it out. Count them one by one from A to Z before you write TOTAL, the newest ones too.`, { whole: WHOLE.test(wanted), judge });
     listMs = Date.now() - started;
     if (list?.sure && !before && list.rows.length >= list.total) keep(key, list, LIST_KEPT_MS);
     const day = weatherDay(wanted);
