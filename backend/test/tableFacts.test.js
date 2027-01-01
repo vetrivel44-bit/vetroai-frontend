@@ -89,15 +89,15 @@ test("figures that change are searched, a private list is never made up", async 
   assert.deepEqual(got.rows, [["City", "Price"], ["Delhi", "94.77"], ["Chennai", "100.80"], ["Kochi", ""]]);
   assert.match(asked[1], /only from RESULTS/);
   assert.equal(got.source, "ndtv.com");
-  // "Top 3" and the page had two: the whole list is looked for once, and what is missing is told.
-  const queries = [];
+  // "Top 4" and the pages had two: two it is, and what is missing is told.
+  let searches = 0;
   const top = await tableFacts({ about: "top 4 richest people" }, {
-    ask: async (m) => (/^You read/.test(m[0].content) ? '{"subject": "top 4 richest people", "search": "richest people"}' : `TOTAL: 4\n| Name | Worth |\n|---|---|\n| Asha | 9 |\n| Banu | 8 |${/second page/.test(input(m)) ? "\n| Chitra | 7 |" : ""}`),
-    search: async (q) => { queries.push(q); return { context: queries.length > 1 ? "second page" : "first page", results: [] }; },
+    ask: async (m) => (/^You read/.test(m[0].content) ? '{"subject": "top 4 richest people", "search": "richest people"}' : "TOTAL: 4\n| Name | Worth |\n|---|---|\n| Asha | 9 |\n| Banu | 8 |"),
+    search: async () => { searches++; return { context: "a page", results: [] }; },
   });
-  assert.deepEqual(queries, ["richest people", "richest people full list 4"]);
-  assert.equal(top.rows.length, 4);
-  assert.equal(top.missing, 1);
+  assert.equal(searches, 1);
+  assert.equal(top.rows.length, 3);
+  assert.equal(top.missing, 2);
   assert.equal(await tableFacts({ about: "names of all my classmates" }, { ask: async () => '{"subject": "classmates", "search": "", "private": true}' }), null);
   assert.equal(await tableFacts({ about: "" }, {}), null);
 });
