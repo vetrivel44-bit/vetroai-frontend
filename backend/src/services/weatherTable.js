@@ -37,7 +37,9 @@ const clean = (text, max = 60) => String(text || "").replace(/[^\p{L}\p{M}\p{N}\
 const bare = (text) => String(text || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^\p{L}\p{M}\p{N}]+/gu, "");
 
 const near = (a, b) => Math.hypot((a.lat - b.lat) * 111, (a.lng - b.lng) * 111 * Math.cos((a.lat * Math.PI) / 180));
-const NEAR_KM = 60;
+// The position is a model's, and sometimes 80 km off (Coimbatore had Karur's
+// weather): a town of that name in the same part of the country is the one.
+const NEAR_KM = 250;
 const FIND_MS = 2500; // how long the map may take for a place whose position is known roughly
 
 /** The town of that name nearest to `at`, or `at` itself when the map writes it another way or is slow. */
