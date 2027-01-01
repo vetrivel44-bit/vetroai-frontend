@@ -213,10 +213,13 @@ translate. PC: no Camera translate; + has files, Create image and Doodle
 - **Chess is played by an engine, not the model** (owner's request: fast, and
   win on a clock; `chessPlayer.js`): the model only gets to the board and
   replies `play_chess` with its edges, colour, position and clock. The squares
-  are then read from the picture here, Stockfish (lite) picks the move and two
+  are then read from the picture here, Stockfish 19 picks the move (the full one, as the owner asked; the lite one only until its 95 MB are loaded, so a clock never waits) and two
   clicks play it, 1 to 2 s a move, until the game ends or the board fits no
-  legal move. Against the computer only: chess sites close the accounts of
-  people who use an engine on real players, so such a game is refused.
+  legal move. Against the computer, with
+  the user or a friend (lichess gives a link to join), and for now with anyone
+  online: `PLAYS_ANYONE` is the owner's testing switch, **to be set to false
+  before real users come** (chess sites close accounts for it). Rated games
+  against people are always refused (`chessRefusal`).
 - **Chosen well** (owner's request, `bestChoice.js`): a bus, hotel or product is
   taken only after its rating and what people wrote were looked at (`reviewed`
   in the reply; `reviewCheck` holds the button back until then, and warns once
@@ -263,6 +266,9 @@ translate. PC: no Camera translate; + has files, Create image and Doodle
   work starts, and only for "nearest" or "near me" (`asksHere`), never for a
   task from the phone.
 - **Nearest boarding point:** `POST /api/maps/nearest` (`nearestPlaces.js`) measures it.
+- **An answer goes back to the computer that asked** (`answerTarget`), also
+  with "Any computer" chosen and two PCs on. A game to play is always a screen
+  job (`isChessRequest`), never left to the judge.
 - **One chat:** every Dispatch task runs in the "Dispatch" chat
   (`dispatchTask`); an answer to `needs`, or a correction, carries the same job
   on (`carriedOnGoal`).

@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import {
-  DOC_TEXT_BYTES, ONLINE_WINDOW_MS, clipToBytes, describeDispatch, deviceLabel, formatAgo, isOnline, nextQueued, orphanedRuns, summarizeForPhone, toDispatchUpdate,
+  DOC_TEXT_BYTES, ONLINE_WINDOW_MS, answerTarget, clipToBytes, describeDispatch, deviceLabel, formatAgo, isOnline, nextQueued, orphanedRuns, summarizeForPhone, toDispatchUpdate,
 } from "../src/lib/dispatchCore.js";
 
 const NOW = 1_800_000_000_000;
@@ -12,6 +12,16 @@ test("a computer is online only while it accepts tasks and was heard from recent
   assert.equal(isOnline({ accepting: true, lastSeen: NOW - ONLINE_WINDOW_MS - 1 }, NOW), false);
   assert.equal(isOnline({ accepting: false, lastSeen: NOW }, NOW), false);
   assert.equal(isOnline(null, NOW), false);
+});
+
+test("an answer goes back to the computer that asked", () => {
+  const devices = [{ id: "home", accepting: true, lastSeen: NOW }, { id: "work", accepting: true, lastSeen: NOW }];
+  const asked = { id: "b", status: "failed", needs: "open the link, then say joined", claimedBy: "home", createdAt: NOW - 60_000, finishedAt: NOW - 30_000 };
+  assert.equal(answerTarget([{ id: "a", status: "done", claimedBy: "work", createdAt: 1 }, asked], "any", devices, NOW), "home");
+  assert.equal(answerTarget([asked], "work", devices, NOW), "work", "a computer they picked stays picked");
+  assert.equal(answerTarget([{ ...asked, needs: "" }], "any", devices, NOW), "any");
+  assert.equal(answerTarget([asked], "any", [devices[1]], NOW), "any", "it has gone offline");
+  assert.equal(answerTarget([], "any", devices, NOW), "any");
 });
 
 test("computers get a plain name", () => {

@@ -44,7 +44,7 @@ import { SCREEN_TABS, tabsNote,
 } from "../../lib/ownBrowser";
 import { NOTE_INSTRUCTIONS, loopWatch, noteBook } from "../../lib/loopWatch";
 import { reviewCheck, reviewInstructions, seatInstructions } from "../../lib/bestChoice";
-import { chessNote, CHESS_INSTRUCTIONS, fullFen, isChessJob, playChess } from "../../lib/chessPlayer";
+import { chessNote, chessRefusal, chessInstructions, engineFor, fullFen, isChessJob, playChess } from "../../lib/chessPlayer";
 import AgentPointer from "./AgentPointer";
 import { steadySleep } from "../../lib/steadyTimer";
 import { BOOKING_CHECK, EXACT_INSTRUCTIONS, isBookingJob, wrongSeat } from "../../lib/exactBooking";
@@ -190,8 +190,9 @@ async function prepareScreenshotForModel(dataUrl) {
 
 // The board on the screen, played by the chess engine (lib/chessPlayer.js).
 // Resolves to what the AI is told about it.
-async function chessOnScreen({ action, seenAt, own, look, hands, signal, onMove, onLook }) {
-  const [{ Chess }, { stockfishMove, stopStockfishPondering }] = await Promise.all([import("chess.js"), import("../../utils/stockfish")]);
+async function chessOnScreen({ action, seenAt, own, look, hands, signal, onMove, onLook, onEngine }) {
+  const [{ Chess }, { stockfishMove, stopStockfishPondering }, { getFullEngineStatus }] = await Promise.all([import("chess.js"), import("../../utils/stockfish"), import("../../utils/stockfishFull")]);
+  const used = { full: 0, lite: 0 };
   const me = /black/i.test(String(action.me)) ? "black" : "white";
   const edges = (Array.isArray(action.board) ? action.board : []).map(Number);
   if (edges.length !== 4 || edges.some(n => !Number.isFinite(n))) return 'Give "board" as [left, top, right, bottom] on the 0-1000 grid';
@@ -223,8 +224,13 @@ async function chessOnScreen({ action, seenAt, own, look, hands, signal, onMove,
       chess, me, look: picture, click, onMove, stopped: () => signal.aborted, sleep: steadySleep,
       board: (img) => [edges[0] * img.width / GRID, edges[1] * img.height / GRID, edges[2] * img.width / GRID, edges[3] * img.height / GRID],
       clock: Number(action.clock) > 0 ? Math.max(1, Number(action.clock) - (Date.now() - seenAt) / 1000) : null,
-      think: (game, movetime) => stockfishMove(game, { movetime, signal, gameSeed, ponder: true }),
+      think: async (game, movetime) => {
+        const best = await stockfishMove(game, { movetime, signal, gameSeed, engine: engineFor(getFullEngineStatus().state), ponder: true });
+        if (best) used[best.engine]++;
+        return best;
+      },
     });
+    if (used.full + used.lite) onEngine(used.full >= used.lite ? "Stockfish 19, full strength" : "Stockfish 19, small version while the full one loaded");
     return chessNote(result, chess, me);
   } finally {
     stopStockfishPondering();
@@ -1102,7 +1108,7 @@ export default function ComputerUI({ onClose, onUpgrade, memories = [] }) {
     let otherSeats = 0;
     let chessTurns = 0;
     // Its download is done by the time the board is on the screen.
-    if (isChessJob(goal)) import("../../utils/stockfish").then(m => m.warmUpStockfish("lite")).catch(() => {});
+    if (isChessJob(goal)) import("../../utils/stockfish").then(m => { m.warmUpStockfish("lite"); m.warmUpStockfish("full"); }).catch(() => {});
     const reviewsSeen = reviewCheck(goal);
     const careful = carefulSteps(goal, { check: isBookingJob(goal) ? BOOKING_CHECK : "", official: isOfficialJob(goal) });
     let heldBack = 0;
@@ -1345,7 +1351,7 @@ export default function ComputerUI({ onClose, onUpgrade, memories = [] }) {
           ...(templeUrls.length ? [templeNote(templeUrls)] : []),
           ...(own || wantsPlace(goal) ? [NEAREST_INSTRUCTIONS] : []),
           ...situationNotes(goal),
-          isChessJob(goal) ? CHESS_INSTRUCTIONS : "",
+          isChessJob(goal) ? chessInstructions(goal) : "",
           recentLog.length
             ? `${skippedCount ? `(${skippedCount} earlier step${skippedCount > 1 ? "s" : ""} omitted)\n` : ""}Most recent actions:\n${recentLog.map((line, i) => `${skippedCount + i + 1}. ${line}`).join("\n")}`
             : "No actions taken yet — this is the first step.",
@@ -1600,8 +1606,9 @@ export default function ComputerUI({ onClose, onUpgrade, memories = [] }) {
 
         // Chess: the engine plays it from here, a move in a second or less.
         if (action.action === "play_chess") {
-          if (/person|human|player/i.test(String(action.opponent || ""))) {
-            outcome = { kind: "failed", summary: "This game is against a real person. Chess sites close the accounts of people who let a computer play for them, so I didn't.", needs: "say “play the computer” and I'll win that one" };
+          const refusal = chessRefusal(action, goal);
+          if (refusal) {
+            outcome = { kind: "failed", ...refusal };
             continue;
           }
           said.push("Playing chess");
@@ -1614,6 +1621,7 @@ export default function ComputerUI({ onClose, onUpgrade, memories = [] }) {
               said[said.length - 1] = `Played chess: ${Math.ceil(moves.length / 2)} moves`;
               setAgentView(prev => (prev ? { ...prev, action: text } : prev));
             },
+            onEngine: (name) => { said[said.length - 1] += ` (${name})`; },
             onLook: (image) => setAgentView(prev => (prev ? { ...prev, screenshot: image, target: null } : prev)),
           }).catch((error) => {
             if (isControlStopped(error) || controller.signal.aborted) throw new DOMException("Stopped", "AbortError");
@@ -1622,6 +1630,8 @@ export default function ComputerUI({ onClose, onUpgrade, memories = [] }) {
           if (controller.signal.aborted) throw new DOMException("Stopped", "AbortError");
           log[log.length - 1] += `. ${note}`;
           if (/YOU WON/.test(note)) said[said.length - 1] += ", and won by checkmate";
+          // A person may think for minutes: only turns that got nowhere count.
+          if (/^Played/.test(note)) chessTurns = 0;
           if (++chessTurns > 14 && !/YOU WON|Checkmate|draw/i.test(note)) outcome = { kind: "failed", summary: "I couldn't follow the board well enough to finish the game." };
           continue;
         }

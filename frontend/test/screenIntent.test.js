@@ -12,6 +12,7 @@ test("asks to work the computer go to the screen agent", () => {
     "type hello world in notepad", "search for cats in chrome", "close all chrome tabs", "turn up the volume", "mute the sound",
     "check my gmail on this laptop", "open calculator", "switch to excel", "book a bus ticket from chennai to bangalore tomorrow on redbus",
     "open whatsapp and send hi to mom",
+    "play chess with me", "play a chess game with my friend, 5 minutes", "win a 3 min chess game", "chess with me",
     "send a mail to ravi@gmail.com saying hello",
     "switch mail id to me@gmail.com and send a mail to you@yahoo.com saying I will come",
     "search ravi on whatsapp and send I'll be late",

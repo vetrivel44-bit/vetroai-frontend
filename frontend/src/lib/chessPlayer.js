@@ -5,21 +5,64 @@
 // once ("play_chess"). From there the board is read here, from the picture:
 // which squares are empty, and which have a white or a black piece. With the
 // position known before, that is enough to know the move that was played.
-// Stockfish (the one in Chess Arena) finds the answer, and two clicks play it.
+// Stockfish (the full one, as in Chess Arena's Master) finds the answer, and two clicks play it.
 // It works on any site or app, in VetroAI's own browser and on the screen.
 
 const FILES = "abcdefgh";
 const EMPTY = ".";
 const START = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR";
 
+/**
+ * TESTING ONLY (owner's choice while VetroAI has no real users): the engine
+ * may also play people who don't know it is one. Set this to false before real
+ * users come: chess sites close the accounts of people who do this.
+ */
+export const PLAYS_ANYONE = true;
+
 /** For the step prompt, when the goal is a game of chess. */
-export const CHESS_INSTRUCTIONS = `CHESS. You don't choose or click the moves: a fast chess engine does. Your part is only to get to the board and hand it over.
-- Play against the COMPUTER (a bot). Unless they named a level, take the one offered. Choose the time they asked for. Start the game. Never start or join a game against a real person online: chess sites close the accounts of people who use an engine there, and it isn't fair to the other player.
+const chessText = (WHO) => `CHESS. You don't choose or click the moves: a fast chess engine does. Your part is only to get to the board and hand it over.
+${WHO}
 - As soon as the board is on the screen and the game has begun, reply {"action": "play_chess", "board": [x1, y1, x2, y2], "me": "white", "turn": "white", "opponent": "computer", "fen": "${START}", "clock": 180}
-  "board": the left, top, right and bottom edge of the 64 squares only (not the frame, the names or the clocks), on the 0-1000 grid, as exactly as you can. "me": the colour you play, the one at the bottom. "turn": whose move it is now. "opponent": "computer" or "person". "fen": where the pieces are now, from the 8th rank to the 1st, as in FEN. "clock": the seconds left on your own clock, or null when there is none.
+  "board": the left, top, right and bottom edge of the 64 squares only (not the frame, the names or the clocks), on the 0-1000 grid, as exactly as you can. "me": the colour you play, the one at the bottom. "turn": whose move it is now. "opponent": "computer" or "person" (add "rated": true when the screen says the game is rated). "fen": where the pieces are now, from the 8th rank to the 1st, as in FEN. "clock": the seconds left on your own clock, or null when there is none.
 - It plays on until the game ends or something is in the way, and tells you. Then look: close what is in the way and send "play_chess" again with the position as it is now, or finish when the result is shown.`;
 
+const PLAY_BOT = `- Play the COMPUTER (a bot), not a person. Unless they named a level, take the one offered. Choose the time they asked for. Start the game.
+- Never join the queue for a stranger: the other player wouldn't know they face an engine, and chess sites close accounts for it. If they asked for that, play the computer and say so in the summary.`;
+const PLAY_THEM = `- This game is between YOU and the user, or a friend who knows it is you. Do NOT choose "play the computer", and never join the queue for a stranger. If they gave a link, open it and join. If a game with them is on the screen already, play your side.
+- Otherwise use the site's "Challenge a friend" (or "Play a friend"): the time they asked for, unrated (casual). It gives a link for the other player. Then reply {"action": "done", "success": false, "summary": "The game is ready.", "needs": "open <the whole link, exactly as shown> on your phone or in another browser, then tell me: joined"}. When they have said they joined, look at the screen and play.`;
+const PLAY_ANYONE = `- They want a game against a person online. Find one the site's usual way (lichess: "Create lobby game", then casual, any side), with the time they asked for, or 5 minutes. Only an unrated (casual) game: never a rated one, so nobody loses rating points to an engine. No account is needed on lichess; don't sign in or sign up. Wait until someone has joined and the board shows a game, then play. "opponent" is "person".`;
+export const chessInstructions = (goal, anyone = PLAYS_ANYONE) => chessText(knowsItsVetro(goal) ? PLAY_THEM : anyone && wantsPerson(goal) ? PLAY_ANYONE : PLAY_BOT);
+
+/** Asked to play a game, not about the game ("how to play chess", "make a chess game"). */
+export const isChessRequest = (text = "") => /\b(?:play|win|join|start)\b[\s\S]{0,50}\bchess\b|\bchess\b[\s\S]{0,30}\b(?:with|against|vs\.?)\s/i.test(String(text))
+  && !/\b(?:how (?:to|do|does|can|many)|rules?|tips|teach|explain|what|why|who|which|write|make|build|create|code|design|essay|notes|history|tournament|championship)\b/i.test(String(text));
+
 export const isChessJob = (goal = "") => /\bchess\b/i.test(String(goal)) && /\b(?:play|win|beat|game|match|bot|against|move|minutes?|min|blitz|bullet|rapid)\b/i.test(String(goal));
+
+// The person who knows it is VetroAI: the user, or someone they name.
+const KNOWN = /\b(?:with|against|vs\.?|versus|beat|challenge|invite|play)\s+(?:me|myself|us|(?:my|a|the|one of my)\s+(?:own\s+)?(?:best\s+)?(?:friends?|brother|sister|dad|father|mom|mum|mother|son|daughter|cousin|uncle|aunt|wife|husband|teacher|coach|student|classmate|colleague|family|other (?:account|phone|laptop)))\b|\bfriends?\b|\b(?:it'?s|it is|that'?s|i'?m|i am|i'?ll be) (?:just |only )?(?:me|playing|the other (?:player|side|person))\b|\b(?:they|he|she|both|we)(?: all| both)? (?:already )?(?:know|knows|agreed|agree)\b/i;
+const NOT_KNOWN = /\b(?:strangers?|random(?:ly)?|anyone|anybody|someone online|online (?:players?|opponents?|people)|(?:they|he|she) (?:don'?t|doesn'?t|do not|does not) know|not (?:a |my )?friend|(?:isn'?t|not) me|without (?:them|him|her) knowing)\b/i;
+
+/** May the engine play this person? The last thing they said about it counts. */
+export function knowsItsVetro(goal = "") {
+  const parts = String(goal).split("(They have since said:").reverse();
+  for (const part of parts) {
+    if (NOT_KNOWN.test(part)) return false;
+    if (KNOWN.test(part)) return true;
+  }
+  return false;
+}
+
+/** Did they ask for a game against a person, whoever it is? */
+export const wantsPerson = (goal = "") => /\b(?:humans?|(?:real|random|other|online|unknown) (?:person|people|players?|users?|opponents?|humans?)|strangers?|everyone|anyone|anybody|someone|somebody|online)\b/i.test(String(goal));
+
+/** Why a game isn't played, as { summary, needs }, or null when it may be. */
+export function chessRefusal(action, goal, anyone = PLAYS_ANYONE) {
+  if (!/person|human|player|friend|user/i.test(String(action?.opponent || ""))) return null;
+  if (!anyone && !knowsItsVetro(goal)) return { summary: "This game is against a real person, and I don't know whether they know they're playing an AI.", needs: "if it's you, or a friend who knows, tell me “it's me” or “they know” and I'll play" };
+  if (action.rated === true || action.rated === "true") return { summary: "This is a rated game. Chess sites close accounts when a chess engine plays rated games against people.", needs: "start an unrated (casual) game instead, then say “go on”" };
+  return null;
+}
 
 // ─── Reading the board ──────────────────────────────────────────────────────
 
@@ -196,8 +239,8 @@ export function justBegun(img, board, me, turn, make) {
 
 /** How long to think, in ms: never so long that the clock could run out. */
 export function thinkFor(secondsLeft) {
-  if (secondsLeft === null || !Number.isFinite(secondsLeft)) return 500;
-  return Math.round(Math.max(40, Math.min(350, (secondsLeft * 1000) / 150 - 100)));
+  if (secondsLeft === null || !Number.isFinite(secondsLeft)) return 1000;
+  return Math.round(Math.max(40, Math.min(700, (secondsLeft * 1000) / 150 - 100)));
 }
 
 // ─── Playing ────────────────────────────────────────────────────────────────
@@ -303,6 +346,13 @@ export async function playChess({ chess, me, board: guess, clock = null, look, c
   }
   return end("stopped");
 }
+
+/**
+ * The engine for the next move: the full Stockfish (its big network, 95 MB,
+ * kept after the first download) once it is loaded. Until then the small one
+ * plays, so a running clock never waits for a download.
+ */
+export const engineFor = (fullState) => (fullState === "ready" ? "full" : "lite");
 
 /** What the AI is told afterwards, for its next look. */
 export function chessNote(result, chess, me) {

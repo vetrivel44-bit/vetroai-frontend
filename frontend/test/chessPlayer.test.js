@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { Chess } from "chess.js";
-import { chessNote, findBoard, fullFen, isChessJob, learn, looks, moveSeen, playChess, readSquares, settleOn, squareAt, indexOf, thinkFor } from "../src/lib/chessPlayer.js";
+import { chessInstructions, PLAYS_ANYONE, wantsPerson, chessNote, chessRefusal, engineFor, findBoard, fullFen, isChessJob, isChessRequest, knowsItsVetro, learn, looks, moveSeen, playChess, readSquares, settleOn, squareAt, indexOf, thinkFor } from "../src/lib/chessPlayer.js";
 import { parseAgentAction } from "../src/lib/screenAgent.js";
 import { isOwnBrowserJob, startPage } from "../src/lib/ownBrowser.js";
 
@@ -120,8 +120,11 @@ test("says so when the position was read wrongly or the board is covered", async
 });
 
 test("never thinks so long that the clock runs out", () => {
-  assert.equal(thinkFor(null), 500);
-  assert.equal(thinkFor(600), 350);
+  assert.equal(thinkFor(null), 1000);
+  assert.equal(thinkFor(600), 700);
+  assert.ok(thinkFor(60) <= 300);
+  assert.equal(engineFor("downloading"), "lite");
+  assert.equal(engineFor("ready"), "full");
   assert.equal(thinkFor(30), 100);
   assert.equal(thinkFor(5), 40);
 });
@@ -143,4 +146,40 @@ test("a game of chess goes to VetroAI's own browser, against the computer", () =
 test("an action written as tags is still an action", () => {
   assert.deepEqual(parseAgentAction('<invoke_root> <parameter name="action">play_chess</parameter> <parameter name="board">[47, 70, 578, 920]</parameter> <parameter name="me">black</parameter></invoke>'), { action: "play_chess", board: [47, 70, 578, 920], me: "black" });
   assert.equal(parseAgentAction("I would click the button"), null);
+});
+
+test("with PLAYS_ANYONE off, plays the user or a friend who knows, never a stranger; never a rated game", () => {
+  for (const goal of ["play chess with me, 5 minutes", "play a chess game against my friend", "play chess against a human\n(They have since said: \"it's me\". Carry on from where it stopped.)", "play chess against someone online\n(They have since said: \"they know\". Carry on from where it stopped.)"]) {
+    assert.equal(knowsItsVetro(goal), true, goal);
+    assert.equal(chessRefusal({ opponent: "person" }, goal, false), null);
+    assert.match(chessRefusal({ opponent: "person", rated: true }, goal).summary, /rated/);
+  }
+  for (const goal of ["play chess for me and win", "win this chess game for me against a human", "play chess with random people online", "play chess with my friend\n(They have since said: \"no, a stranger\". Carry on from where it stopped.)", "play chess against a guy, he doesn't know"]) {
+    assert.equal(knowsItsVetro(goal), false, goal);
+    assert.match(chessRefusal({ opponent: "person" }, goal, false).needs, /it's me/);
+  }
+  assert.equal(chessRefusal({ opponent: "computer" }, "play chess and win"), null);
+  assert.match(chessInstructions("play chess with me"), /Challenge a friend/);
+  assert.match(chessInstructions("play chess and win"), /Play the COMPUTER/);
+  assert.equal(isOwnBrowserJob("play chess with my friend"), true);
+  assert.match(startPage("play chess with me"), /lichess\.org\/\?any#friend/);
+  assert.match(startPage("play chess and win for me"), /play\/computer/);
+});
+
+test("only a game to play is a chess request, not a question about chess", () => {
+  for (const q of ["play chess with me", "vetro join my friend's chess game", "chess against my friend 10 min"]) assert.equal(isChessRequest(q), true, q);
+  for (const q of ["how to play chess", "explain the rules of chess", "make a chess game in html", "who won the chess world cup", "write an essay about chess with examples", "play music"]) assert.equal(isChessRequest(q), false, q);
+});
+
+test("while testing, it plays anyone they ask for, but still no rated game", () => {
+  assert.equal(PLAYS_ANYONE, true);
+  for (const goal of ["play chess against a human online", "play chess with random people", "play chess with anyone and win"]) {
+    assert.equal(wantsPerson(goal), true, goal);
+    assert.match(chessInstructions(goal), /against a person online/);
+    assert.match(chessInstructions(goal, false), /Play the COMPUTER/);
+    assert.match(startPage(goal), /lichess\.org\/\?any#hook/);
+    assert.equal(chessRefusal({ opponent: "person" }, goal), null);
+    assert.match(chessRefusal({ opponent: "person", rated: true }, goal).summary, /rated/);
+  }
+  assert.match(chessInstructions("play chess and win, 3 minutes"), /Play the COMPUTER/);
 });

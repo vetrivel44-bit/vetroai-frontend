@@ -14,6 +14,7 @@
 // spotify") used to run as a chat answer that only described doing it.
 
 import { chatJob } from "./chatForThem.js";
+import { isChessRequest } from "./chessPlayer.js";
 import { isOfficialJob } from "./trustedSites.js";
 import { isLiveSiteRequest } from "./liveSites.js";
 
@@ -74,7 +75,7 @@ const ABOUT_GIVEN_FILE = /\b(?:attached|attachment|uploaded|i (?:sent|shared|gav
 export function wantsScreenControl(prompt = "") {
   const text = String(prompt);
   if (ABOUT_GIVEN_FILE.test(text)) return false;
-  return DESKTOP_CONTROL_REQUEST.test(text) || LIVE_BROWSE_REQUEST.test(text) || isLiveSiteRequest(text) || ACT_ON_COMPUTER_REQUEST.test(text) || isOfficialJob(text) || Boolean(chatJob(text));
+  return DESKTOP_CONTROL_REQUEST.test(text) || LIVE_BROWSE_REQUEST.test(text) || isLiveSiteRequest(text) || ACT_ON_COMPUTER_REQUEST.test(text) || isOfficialJob(text) || Boolean(chatJob(text)) || isChessRequest(text);
 }
 
 const JUDGE_TIMEOUT_MS = 3500;

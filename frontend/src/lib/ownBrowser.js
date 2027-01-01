@@ -6,7 +6,7 @@
 // Also here: what the agent is told so it can decide for itself instead of
 // asking — who the person is, where they are, and what was said before.
 
-import { isChessJob } from "./chessPlayer.js";
+import { isChessJob, knowsItsVetro, PLAYS_ANYONE, wantsPerson } from "./chessPlayer.js";
 import { chatJob } from "./chatForThem.js";
 import { isLiveSiteRequest } from "./liveSites.js";
 import { LIVE_BROWSE_REQUEST, wantsScreenControl } from "./screenIntent.js";
@@ -32,7 +32,7 @@ export function isOwnBrowserJob(goal = "") {
   if (chatJob(text)) return false;
   if (THEIR_OWN.test(official ? text.replace(/\bdownload\b/gi, " ") : text)) return false;
   if (official) return true;
-  if (isChessJob(text)) return !/\b(?:app|this board|on (?:the|my) screen|already open|friend)\b/i.test(text);
+  if (isChessJob(text)) return !/\b(?:app|this board|on (?:the|my) screen|already open)\b/i.test(text);
   return LIVE_BROWSE_REQUEST.test(text) || isLiveSiteRequest(text) || BOOKING.test(text) || WEB_ADDRESS.test(text) || Boolean(directBrowseUrl(text));
 }
 
@@ -63,7 +63,12 @@ export function startPage(goal = "") {
   if (/amazon\.in\/s/.test(searched)) return searched;
   const named = SITES.find(([re]) => re.test(text));
   if (named) return named[1];
-  if (isChessJob(text)) return /\blichess\b/i.test(text) ? "https://lichess.org/?any#ai" : CHESS_SITE;
+  // (Lichess makes an unrated game with a link, without an account.)
+  if (isChessJob(text)) {
+    if (knowsItsVetro(text)) return /\bchess\.com\b/i.test(text) ? "https://www.chess.com/" : "https://lichess.org/?any#friend";
+    if (PLAYS_ANYONE && wantsPerson(text)) return /\bchess\.com\b/i.test(text) ? "https://www.chess.com/" : "https://lichess.org/?any#hook";
+    return /\blichess\b/i.test(text) ? "https://lichess.org/?any#ai" : CHESS_SITE;
+  }
   const office = officialStart(text);
   if (office) return office;
   if (BOOKING.test(text) || LIVE_BROWSE_REQUEST.test(text)) {

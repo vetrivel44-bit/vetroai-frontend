@@ -9,7 +9,7 @@ import { roundPlace, wantsPlace } from "../../lib/ownBrowser";
 import { announcePhone, forgetDevice, removeDispatch, sendDispatch, updateDispatch, watchDevices, watchDispatches } from "../../lib/dispatch";
 import { watchAuthState } from "../../lib/firebaseAuth";
 import {
-  FINISHED, clearPair, describeDispatch, formatAgo, isComputerDevice, isOnline, maskEmail, pairLink,
+  FINISHED, answerTarget, clearPair, describeDispatch, formatAgo, isComputerDevice, isOnline, maskEmail, pairLink,
   pairMatchesAccount, peekPair, phoneLabel,
 } from "../../lib/dispatchCore";
 
@@ -43,6 +43,9 @@ function notify(title, body) {
     new Notification(title, { body: body.slice(0, 140), icon: "/favicon.ico" });
   } catch { /* notifications unavailable */ }
 }
+
+// A link in a result (a game to join) opens beside VetroAI, not in its place.
+const RESULT_LINKS = { a: ({ href, children }) => <a href={href} target="_blank" rel="noopener noreferrer">{children}</a> };
 
 const TARGET_KEY = "vetroai_dispatch_target";
 const readTarget = () => { try { return localStorage.getItem(TARGET_KEY) || "any"; } catch { return "any"; } };
@@ -123,10 +126,10 @@ function DispatchItem({ d, devices, now, onApprove, onDecline, onCancel, onRetry
           </div>
         )}
         {d.status === "done" && d.result && (
-          <div className="cw-dsp-result"><ReactMarkdown remarkPlugins={[remarkGfm]}>{d.result}</ReactMarkdown></div>
+          <div className="cw-dsp-result"><ReactMarkdown remarkPlugins={[remarkGfm]} components={RESULT_LINKS}>{d.result}</ReactMarkdown></div>
         )}
         {d.status === "failed" && d.result && d.result !== d.error && (
-          <div className="cw-dsp-result is-muted"><ReactMarkdown remarkPlugins={[remarkGfm]}>{d.result}</ReactMarkdown></div>
+          <div className="cw-dsp-result is-muted"><ReactMarkdown remarkPlugins={[remarkGfm]} components={RESULT_LINKS}>{d.result}</ReactMarkdown></div>
         )}
         <div className="cw-dsp-actions">
           {!finished && d.status !== "awaiting_approval" && (
@@ -223,7 +226,7 @@ export default function DispatchPanel({ uid, deviceId, accepting, onAcceptingCha
       // "The nearest boarding point" is nearest to this phone, so its place
       // goes along, only for a task that turns on it.
       const place = wantsPlace(task) ? await whereAmI() : null;
-      await sendDispatch(uid, { text: task, target, from, place });
+      await sendDispatch(uid, { text: task, target: answerTarget(dispatches, target, computers), from, place });
       setText("");
     } catch (err) {
       setError(err.message);

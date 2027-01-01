@@ -48,6 +48,20 @@ export function nextQueued(dispatches, deviceId) {
     .sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0))[0] || null;
 }
 
+const ANSWER_MS = 60 * 60 * 1000;
+
+/**
+ * Where a new request goes when "Any computer" is chosen: to the computer that
+ * has just asked for something ("open this link, then say joined"). On another
+ * one, the answer would begin a job that knows nothing of the first.
+ */
+export function answerTarget(dispatches, target, devices, now = Date.now()) {
+  if (target !== "any") return target;
+  const last = [...(dispatches || [])].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))[0];
+  if (last?.status !== "failed" || !last.needs || !last.claimedBy || now - (last.finishedAt || last.createdAt || 0) > ANSWER_MS) return target;
+  return (devices || []).some((d) => d.id === last.claimedBy && isOnline(d, now)) ? last.claimedBy : target;
+}
+
 /**
  * Requests this computer took and then lost track of — the app was closed or
  * reloaded mid-run. Left alone they would read "working…" on the phone forever.
