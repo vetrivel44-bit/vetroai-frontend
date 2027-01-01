@@ -82,13 +82,14 @@ function withoutRepeats(rows) {
 // "All the districts": the count a model gives is often just what it wrote (36
 // of 38), so two write the list at the same time and each fills the other's gaps.
 const WHOLE = /\b(?:all|every|each|complete|full|entire|whole)\b/i;
-const SECOND_MS = 4_000; // how long the second list is waited for after the first
+const SECOND_MS = 7_000; // how long the second list is waited for after the first
 
 const headOff = (rows, heading) => (rows.length && bare(rows[0][0]) === bare(heading[0]) ? rows.slice(1) : rows);
 /** `more` added to `rows`, less what is in already: by its name, or by its town ("Tuticorin", Thoothukudi). */
 function joined(rows, more) {
-  const towns = new Set(rows[0]?.length > 2 && isList(rows) ? rows.map((r) => sounds(r[1])) : []);
-  return withoutRepeats([...rows, ...more.filter((r) => r.length === rows[0].length && !towns.has(sounds(r[1])))]);
+  const town = (r) => sounds(r[1] || r[0]); // (left empty when it is the name itself)
+  const towns = new Set(rows[0]?.length > 2 && isList(rows) ? rows.map(town) : []);
+  return withoutRepeats([...rows, ...more.filter((r) => r.length === rows[0].length && !towns.has(town(r)))]);
 }
 
 /** Was it written from A to Z? Then the ones added later belong in between. */
@@ -187,6 +188,7 @@ const WEATHER_LATER = ["Weather", "Low (°C)", "High (°C)", "Chance of rain (%)
 
 const SPELL_RULES = `A map didn't find these places under the spelling given. Reply with one JSON array only, one object per place, in the same order: [{"name": "as given", "spellings": ["other usual spellings of that town in English, up to 4"], "lat": 0.00, "lng": 0.00}]. lat and lng are where that town is, in degrees; leave them out when you aren't sure.`;
 const MIXED_RULES = `A table was written from web search RESULTS. Find the rows that don't belong: a figure taken from an older page or an earlier year than the other rows, a person who has died in a list of people today, a row RESULTS says nothing about, a figure that isn't in RESULTS, the same thing twice. Compare the dates of the pages. Reply with only a JSON array of the row numbers to take out, like [11, 12], or [].`;
+const degrees = (text) => /^-?\d{1,3}(?:\.\d+)?$/.test(String(text || "").trim());
 const km = (a, b) => Math.hypot((a.lat - b.lat) * 111, (a.lng - b.lng) * 111 * Math.cos((a.lat * Math.PI) / 180));
 /** The weather of a list, the places a map writes another way ("Viluppuram", Villupuram) looked up once more. */
 async function weatherOf(places, day, { weather, say }) {
@@ -252,11 +254,11 @@ async function tableFacts({ about, zone = "", clockText = "" } = {}, { ask, sear
   let result = null;
   let listMs = 0;
   if (inWeather) {
-    const list = before || await completeTable(askTable, `The list of places for this spreadsheet: ${subject}. Columns, exactly three: the name as the spreadsheet should show it, then its main town or headquarters (that is where the weather is looked up), then the state and country, like "Tamil Nadu, India". The weather itself is added later: leave it out.`, { whole: WHOLE.test(wanted) });
+    const list = before || await completeTable(askTable, `The list of places for this spreadsheet: ${subject}. Columns, exactly four: the name as the spreadsheet should show it | Town: its main town or headquarters, left empty when it has the same name | Lat | Lng: where that town is, in degrees with two decimals. The weather itself is added later: leave it out. Count them one by one from A to Z before you write TOTAL, the newest ones too.`, { whole: WHOLE.test(wanted) });
     listMs = Date.now() - started;
     if (list?.sure && !before && list.rows.length >= list.total) keep(key, list, LIST_KEPT_MS);
     const day = weatherDay(wanted);
-    const found = list && await within(weatherOf(list.rows.map(([name, town, region]) => ({ name, town: town || name, region: region || "" })), day, { weather, say }), WEATHER_MS).catch(() => null);
+    const found = list && await within(weatherOf(list.rows.map(([name, town, lat, lng]) => ({ name, town: town || name, ...(degrees(lat) && degrees(lng) ? { lat: Number(lat), lng: Number(lng) } : { region: "not given" }) })), day, { weather, say }), WEATHER_MS).catch(() => null);
     if (found?.places?.some((p) => p.found)) {
       const columns = day ? WEATHER_LATER : WEATHER_NOW;
       const values = (p) => (day ? [p.sky, p.low, p.high, p.rain] : [p.sky, p.temp, p.feels, p.humidity, p.wind, p.low, p.high, p.rain]);

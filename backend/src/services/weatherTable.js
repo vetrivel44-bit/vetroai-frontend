@@ -7,7 +7,7 @@ const { WEATHER_CODES } = require("./pluginLiveService");
 
 const TIMEOUT_MS = 7000;
 const MAX_PLACES = 120;
-const AT_ONCE = 12;
+const AT_ONCE = 20;
 const PER_CALL = 50; // places in one weather request
 const CACHE_MAX = 3000;
 const spots = new Map(); // "town|region" -> { lat, lng, name, region }
@@ -35,6 +35,26 @@ async function surely(url, tries = 3) {
 
 const clean = (text, max = 60) => String(text || "").replace(/[^\p{L}\p{M}\p{N}\s.,'()-]/gu, " ").replace(/\s+/g, " ").trim().slice(0, max);
 const bare = (text) => String(text || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^\p{L}\p{M}\p{N}]+/gu, "");
+
+const near = (a, b) => Math.hypot((a.lat - b.lat) * 111, (a.lng - b.lng) * 111 * Math.cos((a.lat * Math.PI) / 180));
+const NEAR_KM = 60;
+const FIND_MS = 2500; // how long the map may take for a place whose position is known roughly
+
+/** The town of that name nearest to `at`, or `at` itself when the map writes it another way or is slow. */
+async function spotBy(town, at) {
+  const key = `${bare(town)}|${at.lat.toFixed(1)},${at.lng.toFixed(1)}`;
+  if (spots.has(key)) return spots.get(key);
+  let timer;
+  const data = await Promise.race([
+    getJson(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(town)}&count=20&language=en&format=json`).catch(() => null),
+    new Promise((resolve) => { timer = setTimeout(() => resolve(null), FIND_MS); }),
+  ]);
+  clearTimeout(timer);
+  const found = (data?.results || []).map((r) => ({ lat: r.latitude, lng: r.longitude })).sort((a, b) => near(a, at) - near(b, at))[0];
+  const spot = found && near(found, at) < NEAR_KM ? found : at;
+  if (data) { if (spots.size >= CACHE_MAX) spots.delete(spots.keys().next().value); spots.set(key, spot); }
+  return spot;
+}
 
 /** A town's place on the map, in the state or country it was named with. */
 async function spotOf(town, region, also = []) {
@@ -83,7 +103,7 @@ async function weatherTable({ places, day } = {}) {
   const asked = (Array.isArray(places) ? places : []).slice(0, MAX_PLACES)
     .map((p) => ({ name: clean(p?.name), town: clean(p?.town) || clean(p?.name), region: clean(p?.region, 80), also: (Array.isArray(p?.also) ? p.also : []).slice(0, 4).map((n) => clean(n)), at: Math.abs(p?.lat) <= 90 && Math.abs(p?.lng) <= 180 ? { lat: Number(p.lat), lng: Number(p.lng) } : null })).filter((p) => p.name);
   const which = [1, 2].includes(Number(day)) ? Number(day) : 0;
-  const where = await eachOf(asked, AT_ONCE, async (p) => (await spotOf(p.town, p.region, p.also)) || (bare(p.town) !== bare(p.name) ? await spotOf(p.name, p.region) : null) || p.at);
+  const where = await eachOf(asked, AT_ONCE, async (p) => (p.at && !p.region ? spotBy(p.town, p.at) : await spotOf(p.town, p.region, p.also)) || (bare(p.town) !== bare(p.name) ? await spotOf(p.name, p.region) : null) || p.at);
   const known = where.map((spot, i) => ({ spot, i })).filter((w) => w.spot);
   const out = asked.map((p) => ({ name: p.name, found: false }));
   let at = "";

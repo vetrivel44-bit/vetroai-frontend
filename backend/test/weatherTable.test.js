@@ -45,6 +45,12 @@ test("another spelling, or else a position, finds a place the map writes another
   assert.deepEqual(r.places.map((p) => [p.found, p.lat]), [[true, 11.34], [true, 11.94], [false, undefined]]);
 });
 
+test("with a rough position, the town of that name near it is taken, or the position itself", async () => {
+  const r = await w.weatherTable({ places: [{ name: "Salem", lat: 11.7, lng: 78.1 }, { name: "Viluppuram", lat: 11.94, lng: 79.49 }, { name: "Springfield", lat: 11, lng: 78 }] });
+  assert.deepEqual(r.places.map((p) => p.lat), [11.65, 11.94, 11]);
+  assert.equal(calls.filter((c) => c.includes("photon")).length, 0);
+});
+
 test("a weather service that doesn't answer gives no made-up weather", async () => {
   w.setGetJson(async (url) => { if (url.includes("/forecast")) throw new Error("HTTP 500"); return { results: TOWNS.erode }; });
   assert.deepEqual((await w.weatherTable({ places: [{ name: "Erode" }] })).places, [{ name: "Erode", found: false }]);

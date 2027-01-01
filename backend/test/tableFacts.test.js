@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 
 const { clearKept, firstToAnswer, tableFacts, completeTable, readTable, withoutRepeats, isWeather, weatherDay } = require("../src/services/tableFacts");
 
-const md = (total, names) => `TOTAL: ${total}\n| District | Town | State |\n|---|---|---|\n${names.map((n) => `| ${n} | ${n} | Tamil Nadu, India |`).join("\n")}`;
+const md = (total, names) => `TOTAL: ${total}\n| District | Town | Lat | Lng |\n|---|---|---|---|\n${names.map((n) => `| ${n} | ${n} | 11.66 | 78.15 |`).join("\n")}`;
 test.beforeEach(clearKept);
 const input = (messages) => messages[messages.length - 1].content;
 
@@ -18,7 +18,7 @@ test("a list with some left out and others twice is completed, by another model"
 
 test("for a whole list two models write it, and fill each other's gaps", async () => {
   const names = ["Ariyalur", "Salem", "Erode", "Karur", "Theni", "Thoothukudi", "Madurai"];
-  const other = "TOTAL: 9\nDistrict | Town | State\n---|---|---\nThe Salem | Salem | Tamil Nadu, India\nMayiladuthurai | Mayiladuthurai | Tamil Nadu, India\nTuticorin | Thoothukudi | Tamil Nadu, India";
+  const other = "TOTAL: 9\nDistrict | Town | Lat | Lng\n---|---|---|---\nThe Salem | Salem | 11.66 | 78.15\nMayiladuthurai | Mayiladuthurai | 11.1 | 79.65\nTuticorin | Thoothukudi | 8.8 | 78.1";
   const asked = [];
   const ask = async (text, n) => { asked.push(text); return [md(7, names), other, md(9, ["Karur", "Vellore"])][n]; };
   const got = await completeTable(ask, "all the districts", { whole: true });
@@ -38,7 +38,7 @@ test("for a whole list two models write it, and fill each other's gaps", async (
 
 test("a model that fails is followed by the next, and nothing missing ends it", async () => {
   let n = 0;
-  const got = await completeTable(async () => { n++; if (n === 1) throw new Error("busy"); return n === 2 ? md(4, ["Salem", "Erode", "Karur"]) : "TOTAL: 3\n| District | Town | State |\n|---|---|---|"; }, "x");
+  const got = await completeTable(async () => { n++; if (n === 1) throw new Error("busy"); return n === 2 ? md(4, ["Salem", "Erode", "Karur"]) : "TOTAL: 3\n| District | Town | Lat | Lng |\n|---|---|---|"; }, "x");
   assert.equal(got.rows.length, 3);
   assert.equal(got.total, 3);
   assert.equal(n, 3);
@@ -58,13 +58,13 @@ test("TN is read where the person is, and weather comes from the weather service
   const seen = [];
   let places;
   const got = await tableFacts({ about: "all the districts of tn weather", zone: "Asia/Kolkata" }, {
-    ask: async (messages) => { seen.push(input(messages)); return seen.length === 1 ? '```json\n{"subject": "weather of all districts of Tamil Nadu, India", "search": "", "private": false}\n```' : md(3, ["Salem", "Ooty", "Nowhere"]); },
+    ask: async (messages) => { seen.push(input(messages)); return md(3, ["Salem", "Ooty", "Nowhere"]); },
     search: async () => assert.fail("no web search for the weather"),
-    weather: async (body) => { places = body; return { at: "2027-01-01 09:00", places: [{ name: "Salem", found: true, sky: "Clear sky", temp: 24, feels: 25, humidity: 70, wind: 6, low: 19, high: 30, rain: 0 }, { name: "Ooty", found: true, sky: "Fog", temp: 11, feels: 10, humidity: 90, wind: 4, low: 7, high: 18, rain: null }, { name: "Nowhere", found: false }] }; },
+    weather: async (body) => { places ??= body; return { at: "2027-01-01 09:00", places: [{ name: "Salem", found: true, sky: "Clear sky", temp: 24, feels: 25, humidity: 70, wind: 6, low: 19, high: 30, rain: 0 }, { name: "Ooty", found: true, sky: "Fog", temp: 11, feels: 10, humidity: 90, wind: 4, low: 7, high: 18, rain: null }, { name: "Nowhere", found: false }] }; },
   });
   assert.match(seen[0], /clock is set to Asia\/Kolkata/);
-  assert.match(seen[1], /Tamil Nadu, India/);
-  assert.deepEqual(places.places[0], { name: "Salem", town: "Salem", region: "Tamil Nadu, India" });
+  assert.match(seen[0], /TN is Tamil Nadu/);
+  assert.deepEqual(places.places[0], { name: "Salem", town: "Salem", lat: 11.66, lng: 78.15 });
   assert.deepEqual(got.rows[1], ["Salem", "Clear sky", "24", "25", "70", "6", "19", "30", "0"]);
   assert.equal(got.rows[2][8], "");
   assert.deepEqual(got.rows[3], ["Nowhere", "not found"]);
@@ -74,7 +74,7 @@ test("TN is read where the person is, and weather comes from the weather service
 test("a place the map writes another way is looked up again, and a far-off position is not believed", async () => {
   const at = { Salem: 11.65, Erode: 11.34 };
   const calls = [];
-  const weather = async ({ places }) => { calls.push(places); return { at: "now", places: places.map((p) => (at[p.name] ? { name: p.name, found: true, sky: "Fog", lat: at[p.name], lng: 78 } : p.also?.includes("Villupuram") || p.lat ? { name: p.name, found: true, sky: "Clear sky" } : { name: p.name, found: false })) }; };
+  const weather = async ({ places }) => { calls.push(places); return { at: "now", places: places.map((p) => (at[p.name] ? { name: p.name, found: true, sky: "Fog", lat: at[p.name], lng: 78 } : p.also?.includes("Villupuram") || p.lat !== 11.66 ? { name: p.name, found: true, sky: "Clear sky" } : { name: p.name, found: false })) }; };
   const ask = async (m) => (/^You read/.test(m[0].content) ? "{}" : /^A map/.test(m[0].content)
     ? '[{"name": "Viluppuram", "spellings": ["Villupuram"]}, {"name": "Theni", "spellings": [], "lat": 10.5, "lng": 77.5}, {"name": "Lost", "lat": 51.5, "lng": 0.1}]' : md(5, ["Salem", "Erode", "Viluppuram", "Theni", "Lost"]));
   const got = await tableFacts({ about: "weather of five districts" }, { ask, weather });
