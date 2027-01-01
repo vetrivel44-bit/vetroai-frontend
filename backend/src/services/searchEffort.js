@@ -13,11 +13,11 @@
 // research: DeepSearch (agenticSearchService options; balanced = its defaults).
 const PROFILES = {
   quick: {
-    web: { depth: "basic", maxResults: 8, fullPages: 6, pageChars: 1800, readPages: 4, timeoutMs: 14000 },
+    web: { depth: "basic", maxResults: 8, fullPages: 6, pageChars: 1800, readPages: 4, timeoutMs: 18000 },
     research: { maxAngles: 3, maxRounds: 1, maxQueries: 10, followUpQueries: 2, verifyClaims: 1, readPages: 5, maxSources: 12, contextChars: 26000, searchDepth: "basic", resultsPerQuery: 5 },
   },
   balanced: {
-    web: { depth: "basic", maxResults: 12, fullPages: 8, pageChars: 2200, readPages: 6, timeoutMs: 18000 },
+    web: { depth: "basic", maxResults: 12, fullPages: 8, pageChars: 2200, readPages: 6, timeoutMs: 20000 },
     research: { searchDepth: "basic", resultsPerQuery: 6 },
   },
   deep: {

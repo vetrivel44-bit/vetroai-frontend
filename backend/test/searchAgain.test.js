@@ -104,3 +104,36 @@ test("regional newspapers count, blogs still don't", () => {
   for (const url of ["https://www.dinamalar.com/x", "https://www.dtnext.in/x", "https://tamil.news18.com/x", "https://www.aninews.in/x"]) assert.equal(judgeSource({ url }).tier, "trusted", url);
   for (const url of ["https://hemalatha.blogspot.com/x", "https://www.facebook.com/x", "https://some-news-site.xyz/x"]) assert.notEqual(judgeSource({ url }).tier, "trusted", url);
 });
+
+test("a site that hangs doesn't cost the second look its time", async (t) => {
+  const asked = engines(t, { replies: "Gingee Hemalatha case\nHemalatha missing" });
+  const quiet = global.fetch;
+  // Wikipedia and Wikidata hang, as from a busy cloud address.
+  global.fetch = (url, o) => (/wikipedia|wikidata/.test(String(url)) ? new Promise((_r, reject) => o?.signal?.addEventListener("abort", () => reject(new Error("late")))) : quiet(url, o));
+  const at = Date.now();
+  const { results } = await searchWeb("Genji hema latha case", { effort: "quick" });
+  assert.ok(results.length >= 2, `found in time: ${JSON.stringify(results.map((r) => r.title))} ${Date.now() - at}`);
+  assert.ok(Date.now() - at < 16000);
+  assert.ok(asked.length > 3);
+});
+
+test("Tavily isn't asked again right after it refused", async (t) => {
+  const path = require.resolve("@tavily/core");
+  require(path);
+  const real = require.cache[path].exports;
+  const own = require.resolve("../src/controllers/searchController");
+  const savedKey = config.tavilyApiKey;
+  let calls = 0;
+  require.cache[path].exports = { tavily: () => ({ search: async () => { calls += 1; throw new Error("432: this request exceeds your plan's set usage limit"); } }) };
+  config.tavilyApiKey = "used-up";
+  delete require.cache[own];
+  t.after(() => { require.cache[path].exports = real; config.tavilyApiKey = savedKey; delete require.cache[own]; });
+  const fresh = require("../src/controllers/searchController");
+  assert.equal(await fresh.searchTavily("gold rate"), null);
+  const after = calls;
+  assert.equal(await fresh.searchTavily("gold rate"), null);
+  assert.equal(calls, after);
+  config.tavilyApiKey = "a-new-key";
+  await fresh.searchTavily("gold rate");
+  assert.ok(calls > after, "a new key is tried at once");
+});

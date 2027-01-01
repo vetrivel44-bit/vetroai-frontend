@@ -100,14 +100,14 @@ async function searchAgain(query, run, { others, timeoutMs = 6000 } = {}) {
   const lists = await Promise.all(queries.map(async (q) => (await inTime(run(q), []))
     .filter((r) => names(q).every((w) => `${r.title || ""} ${r.content || r.snippet || r.description || ""}`.toLowerCase().includes(w)))));
   const as = queries.filter((_q, i) => lists[i].length);
-  let results = lists.flat();
+  // One report found by three of the searches is still one.
+  const once = (list) => { const seen = new Set(); return list.filter((r) => r?.url && !seen.has(r.url) && seen.add(r.url)); };
+  let results = once(lists.flat());
   // One or two reports are a lead: their headline names it the way the others do.
   if (results.length && results.length < ENOUGH && until - Date.now() > 1000) {
     const more = await inTime(run(headline(results[0])), []);
-    if (more.length) results = [...results, ...more];
+    results = once([...results, ...more]);
   }
-  const seen = new Set();
-  results = results.filter((r) => r?.url && !seen.has(r.url) && seen.add(r.url));
   logger.info("searchAgain", { query: String(query).slice(0, 80), tried: queries.length, found: results.length });
   return { results, as };
 }

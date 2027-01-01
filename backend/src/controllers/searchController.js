@@ -96,11 +96,25 @@ async function searchInWindows(search, query, baseOptions, timeoutMs) {
   return { ...last, answer: results.length ? last.answer : "", results };
 }
 
+const TAVILY_REST_MS = 10 * 60 * 1000;
+const TAVILY_REFUSED = /\b(?:401|403|432|433)\b|unauthori[sz]ed|invalid api key|usage limit|plan'?s? (?:set )?(?:usage )?limit|credits?\b/i;
+let resting = { key: "", until: 0 };
+
 async function tavilySearch(query, baseOptions, timeoutMs) {
   const apiKey = config.tavilyApiKey || process.env.TAVILY_API_KEY;
-  if (!apiKey) return null;
+  if (!apiKey || (resting.key === apiKey && Date.now() < resting.until)) return null;
   const client = tavily({ apiKey });
-  return searchInWindows((q, options) => client.search(q, options), query, baseOptions, timeoutMs);
+  try {
+    return await searchInWindows((q, options) => client.search(q, options), query, baseOptions, timeoutMs);
+  } catch (err) {
+    // Out of credits or a wrong key stays so for a while: asked again for
+    // every message, it only took time from the engines that do answer.
+    if (TAVILY_REFUSED.test(`${err.status || ""} ${err.response?.status || ""} ${err.message}`)) {
+      resting = { key: apiKey, until: Date.now() + TAVILY_REST_MS };
+      logger.warn("Tavily refused, left alone for a while", { error: err.message });
+    }
+    throw err;
+  }
 }
 
 // ── Primary: Tavily (best real-time AI search) ────────────────────────────────
@@ -240,17 +254,19 @@ function aboutTheQuestion(results, query) {
 
 // All of them, as each is ready: `enough` results after `softMs` is enough,
 // and a slow engine never holds up the answer.
-async function gather(searches, { enough = 5, softMs = 3500 } = {}) {
+async function gather(searches, { enough = 5, softMs = 3500, hardMs = 5000 } = {}) {
   const lists = searches.map(() => []);
   let count = 0;
   const started = Date.now();
   await new Promise((resolve) => {
     let left = searches.length;
     const soft = setTimeout(() => { if (count >= enough) resolve(); }, softMs);
+    // (DuckDuckGo often never answers a cloud server, and held up the second look.)
+    const hard = setTimeout(resolve, hardMs);
     searches.forEach((search, i) => Promise.resolve(search).catch(() => []).then((found) => {
       lists[i] = found || [];
       count += lists[i].length;
-      if (--left === 0 || (count >= enough && Date.now() - started >= softMs)) { clearTimeout(soft); resolve(); }
+      if (--left === 0 || (count >= enough && Date.now() - started >= softMs)) { clearTimeout(soft); clearTimeout(hard); resolve(); }
     }));
   });
   return lists;
@@ -259,7 +275,7 @@ async function gather(searches, { enough = 5, softMs = 3500 } = {}) {
 // Keyless search: every engine at once, together. The first one that answered
 // used to be the only one, which was often a single headline. Time-sensitive
 // queries put the news first: it is dated and restricted to the window.
-async function keylessOnce(question) {
+async function keylessOnce(question, pace) {
   const query = clipQuery(question);
   const freshness = detectFreshness(query);
   const sites = domainsFor(query).slice(0, 4);
@@ -269,7 +285,7 @@ async function keylessOnce(question) {
   const undated = withoutThisMonth(query) || query;
   const news = [["google-news", (_q, f) => searchGoogleNewsRss(undated, f)], ["bing", (_q, f) => searchBingNews(undated, f)]];
   const order = freshness.recent ? [...news, ...web, ["wikipedia", searchWikipedia]] : [...web, ["wikipedia", searchWikipedia], ...news];
-  const lists = await gather(order.map(([, run]) => run(query, freshness).then((found) => onlyTrusted(aboutTheQuestion(found, query), query))));
+  const lists = await gather(order.map(([, run]) => run(query, freshness).then((found) => onlyTrusted(aboutTheQuestion(found, query), query))), pace);
   const seen = new Set();
   // The same report under two addresses is one: its title says so.
   const keyOf = (r) => String(r.title || "").toLowerCase().replace(/\s+[-|–]\s+[^-|–]*$/, "").replace(/\W+/g, " ").trim() || r.url;
@@ -282,15 +298,16 @@ async function keylessOnce(question) {
  * The same, looked up again in other words when it finds little
  * (searchAgain.js). `as` is the other searches that found something.
  */
-async function searchKeyless(question, { timeoutMs = 6000 } = {}) {
+async function searchKeyless(question, { until = Infinity } = {}) {
   const asked = withoutThisMonth(question) || question;
   // The other spellings are asked for while a slow first search still runs.
   let others = null;
   const early = setTimeout(() => { others = otherSearches(asked); }, 1500);
   const first = await keylessOnce(question).finally(() => clearTimeout(early));
+  const timeoutMs = Math.min(8000, until - Date.now());
   if (timeoutMs < 1500 || !foundLittle(first.results, asked)) return first;
   const runs = [];
-  const again = await searchAgain(asked, (q) => keylessOnce(q).then((r) => { runs.push(r.provider); return r.results; }), { others, timeoutMs });
+  const again = await searchAgain(asked, (q) => keylessOnce(q, { enough: 1, softMs: 2200, hardMs: 3500 }).then((r) => { runs.push(r.provider); return r.results; }), { others, timeoutMs });
   const seen = new Set(first.results.map((r) => r.url));
   const more = spreadSources(again.results.filter((r) => !seen.has(r.url)), 10);
   if (!more.length) return first;
@@ -447,8 +464,12 @@ async function searchWeb(query, { clock, effort, queries = [], question = "", nu
   move("search");
   // The own website of the product or company asked about is opened beside it.
   const ownPages = officialPages(question || query, { timeoutMs: Math.min(7000, profile.timeoutMs - 3000) });
+  const tavilyAsked = Promise.all(searches.map(async (q) => ({ q, res: await searchTavily(q, profile) })));
+  // Tavily has nothing: the free engines start at once, not after the other lookups.
+  const keylessAsked = tavilyAsked.then((all) => (all.some(({ res }) => res?.results?.length) ? null
+    : Promise.all(searches.map((q) => searchKeyless(q, { until: deadline - 2000 }).catch(() => ({ results: [] }))))));
   const [plain, news, own] = await Promise.all([
-    Promise.all(searches.map(async (q) => ({ q, res: await searchTavily(q, profile) }))),
+    tavilyAsked,
     // Always a light search, whatever the effort: it only has to find the event.
     queries.length ? null : newsOnTopic(query, today, (q) => searchTavily(q, { ...profile, depth: "basic", maxResults: 5 })),
     ownPages,
@@ -508,10 +529,10 @@ async function searchWeb(query, { clock, effort, queries = [], question = "", nu
   // ── Fallback: keyless search (DuckDuckGo → Bing → Google News) ───────────
   logger.info("Tavily unavailable or found nothing on the subject, falling back to keyless search...");
   // Every part of the question, as with Tavily: only the first was searched.
-  const lists = await Promise.all(searches.map((q) => searchKeyless(q, { timeoutMs: Math.min(6000, deadline - Date.now() - 6500) }).then((r) => {
+  const lists = (await keylessAsked || []).map((r) => {
     as.push(...(r.as || []));
     return r.results.map((one) => ({ r: one }));
-  }).catch(() => [])));
+  });
   const results = takeTurns([own.map((r) => ({ r })), ...lists], Math.max(profile.maxResults, own.length)).map(({ r }) => r);
 
   if (results.length === 0) {
