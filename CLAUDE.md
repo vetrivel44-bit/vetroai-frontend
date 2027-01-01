@@ -89,7 +89,14 @@ minutes (`backend/src/utils/keepAwake.js`).
   once (`searchKeyless`), with Wikipedia and Bing News, for each part of the
   question; a page needs half of the question's words. Check with
   `POST /api/web-search`: `provider` says which engine answered.
-Tested in `backend/test/ownSite.test.js`, `keylessSearch.test.js`, `searchRelevance.test.js`, `answerCheck.test.js`,
+- **Little found is looked for again** (`searchAgain.js`): names are typed by
+  ear ("Genji hema latha" is Gingee's Hemalatha). A thin search is repeated with
+  other spellings, split names joined and the local script, and a lead's own
+  headline is searched too. Regional newspapers are on the trusted list
+  (`sourceTrust.js`); blogs and social posts still never are. A month in its
+  first days isn't added to a search. When truly nothing is found the answer
+  says so kindly and asks one question (`NOTHING_FOUND`), never "no trusted source".
+Tested in `backend/test/searchAgain.test.js`, `ownSite.test.js`, `keylessSearch.test.js`, `searchRelevance.test.js`, `answerCheck.test.js`,
 `answerCheckChat.test.js` and `newsTopic.test.js`.
 
 ## Agents work together on a big request, only when needed (owner's request)

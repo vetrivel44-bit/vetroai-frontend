@@ -11,9 +11,10 @@ const { searchProcedure } = require("../services/searchProcedure");
 const { annotateTrust, trustNote, onlyTrusted, TRUSTED_DOMAINS, subjectFor, domainsFor, spreadSources, agreementNote, sourceHost } = require("../services/sourceTrust");
 const { officialPages, wikipedia } = require("../services/ownSite");
 const { relevantPassages } = require("../services/searchPassages");
+const { otherSearches, foundLittle, searchAgain, triedNote, NOTHING_FOUND } = require("../services/searchAgain");
 const { relevantResults, dropUnrelated, rankResults, resultDate, wordMatch } = require("../services/searchRelevance");
 const {
-  detectFreshness, asksForNow, openTopic, isAboutThePast, withThisMonth, GOOGLE_NEWS_WHEN, DDG_TIME, BING_FRESHNESS,
+  detectFreshness, asksForNow, openTopic, isAboutThePast, withThisMonth, withoutThisMonth, GOOGLE_NEWS_WHEN, DDG_TIME, BING_FRESHNESS,
 } = require("../services/searchFreshness");
 
 // The one wider window to retry with when a strict one comes back nearly
@@ -198,10 +199,16 @@ const searchBingRss = (query, freshness = detectFreshness(query)) => {
   const filter = BING_FRESHNESS[freshness.timeRange];
   return fetchRss(`https://www.bing.com/search?format=rss&q=${encodeURIComponent(query)}${filter ? `&filters=${encodeURIComponent(filter)}` : ""}`, "Bing RSS");
 };
+const NEWS_EDITIONS = [
+  [/\p{Script=Tamil}/u, "ta"], [/\p{Script=Telugu}/u, "te"], [/\p{Script=Malayalam}/u, "ml"], [/\p{Script=Kannada}/u, "kn"],
+  [/\p{Script=Bengali}/u, "bn"], [/\p{Script=Gujarati}/u, "gu"], [/\p{Script=Devanagari}/u, "hi"],
+];
 const searchGoogleNewsRss = (query, freshness = detectFreshness(query)) => {
   const when = GOOGLE_NEWS_WHEN[freshness.timeRange];
   const q = when ? `${query} when:${when}` : query;
-  return fetchRss(`https://news.google.com/rss/search?q=${encodeURIComponent(q)}&hl=en-IN&gl=IN&ceid=IN:en`, "Google News RSS");
+  // Each language has its own edition, with its own newspapers.
+  const lang = (NEWS_EDITIONS.find(([script]) => script.test(query)) || [null, "en"])[1];
+  return fetchRss(`https://news.google.com/rss/search?q=${encodeURIComponent(q)}&hl=${lang === "en" ? "en-IN" : lang}&gl=IN&ceid=IN:${lang}`, "Google News RSS");
 };
 
 // Bing News links go through a redirect that carries the real address, and,
@@ -252,13 +259,15 @@ async function gather(searches, { enough = 5, softMs = 3500 } = {}) {
 // Keyless search: every engine at once, together. The first one that answered
 // used to be the only one, which was often a single headline. Time-sensitive
 // queries put the news first: it is dated and restricted to the window.
-async function searchKeyless(question) {
+async function keylessOnce(question) {
   const query = clipQuery(question);
   const freshness = detectFreshness(query);
   const sites = domainsFor(query).slice(0, 4);
   const web = [["duckduckgo", searchDDG], ["bing", searchBingRss]];
   if (sites.length) web.unshift(["bing", (q, f) => searchBingRss(`${q} (${sites.map((d) => `site:${d}`).join(" OR ")})`, f)]);
-  const news = [["google-news", searchGoogleNewsRss], ["bing", searchBingNews]];
+  // News engines look for "January 2027" as words, and few reports say it: they get the time window instead.
+  const undated = withoutThisMonth(query) || query;
+  const news = [["google-news", (_q, f) => searchGoogleNewsRss(undated, f)], ["bing", (_q, f) => searchBingNews(undated, f)]];
   const order = freshness.recent ? [...news, ...web, ["wikipedia", searchWikipedia]] : [...web, ["wikipedia", searchWikipedia], ...news];
   const lists = await gather(order.map(([, run]) => run(query, freshness).then((found) => onlyTrusted(aboutTheQuestion(found, query), query))));
   const seen = new Set();
@@ -267,6 +276,25 @@ async function searchKeyless(question) {
   const results = lists.flat().filter((r) => !seen.has(r.url) && !seen.has(keyOf(r)) && seen.add(r.url) && seen.add(keyOf(r)));
   if (!results.length) return { provider: null, results: [] };
   return { provider: order[lists.findIndex((l) => l.length)][0], results: spreadSources(rankResults(results, query, freshness.recent ? freshness.timeRange : null), 12) };
+}
+
+/**
+ * The same, looked up again in other words when it finds little
+ * (searchAgain.js). `as` is the other searches that found something.
+ */
+async function searchKeyless(question, { timeoutMs = 6000 } = {}) {
+  const asked = withoutThisMonth(question) || question;
+  // The other spellings are asked for while a slow first search still runs.
+  let others = null;
+  const early = setTimeout(() => { others = otherSearches(asked); }, 1500);
+  const first = await keylessOnce(question).finally(() => clearTimeout(early));
+  if (timeoutMs < 1500 || !foundLittle(first.results, asked)) return first;
+  const runs = [];
+  const again = await searchAgain(asked, (q) => keylessOnce(q).then((r) => { runs.push(r.provider); return r.results; }), { others, timeoutMs });
+  const seen = new Set(first.results.map((r) => r.url));
+  const more = spreadSources(again.results.filter((r) => !seen.has(r.url)), 10);
+  if (!more.length) return first;
+  return { provider: first.provider || runs.find(Boolean) || null, results: [...first.results, ...more].slice(0, 12), as: again.as };
 }
 
 /**
@@ -426,6 +454,15 @@ async function searchWeb(query, { clock, effort, queries = [], question = "", nu
     ownPages,
   ]);
   const searched = [...(news ? [news] : []), ...plain].filter(({ res }) => res?.results?.length);
+  // Found, but little: the names may be spelt another way in the reports.
+  let as = [];
+  const askedPlain = withoutThisMonth(searches[0]) || searches[0];
+  if (searched.length && !own.length && searches.length === 1 && foundLittle(searched.flatMap(({ res }) => res.results), askedPlain) && deadline - Date.now() > 4000) {
+    const light = { ...profile, depth: "basic", maxResults: 5 };
+    const again = await searchAgain(askedPlain, async (q) => (await searchTavily(q, light))?.results || [], { timeoutMs: Math.min(6000, deadline - Date.now() - 1500) });
+    as = again.as;
+    if (again.results.length) searched.push({ q: as[0] || askedPlain, res: { results: again.results } });
+  }
   const found = [...(searched.length && own.length ? [{ q: question || query, res: { results: own } }] : []), ...searched].filter(({ res }) => res?.results?.length);
 
   if (found.length) {
@@ -443,7 +480,8 @@ async function searchWeb(query, { clock, effort, queries = [], question = "", nu
       `[${number[i]}] **${r.title}**${datedLabel(r)}\n${r.snippet || r.content?.slice(0, 300) || "(no snippet)"}\n${r.url}`
     ).join("\n\n");
     snippets.push("**Same name**: if a film and a book or manga share the name, answer the one in the news now. Collection, box office, gross, cast, runtime or review means that current film or show. An older work is not the answer unless the user asked for it.");
-    snippets.push("**Many sources**: these pages were all read. The answer is what most of the different sites say. Several pages from one site count as one.");
+    if (as.length) snippets.push(triedNote(as));
+  snippets.push("**Many sources**: these pages were all read. The answer is what most of the different sites say. Several pages from one site count as one.");
     snippets.push(`**Web Results**:\n\n${orgText}`);
 
     // From the top pages, the passages that answer the question (not the
@@ -470,11 +508,14 @@ async function searchWeb(query, { clock, effort, queries = [], question = "", nu
   // ── Fallback: keyless search (DuckDuckGo → Bing → Google News) ───────────
   logger.info("Tavily unavailable or found nothing on the subject, falling back to keyless search...");
   // Every part of the question, as with Tavily: only the first was searched.
-  const lists = await Promise.all(searches.map((q) => searchKeyless(q).then((r) => r.results.map((one) => ({ r: one }))).catch(() => [])));
+  const lists = await Promise.all(searches.map((q) => searchKeyless(q, { timeoutMs: Math.min(6000, deadline - Date.now() - 6500) }).then((r) => {
+    as.push(...(r.as || []));
+    return r.results.map((one) => ({ r: one }));
+  }).catch(() => [])));
   const results = takeTurns([own.map((r) => ({ r })), ...lists], Math.max(profile.maxResults, own.length)).map(({ r }) => r);
 
   if (results.length === 0) {
-    snippets.push(`No page from a trusted source was found. Trusted means an official site (.gov, .edu, .nic.in, .ac.in) or an established outlet. Blogs, social posts and unknown sites are not used. There are no sources: do not state a number, date, price or name, and write no [1]-style citation numbers. Say it was not found on a trusted source.`);
+    snippets.push(NOTHING_FOUND);
     return { context: snippets.join("\n\n"), results: [] };
   }
 
@@ -485,6 +526,7 @@ async function searchWeb(query, { clock, effort, queries = [], question = "", nu
     `[${number[i]}] **${r.title}**${datedLabel(r)}\n${r.description || r.content || "(no snippet)"}\n${r.url}`
   ).join("\n\n");
   snippets.push("**Same name**: if a film and a book or manga share the name, answer the one in the news now. Collection, box office, gross, cast, runtime or review means that current film or show. An older work is not the answer unless the user asked for it.");
+  if (as.length) snippets.push(triedNote(as));
   snippets.push("**Many sources**: these pages were all read. The answer is what most of the different sites say. Several pages from one site count as one.");
   snippets.push(`**Web Results for ${searches.map((q) => `"${q}"`).join(", ")}**:\n\n${orgText}`);
   const agreement = agreementNote(trusted);

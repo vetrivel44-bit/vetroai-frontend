@@ -31,6 +31,22 @@ const TRUSTED_HOSTS = new Set([
   "techcrunch.com", "theverge.com", "arstechnica.com", "wired.com", "cnet.com", "zdnet.com", "engadget.com",
   "pcmag.com", "techradar.com", "tomsguide.com", "gadgets360.com", "9to5mac.com", "9to5google.com", "macrumors.com",
   "androidauthority.com", "nobelprize.org", "mayoclinic.org", "nhs.uk",
+  // India's national and regional newsrooms: a case in a Tamil Nadu village
+  // is reported by these first, and they were all thrown away.
+  "newindianexpress.com", "dtnext.in", "thehansindia.com", "tribuneindia.com", "telegraphindia.com", "freepressjournal.in",
+  "mid-day.com", "aninews.in", "ptinews.com", "uniindia.com", "ianslive.in", "theprint.in", "scroll.in", "thewire.in", "thequint.com",
+  "theweek.in", "outlookindia.com", "firstpost.com", "indiatvnews.com", "zeenews.india.com", "timesnownews.com",
+  "cnbctv18.com", "wionews.com", "barandbench.com", "livelaw.in", "newsonair.gov.in", "ddnews.gov.in",
+  "dinamalar.com", "dinamani.com", "dailythanthi.com", "hindutamil.in", "vikatan.com", "maalaimalar.com", "dinakaran.com",
+  "puthiyathalaimurai.com", "polimernews.com", "thanthitv.com", "news7tamil.live", "samayam.com",
+  "eenadu.net", "sakshi.com", "andhrajyothy.com", "manoramaonline.com", "onmanorama.com", "mathrubhumi.com", "asianetnews.com",
+  "prajavani.net", "vijaykarnataka.com", "anandabazar.com", "lokmat.com", "loksatta.com", "bhaskar.com", "jagran.com",
+  "amarujala.com", "livehindustan.com", "aajtak.in", "abplive.com", "tv9hindi.com",
+  // The rest of the world's.
+  "independent.co.uk", "telegraph.co.uk", "thetimes.com", "news.sky.com", "latimes.com", "politico.com", "axios.com", "forbes.com",
+  "fortune.com", "newsweek.com", "theconversation.com", "france24.com", "euronews.com", "abc.net.au", "smh.com.au", "cbc.ca",
+  "globalnews.ca", "straitstimes.com", "channelnewsasia.com", "scmp.com", "japantimes.co.jp", "koreaherald.com", "dawn.com",
+  "thedailystar.net", "dailymirror.lk", "gulfnews.com", "khaleejtimes.com", "variety.com", "hollywoodreporter.com",
 ]);
 
 // Second search, when the open web did not return enough trusted pages.

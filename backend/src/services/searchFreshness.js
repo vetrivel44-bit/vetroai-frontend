@@ -55,6 +55,17 @@ function openTopic(query, now = new Date()) {
   return topic;
 }
 
+const MONTH_AND_YEAR = { month: "long", year: "numeric" };
+const monthOf = (date, timeZone) => {
+  try { return date.toLocaleDateString("en-US", { ...MONTH_AND_YEAR, timeZone }); } catch { return date.toLocaleDateString("en-US", MONTH_AND_YEAR); }
+};
+
+/** `query` without this or last month's name and year ("X case January 2027" is "X case"). */
+function withoutThisMonth(query, now = new Date()) {
+  const near = [now, new Date(now.getTime() - 30 * 86400000), new Date(now.getTime() + 2 * 86400000)].map((d) => monthOf(d).replace(" ", "\\s+"));
+  return String(query || "").replace(new RegExp(`\\b(?:${near.join("|")})\\b`, "gi"), " ").replace(/\s+/g, " ").trim();
+}
+
 /**
  * `query` with this month and year, when it asks for what is true now and
  * names no year. "RBI repo rate" found pages from any month saying "current
@@ -63,9 +74,11 @@ function openTopic(query, now = new Date()) {
 function withThisMonth(query, now = new Date(), timeZone) {
   const q = String(query || "").trim();
   if (/\b(?:19|20)\d\d\b/.test(q)) return q;
-  const options = { month: "long", year: "numeric" };
-  let month;
-  try { month = now.toLocaleDateString("en-US", { ...options, timeZone }); } catch { month = now.toLocaleDateString("en-US", options); }
+  const month = monthOf(now, timeZone);
+  // In a month's first days next to nothing has been written in it yet: on
+  // 1 January "… January 2027" found no page at all. Only what is new every
+  // day (a gold rate, a score, today's news) is looked for in it then.
+  if (!DAY_WORDS.test(q) && monthOf(new Date(now.getTime() - 5 * 86400000), timeZone) !== month) return q;
   return `${q.replace(/[?.!\s]+$/, "")} ${month}`;
 }
 
@@ -101,4 +114,4 @@ const DDG_TIME = { day: "d", week: "w", month: "m", year: "y" };
 // Bing's freshness filter: past 24 hours, week, month.
 const BING_FRESHNESS = { day: 'ex1:"ez1"', week: 'ex1:"ez2"', month: 'ex1:"ez3"' };
 
-module.exports = { detectFreshness, asksForNow, openTopic, isAboutThePast, withThisMonth, GOOGLE_NEWS_WHEN, DDG_TIME, BING_FRESHNESS };
+module.exports = { detectFreshness, asksForNow, openTopic, isAboutThePast, withThisMonth, withoutThisMonth, GOOGLE_NEWS_WHEN, DDG_TIME, BING_FRESHNESS };
